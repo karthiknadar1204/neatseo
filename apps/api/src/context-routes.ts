@@ -36,9 +36,9 @@ type Variables = Identity & {
   projectId: string;
   store: ReturnType<typeof businessContext>;
   attempt?: Attempt;
+  cookieName: string;
   binding: string;
 };
-const cookieName = "neatseo_context";
 const lifetime = 600;
 function sign(key: string, value: unknown) {
   return createHmac("sha256", key)
@@ -65,6 +65,8 @@ function equal(a: string, b: string) {
 function list(data: BusinessContext, attempt: Attempt | undefined) {
   if (data.canConnect) data.providers = contextProviders(process.env);
   if (data.canConnect && attempt?.ready) data.pending = attempt.provider;
+  if (data.canConnect && attempt && !attempt.ready)
+    data.authorizing = attempt.provider;
   return data;
 }
 function release(connections: ContextConnection[]) {
@@ -114,6 +116,8 @@ export function contextRoutes(
       businessContext(database, actor, { workspaceId, projectId }, key),
     );
     c.set("projectId", projectId);
+    const cookieName = `neatseo_context_${projectId}`;
+    c.set("cookieName", cookieName);
     if (key) {
       const binding = sign(key, [
         "context",
@@ -137,7 +141,7 @@ export function contextRoutes(
     c.json(list(await c.var.store.get(), c.var.attempt)),
   );
   api.post("/authorize/:provider", json(z.strictObject({})), async (c) => {
-    const { store, attempt, binding } = c.var;
+    const { store, attempt, binding, cookieName } = c.var;
     await store.authorize();
     const provider = contextProvider.safeParse(c.req.param("provider")).data;
     if (!provider) return c.json({ code: "INVALID_INPUT" }, 400);
@@ -176,7 +180,8 @@ export function contextRoutes(
   });
   api.get("/callback", async (c) => {
     c.header("Referrer-Policy", "no-referrer");
-    const { attempt, store, binding, workspaceId, projectId } = c.var;
+    const { attempt, store, binding, workspaceId, projectId, cookieName } =
+      c.var;
     const back = new URL("/settings/business-context", origin);
     back.search = new URLSearchParams({
       workspace: workspaceId,
@@ -188,6 +193,15 @@ export function contextRoutes(
       return failure();
     await store.authorize();
     const { provider, userId, accountId } = attempt;
+    if (c.req.query("status") === "failed" || c.req.query("error")) {
+      deleteCookie(c, cookieName, cookie);
+      await release([attempt]);
+      return c.req.query("error") === "access_denied"
+        ? c.redirect(back.href + "&cancelled=1", 303)
+        : failure();
+    }
+    const returned = c.req.query("connected_account_id");
+    if (returned && returned !== accountId) return failure();
     const active = await connectionActive(
       process.env,
       provider,
@@ -239,7 +253,7 @@ export function contextRoutes(
   });
   api.post("/", json(contextCommand), async (c) => {
     const command = c.req.valid("json");
-    const { store, attempt, binding } = c.var;
+    const { store, attempt, binding, cookieName } = c.var;
     if (command.action === "refresh")
       return c.json(list(await store.refresh(), attempt));
     if (command.action === "review")

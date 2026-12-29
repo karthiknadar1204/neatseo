@@ -116,6 +116,7 @@ export type BusinessContext = Omit<
   skipped?: number;
   providers?: ContextProvider[];
   pending?: ContextProvider;
+  authorizing?: ContextProvider;
   canConnect: boolean;
   sources: ContextSource[];
   facts: ContextFact[];

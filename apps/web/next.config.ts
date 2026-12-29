@@ -10,6 +10,7 @@ const config: NextConfig = {
       ignore: [
         /^\/api\/auth\//,
         /^\/api\/v1\/github\/(callback|installed)/,
+        /^\/api\/v1\/workspaces\/[^/]+\/projects\/[^/]+\/business-context\/callback/,
         /^\/start\?.*handoff=/,
         /^\/api\/oauth\//,
         /^\/agents\/consent/,

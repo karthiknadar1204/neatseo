@@ -4,10 +4,14 @@ import { Inngest } from "inngest";
 import { defaultUtilityModel } from "@repo/contracts";
 import {
   authSchema,
+  businessContext,
+  dueContext,
   openDatabase,
+  siteService,
   workflowService,
   workspaceService,
 } from "@repo/db";
+import { contextWorkflows } from "../src/context-workflows";
 import { initialResearch } from "../src/research-workflows";
 import { activationAccess, setupEvents } from "../src/setup-workflows";
 import { createWorkflows } from "../src/workflows";
@@ -275,3 +279,108 @@ test("Inngest resumes a killed worker on either side of provider acceptance and 
     await Promise.all([sql.close(), database.close()]);
   }
 }, 360_000);
+
+test("Inngest persists a failed context read and ignores redelivery after pause or disconnect", async () => {
+  const { config, sql } = localDatabase();
+  const database = openDatabase(config);
+  const vault = randomBytes(32).toString("base64");
+  const runtime = await environment(
+    "context_" + randomUUID().replaceAll("-", ""),
+    vault,
+  );
+  const sender = new Inngest({
+    id: "recovery",
+    isDev: true,
+    baseUrl: runtime.baseUrl,
+  });
+  const owner = {
+    id: randomUUID(),
+    name: "Editor",
+    email: randomUUID() + "@example.org",
+    emailVerified: true,
+    createdAt: new Date(),
+  };
+  const connection = { userId: randomUUID(), accountId: randomUUID() };
+  const externalId = randomUUID();
+  const text = "Private launch details " + randomUUID();
+  try {
+    await database.db.insert(authSchema.user).values(owner);
+    const account = workspaceService(database, owner);
+    const workspaceId = (await account.createWorkspace("Context")).id;
+    const projectId = (await account.createProject(workspaceId, "Recovery")).id;
+    const hostname = randomUUID() + ".example.org";
+    const site = siteService(database, owner, workspaceId, projectId);
+    await site.add({ url: "https://" + hostname + "/" });
+    await site.issue({ method: "dns", hostname });
+    await sql`update verification_challenges set verified_at=now(),checked_at=now() where project_id=${projectId}`;
+    const context = businessContext(
+      database,
+      owner,
+      { workspaceId, projectId },
+      vault,
+    );
+    await context.connect("google-docs", connection, [
+      {
+        status: "ok",
+        account: owner.email,
+        accountId: owner.id,
+        externalId,
+        url: "https://docs.google.com/document/d/" + externalId + "/edit",
+        title: "Launch notes",
+        passages: [{ location: "First paragraph", text }],
+        author: owner.name,
+        modifiedAt: new Date().toISOString(),
+        cursor: null,
+      },
+    ]);
+    const before = await context.get();
+    expect(before.facts.map((f) => f.text)).toContain(text);
+    const source = before.sources.find((s) => s.provider === "google-docs");
+    if (!source?.succeededAt) throw new Error("Missing successful import");
+    const sourceId = source.id;
+    async function redeliver() {
+      const { ids } = await sender.send({
+        id: randomUUID(),
+        name: "neatseo/context.requested",
+        data: { sourceId },
+      });
+      await completedEvent(runtime.baseUrl, ids[0]!);
+      expect(await dueContext(database, sourceId)).toEqual([]);
+      const state = await context.get();
+      expect(JSON.stringify(state)).not.toContain(text);
+      return state.sources.find((s) => s.id === sourceId);
+    }
+    await runtime.start();
+    await context.control(sourceId, "sync");
+    await contextWorkflows(sender, database, vault, {}).dispatch(sourceId);
+    await until("context retry", async () =>
+      (await context.get()).sources.some(
+        (s) => s.id === sourceId && s.status === "retry",
+      ),
+    );
+    await runtime.stop();
+    await runtime.start();
+    const retry = await redeliver();
+    expect(retry).toMatchObject({
+      status: "retry",
+      succeededAt: source.succeededAt,
+      count: 0,
+    });
+    expect(Date.parse(retry!.nextAt!)).toBeGreaterThan(
+      Date.parse(retry!.attemptedAt!),
+    );
+    await context.control(sourceId, "pause");
+    expect(await redeliver()).toMatchObject({
+      status: "paused",
+      nextAt: null,
+      attemptedAt: retry!.attemptedAt,
+    });
+    expect(await context.control(sourceId, "disconnect")).toEqual([connection]);
+    expect(await redeliver()).toBeUndefined();
+  } finally {
+    await runtime.close();
+    await sql`delete from api_builds where revision=${runtime.settings.BUILD_REVISION}`;
+    await sql`delete from "user" where id=${owner.id}`;
+    await Promise.all([sql.close(), database.close()]);
+  }
+}, 270_000);
