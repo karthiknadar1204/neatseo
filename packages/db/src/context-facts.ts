@@ -27,6 +27,8 @@ import { contextClaims } from "./context-analysis-claims";
 import {
   claimKey,
   claimDetail,
+  propertyVariants,
+  singleClaimKey,
   comparisons,
   validStatus,
   rejectChange as changed,
@@ -61,12 +63,14 @@ type Group = {
   uses: ContextUse[];
 };
 function groupDocuments(
-  rows: DocumentRow[],
+  rows: Map<string, DocumentRow>,
   bySource: Map<string, SourceRow>,
   references: ContextReference[],
+  current: Map<string, FactRow>,
 ) {
   const groups = new Map<string, Group>();
-  for (const doc of rows) {
+  const equivalents = new Map<string, Set<string>>();
+  for (const doc of rows.values()) {
     const source = bySource.get(doc.sourceId);
     if (!source || doc.retiredAt) continue;
     doc.passages.forEach((p, index) => {
@@ -79,6 +83,23 @@ function groupDocuments(
             : p.kind === "feedback"
               ? contextDigest([source.id, p.location])
               : statement(p);
+        if (claim?.units && extracted?.length === 1) {
+          const signature = singleClaimKey(claim, p.text);
+          const keys = equivalents.get(signature) ?? new Set<string>();
+          keys.add(key);
+          const identity = passageKey(rows, { documentId: doc.id, index });
+          for (const prior of propertyVariants(claim)) {
+            const row = current.get(prior);
+            if (
+              row &&
+              (row.status !== "withdrawn" ||
+                row.detail?.decision === "withdraw") &&
+              row.proofs.some((q) => passageKey(rows, q) === identity)
+            )
+              keys.add(prior);
+          }
+          equivalents.set(signature, keys);
+        }
         const group: Group = groups.get(key) ?? {
           detail: claim
             ? claimDetail(claim)
@@ -114,6 +135,28 @@ function groupDocuments(
         }
         groups.set(key, group);
       }
+    });
+  }
+  for (const keys of equivalents.values()) {
+    if (keys.size < 2) continue;
+    const candidates = [...keys].sort();
+    const decisions = candidates.filter((k) => current.get(k)?.decidedAt);
+    if (decisions.length > 1) continue;
+    const key =
+      decisions[0] ??
+      candidates.find(
+        (k) => current.get(k) && current.get(k)?.status !== "withdrawn",
+      ) ??
+      candidates[0]!;
+    const inputs = candidates.flatMap((k) => groups.get(k) ?? []);
+    const first = inputs[0];
+    if (!first) continue;
+    for (const candidate of candidates) groups.delete(candidate);
+    groups.set(key, {
+      ...first,
+      proofs: inputs
+        .flatMap((group) => group.proofs)
+        .sort((a, b) => proofKey(a).localeCompare(proofKey(b))),
     });
   }
   return groups;
@@ -224,11 +267,11 @@ export async function reconcileFacts(
   const current = new Map(
     history.filter((f) => !f.retiredAt).map((f) => [f.key, f]),
   );
-  const groups = groupDocuments(docs, bySource, local.references);
+  const byDoc = new Map(docs.map((d) => [d.id, d]));
+  const groups = groupDocuments(byDoc, bySource, local.references, current);
   const now = new Date();
   const retire: string[] = [],
     insert: FactRow[] = [];
-  const byDoc = new Map(docs.map((d) => [d.id, d]));
   if (decision) {
     const row = history.find((f) => !f.retiredAt && f.id === decision.id);
     const readable = row?.proofs.some((proof) => {
@@ -384,6 +427,23 @@ function present(
   const output: ContextFact[] = [];
   const versions = new Map<string, ContextVersion[]>();
   const replaced = new Set<string>();
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  const activeProofs = new Set(
+    rows.flatMap((row) =>
+      row.retiredAt || row.status === "withdrawn"
+        ? []
+        : row.proofs.map(proofKey),
+    ),
+  );
+  const analyzed = new Set<string>();
+  for (const doc of byDoc.values()) {
+    const source = bySource.get(doc.sourceId);
+    if (!source || doc.retiredAt || !visible(source)) continue;
+    for (const passage of doc.passages) {
+      if (contextClaims(source, passage) !== undefined)
+        analyzed.add(contextDigest([source.id, passage.text]));
+    }
+  }
   for (const row of rows) {
     if (
       row.retiredAt ||
@@ -392,18 +452,19 @@ function present(
       row.uses.length
     )
       continue;
-    const original = rows.find((r) => r.id === row.previous);
-    if (!original || original.decidedAt || original.detail?.proposal) continue;
+    const original = row.previous && byId.get(row.previous);
+    if (!original || original.decidedAt) continue;
     if (
       row.proofs.every((p) => {
         const doc = byDoc.get(p.documentId);
         const source = doc && bySource.get(doc.sourceId);
         const passage = doc?.passages[p.index];
         return (
-          source &&
-          passage &&
-          !doc?.retiredAt &&
-          contextClaims(source, passage) !== undefined
+          activeProofs.has(proofKey(p)) ||
+          (!original.detail?.proposal &&
+            source &&
+            passage &&
+            analyzed.has(contextDigest([source.id, passage.text])))
         );
       })
     )

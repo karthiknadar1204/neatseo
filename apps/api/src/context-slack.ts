@@ -148,7 +148,7 @@ function stage(text: string): NonNullable<Passage["stage"]> {
   )
     return "proposal";
   if (
-    /\b(plan(?:s|ned|ning)?|roadmap|scheduled|will|aiming|target(?:ing)?|next week|tomorrow|upcoming)\b/.test(
+    /\b(plans? to|planned|planning|roadmap|scheduled|will|aiming|target(?:ing)?|next week|tomorrow|upcoming)\b/.test(
       statement,
     )
   )

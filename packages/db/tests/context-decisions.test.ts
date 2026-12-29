@@ -548,3 +548,96 @@ test("An explicit dated successor stays separate from a current price and an unr
     );
   }
 });
+
+test("An extracted unit repeated in a property label leaves one decision and three independent proofs", async () => {
+  for (const order of [
+    ["includes_requests", "includes", "includes"],
+    ["includes", "includes requests", "includes_requests"],
+  ] as const) {
+    const p = await project();
+    const text = "Pro includes 50 requests per month in India.";
+    const claim = { ...price("50", "India"), units: "requests", quote: text };
+    const first = await attach(p, "slack", text, {
+      ...claim,
+      property: order[0],
+    });
+    const approved = byText(
+      await p.service.review(first.fact.id, "approve", {
+        publicText: "The monthly Pro allowance in India is 50 requests.",
+        route: p.route,
+      }),
+      text,
+    );
+    const second = await attach(p, "notion", text, {
+      ...claim,
+      property: order[1],
+    });
+    const third = await attach(p, "google-docs", text, {
+      ...claim,
+      property: order[2],
+    });
+    const view = await p.service.get();
+    const shown = view.facts.filter((f) => f.text === text);
+    expect(shown).toHaveLength(1);
+    expect(shown[0]?.status).toBe("approved");
+    expect(shown[0]?.history.some((v) => v.id === approved.id)).toBeTrue();
+    expect(shown[0]?.evidence.map((e) => e.provider).sort()).toEqual([
+      "google-docs",
+      "notion",
+      "slack",
+    ]);
+    expect(
+      view.activity.some((e) => e.detail === text && e.status === "withdrawn"),
+    ).toBeFalse();
+    const published = async () => p.visible(new Date(), p.route);
+    expect((await published())[0]?.proofs).toHaveLength(3);
+    await p.service.control(first.source.id, "disconnect");
+    expect((await published())[0]?.proofs).toHaveLength(2);
+    await p.service.control(second.source.id, "disconnect");
+    expect((await published())[0]?.proofs).toHaveLength(1);
+    await p.service.control(third.source.id, "sync");
+    await finishContext(
+      db,
+      await start(third.source.id),
+      { ...third.item, title: "Revised heading" },
+      vault,
+    );
+    const renamed = await p.service.get();
+    expect(renamed.facts.filter((f) => f.text === text)).toHaveLength(1);
+    const last = byText(renamed, text);
+    expect(last.status).toBe("approved");
+    expect(last.evidence[0]?.sourceId).toBe(third.source.id);
+    expect(JSON.stringify(await p.service.get())).not.toContain(first.item.url);
+    await p.service.control(third.source.id, "disconnect");
+    expect(await published()).toHaveLength(0);
+  }
+});
+
+test("Common figures and wording cannot merge different properties or differently qualified passages", async () => {
+  const p = await project();
+  const text = "Pro includes 50 requests per month in India.";
+  const claim = {
+    ...price("50", "India"),
+    units: "requests",
+    quote: text,
+    property: "includes",
+  };
+  await attach(p, "slack", text, claim);
+  await attach(p, "google-docs", text, {
+    ...claim,
+    property: "additional_requests",
+  });
+  const other =
+    "Pro includes 50 requests per month in India for customers on annual contracts.";
+  await attach(p, "notion", other, {
+    ...claim,
+    quote: other,
+    property: "includes_requests",
+    audience: "customers on annual contracts",
+  });
+  expect(
+    (await p.service.get()).facts.filter(
+      (f) => f.text === text || f.text === other,
+    ),
+  ).toHaveLength(3);
+});

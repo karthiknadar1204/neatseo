@@ -38,6 +38,34 @@ export function claimKey(c: ContextClaim) {
     c.uncertain,
   ]);
 }
+function propertyWords(value: string) {
+  return normalize(value)!.replace(/[ _-]+/gu, " ");
+}
+export function propertyBase(claim: ContextClaim) {
+  const label = propertyWords(claim.property);
+  const suffix = claim.units && " " + propertyWords(claim.units);
+  return suffix && label.endsWith(suffix)
+    ? label.slice(0, -suffix.length)
+    : label;
+}
+export function propertyVariants(claim: ContextClaim) {
+  if (!claim.units) return [claimKey(claim)];
+  const stem = propertyBase(claim);
+  const unit = propertyWords(claim.units);
+  const alternatives = new Set([claim.property]);
+  for (const separator of [" ", "_", "-"]) {
+    alternatives.add(stem.replaceAll(" ", separator));
+    alternatives.add((stem + " " + unit).replaceAll(" ", separator));
+  }
+  return [...alternatives].map((property) => claimKey({ ...claim, property }));
+}
+export function singleClaimKey(claim: ContextClaim, text: string) {
+  return contextDigest([
+    text.normalize("NFC").trim().replace(/\s+/gu, " "),
+    claim.quote.normalize("NFC").trim().replace(/\s+/gu, " "),
+    claimKey({ ...claim, property: propertyBase(claim) }),
+  ]);
+}
 export function claimDetail(c: ContextClaim): ContextDetail {
   return {
     proposal: c.quote,

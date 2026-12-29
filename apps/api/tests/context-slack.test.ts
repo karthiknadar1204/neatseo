@@ -189,6 +189,7 @@ test("Explicit general availability stays a suggestion and narrowed threads cann
     "This is not yet available.",
     "Draft copy: the export is now available to everyone.",
     "決定前の案です。",
+    "The annual plan includes ten seats.",
   ]) {
     expect(slackPassages(current, root, [{ ts: root, text }])[0]?.stage).toBe(
       "discussion",

@@ -136,8 +136,7 @@ export function contextWebhooks(
       provider === "slack"
         ? env.CONTEXT_SLACK_SIGNING_SECRET
         : env.CONTEXT_NOTION_VERIFICATION_TOKEN;
-    const handshake =
-      provider === "notion" && !secret && !c.req.header("X-Notion-Signature");
+    const handshake = provider === "notion" && !secret;
     if (!secret && !handshake) return c.notFound();
     if (secret && !verified(provider, secret, raw, c.req.raw.headers))
       return c.body(null, 401);

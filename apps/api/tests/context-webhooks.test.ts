@@ -132,6 +132,12 @@ test("Signing uses the exact request bytes and rejects stale Slack challenges, a
   });
   expect(verify.status).toBe(200);
   expect(await verify.text()).toBe("");
+  const signedSetup = await empty.request(
+    "/notion",
+    notionRequest({ verification_token: verification }),
+  );
+  expect(signedSetup.status).toBe(200);
+  expect(await signedSetup.text()).toBe("");
 });
 
 test("Slack edits and reply deletions activate the selected channel and thread once while unrelated messages stay out", async () => {

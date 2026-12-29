@@ -5,6 +5,8 @@ import { and, isNull } from "drizzle-orm";
 import { contextClaims } from "./context-analysis-claims";
 import {
   claimKey,
+  propertyBase,
+  propertyVariants,
   comparisons,
   sameRoute,
   validStatus,
@@ -60,10 +62,14 @@ export function proofSet(
       const source = doc && bySource.get(doc.sourceId);
       if (!entry || doc?.retiredAt || !source || !readableSource(source))
         return false;
-      const claim = contextClaims(source, entry)?.find(
-        (c) => claimKey(c) === row.key,
+      const extracted = contextClaims(source, entry);
+      const claim = extracted?.find(
+        (c) =>
+          claimKey(c) === row.key ||
+          (extracted.length === 1 && propertyVariants(c).includes(row.key)),
       );
-      if (claim) claims.set(row.key, claim);
+      if (claim)
+        claims.set(row.key, { ...claim, property: propertyBase(claim) });
       return true;
     });
     if (proofs.length) available.set(row.key, proofs);

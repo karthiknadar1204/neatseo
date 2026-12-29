@@ -16,7 +16,7 @@ function input(p: ContextPassage) {
     language: p.language ?? null,
     surrounding: p.surrounding ?? null,
     headings: p.headingPath ?? [],
-    stage: p.stage ?? null,
+    stage: p.stage === "discussion" ? null : (p.stage ?? null),
   };
 }
 
@@ -214,7 +214,10 @@ export function validatedClaims(
       const key = contextDigest(claim);
       if (distinct.has(key)) continue;
       distinct.add(key);
-      const stage = p.stage && p.stage !== "release" ? p.stage : claim.stage;
+      const stage =
+        p.stage && p.stage !== "release" && p.stage !== "discussion"
+          ? p.stage
+          : claim.stage;
       const proposed: ContextClaim = {
         ...claim,
         stage,
