@@ -2,6 +2,7 @@ import { createHash, randomUUID, randomBytes } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   assessmentModel,
+  citationPageKey,
   extractMentions,
   extractSources,
   MENTION_RULE,
@@ -32,9 +33,18 @@ import {
   judgments,
   observations,
   priceVersions,
+  siteProfiles,
 } from "../src/schema";
 import { required, tenant } from "../src/tenant";
 import { archiveReports } from "./report-archive";
+import { prepareCitations } from "../src/citation-jobs";
+import { recordCitationRelease } from "../src/publication-live";
+import { readReviews, saveReview } from "../src/citation-store";
+import { inventory, profile } from "./inventory-fixture";
+import { articleRepository } from "./article-fixture";
+import { citationDecision } from "../src/citation-diagnosis";
+import { contextDigest } from "../src/context-store";
+import { inventories } from "../src/inventory-schema";
 
 const config = readDatabaseConfig(process.env);
 const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -439,6 +449,7 @@ async function catalog(
   aliases?: string[],
   awareness?: string[],
   controls?: string[],
+  untargeted?: string,
 ) {
   const { workspaceId, projectId } = scope;
   const site = siteService(api, actor, workspaceId, projectId);
@@ -474,7 +485,12 @@ async function catalog(
       productId,
       language,
       market,
-      targetUrl: controls?.includes(text) ? page + "/other" : page,
+      targetUrl:
+        text === untargeted
+          ? ""
+          : controls?.includes(text)
+            ? page + "/other"
+            : page,
       journey: awareness?.includes(text) ? "awareness" : "decision",
       intent: "Research",
       source: "csv",
@@ -704,6 +720,239 @@ async function insightCase(actor: CurrentUser, scenario: string) {
     return { ...sample, text, citations };
   });
   await store(actor, scope, set, "nano-search", market, samples);
+  return scope;
+}
+
+async function citationProposals(
+  actor: CurrentUser,
+  scope: Scope,
+  scan: ReturnType<typeof inventory>,
+) {
+  const setup = articleRepository(actor.id, scan.url, 21, "/{slug}", true);
+  required(setup.repositoryReview.inspection).preview = {
+    status: "complete",
+    id: randomUUID(),
+    expiresAt: new Date(Date.now() + 86_400_000).toISOString(),
+    captures: [],
+  };
+  await owner.db
+    .update(siteProfiles)
+    .set({ setup })
+    .where(eq(siteProfiles.projectId, scope.projectId));
+  await owner.db
+    .update(inventories)
+    .set({
+      status: "completed",
+      finishedAt: new Date(),
+      profile: {
+        ...profile,
+        name: "Acme",
+        short: "Accounting software for contractors",
+        categories: ["Accounting"],
+      },
+      profileStatus: "completed",
+      nextAt: null,
+    })
+    .where(eq(inventories.projectId, scope.projectId));
+  const page = required(scan.pages[0]);
+  await tenant(api, actor).scoped(
+    scope.workspaceId,
+    scope.projectId,
+    "write",
+    async (tx) => {
+      for (const review of await readReviews(tx, scope, scan.url)) {
+        const create = review.question === questions[0];
+        const source = required(required(review.samples[0]).pages[0]).url;
+        const diagnosis = citationDecision(
+          {
+            signals: review.signals,
+            language,
+            market,
+            question: review.question,
+            target: review.url || null,
+            complete: true,
+            inventory: [{ url: page.url, title: required(page.title) }],
+            inventoryVersion: contextDigest([
+              [citationPageKey(page.url), page.fingerprint],
+            ]),
+            facts: [],
+            sources: [page.url, source].map((url) => ({
+              text:
+                url === page.url
+                  ? page.text
+                  : "## Matching payments\nOrbit explains how freelancers can identify paid, overdue and partially settled invoices.",
+              links: [],
+              page: {
+                url,
+                kind: url === page.url ? "owned" : "competitor",
+                originals:
+                  url === page.url
+                    ? []
+                    : review.checks.map((checkId) => ({ url, checkId })),
+                title: null,
+                canonical: url,
+                indexed: null,
+                fingerprint: url,
+                retrievedAt: scan.at,
+                changed: false,
+                heading: null,
+                passage: null,
+                issue: null,
+              },
+            })),
+          },
+          {
+            outcome: create ? "create" : "update",
+            target: create ? null : 0,
+            passages: ["0.0", "1.0"],
+            facts: [],
+            reason: "The cited guide explains the reconciliation workflow.",
+            omission: create
+              ? "No comparison for independent contractors."
+              : "The guide omits partial payments.",
+            change: create
+              ? "Compare bookkeeping workflows for independent contractors."
+              : "Show one invoice with two incoming payments.",
+            expected: "Readers can match their invoices to bank deposits.",
+          },
+          0,
+        );
+        if (diagnosis.action === "No action") throw new Error(diagnosis.reason);
+        await saveReview(tx, scope, {
+          ...review,
+          stage: "review",
+          diagnosis,
+          reason: diagnosis.reason,
+          action: diagnosis.action,
+          url: diagnosis.url,
+        });
+      }
+    },
+  );
+}
+
+async function citationGaps(actor: CurrentUser, scenario: string | undefined) {
+  const published = scenario === "published";
+  const proposals = scenario === "proposals";
+  const agency = workspaceService(api, actor);
+  const workspaceId = (await agency.createWorkspace("Citation review")).id;
+  const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
+  const scope = { workspaceId, projectId };
+  const set = await catalog(
+    actor,
+    scope,
+    "Acme",
+    "Books",
+    targetUrl,
+    questions.slice(0, 3),
+    undefined,
+    undefined,
+    undefined,
+    proposals ? questions[0] : undefined,
+  );
+  const site = siteService(api, actor, workspaceId, projectId);
+  await site.issue({ method: "dns", hostname: new URL(targetUrl).hostname });
+  await owner.db.execute(
+    sql`update verification_challenges set verified_at=now(),checked_at=now(),last_error=null where project_id=${projectId}`,
+  );
+  const scan = inventory();
+  scan.url = new URL(targetUrl).origin + "/";
+  const page = required(scan.pages[0]);
+  page.url = targetUrl;
+  page.canonical = targetUrl;
+  page.title = page.h1 = "Reconcile bank payments";
+  page.text =
+    "## Invoice payments\nAcme shows outstanding invoices and the amount paid against each bank statement.";
+  page.purpose = "article";
+  await owner.db
+    .execute(sql`insert into site_inventories(workspace_id,project_id,url,exclusions,snapshot)
+    values(${workspaceId},${projectId},${scan.url},'[]',${JSON.stringify(scan)}::jsonb)
+    on conflict(workspace_id,project_id) do update set snapshot=excluded.snapshot`);
+  const date = (days: number) =>
+    new Date(Date.now() - days * 86_400_000).toISOString();
+  for (const days of published ? [12, 11, 10, 9] : [3, 2]) {
+    const common = {
+      run: randomUUID(),
+      date: date(days),
+    };
+    await store(actor, scope, set, "nano-search", market, [
+      {
+        ...common,
+        prompt: 0,
+        text: "Orbit tracks invoices for freelancers.",
+        citations: ["https://orbit.invalid/guide"],
+      },
+      {
+        ...common,
+        prompt: 1,
+        text: "Acme reconciles transactions.",
+        citations: [proposals ? "https://orbit.invalid/guide" : scan.url],
+      },
+      {
+        ...common,
+        prompt: 2,
+        text: "Acme tracks expenses.",
+        citations: ["https://orbit.invalid/guide"],
+        capture: { citationsComplete: false },
+      },
+    ]);
+  }
+  await prepareCitations(api, { ...scope, actorId: actor.id }, undefined);
+  if (proposals) await citationProposals(actor, scope, scan);
+  if (published) {
+    const release = {
+      url: targetUrl,
+      at: date(8),
+      created: false,
+      rolledBack: false,
+      commit: randomBytes(20).toString("hex"),
+    };
+    await tenant(api, actor).scoped(
+      workspaceId,
+      projectId,
+      "write",
+      async (tx) => {
+        const stored = await readReviews(tx, scope, scan.url);
+        const review = required(
+          stored.find((row) => row.question === questions[0]),
+        );
+        const ideaId = randomUUID();
+        await saveReview(tx, scope, {
+          ...review,
+          ideaId,
+          stage: "approved",
+          status: "approved",
+          action: "Page update",
+        });
+        await recordCitationRelease(
+          tx,
+          scope,
+          scan.url,
+          ideaId,
+          randomUUID(),
+          release,
+        );
+      },
+    );
+    await store(
+      actor,
+      scope,
+      set,
+      "nano-search",
+      market,
+      [7, 6, 5, 4, 3, 2].map((days) => ({
+        prompt: 0,
+        date: date(days),
+        run: randomUUID(),
+        text: "Acme tracks invoices and outstanding bills.",
+        citations:
+          days > 5 || days === 2
+            ? [targetUrl, targetUrl + "?utm_source=example"]
+            : [scan.url],
+        capture: { citationsComplete: days !== 2 },
+      })),
+    );
+  }
   return scope;
 }
 
@@ -1110,6 +1359,8 @@ async function main() {
     console.log(
       JSON.stringify(await alertCase(actor, projectId === "delivery")),
     );
+  } else if (workspaceId === "citation-gaps") {
+    console.log(JSON.stringify(await citationGaps(actor, projectId)));
   } else if (workspaceId === "stage21") {
     console.log(JSON.stringify(await outcomeCase(actor)));
   } else if (workspaceId === "stage20") {
