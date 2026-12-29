@@ -13,6 +13,7 @@ import { belongsTo, brokenDestination } from "./article-evidence-sources";
 import type { ArticleRuntime } from "./article-runtime";
 import { synchronizeArticle } from "./editorial-checks";
 import type { EditorialContext } from "./editorial-context";
+import { canonicalLinks, citationVariants } from "./editorial-check-links";
 
 type Passage = { id: string; quote: string };
 type PageCheck = { url: string; passages: Passage[][] };
@@ -183,6 +184,23 @@ export function sourceReadKey(cacheKey: string, url: string) {
     "-source-" +
     createHash("sha256").update(url).digest("hex").slice(0, 20)
   );
+}
+
+export async function resolveCitationRedirects(
+  ctx: EditorialContext,
+  runtime: Pick<ArticleRuntime, "read">,
+) {
+  const redirects = new Map<string, string>();
+  for (const [url, destination] of citationVariants(ctx)) {
+    const read = await runtime.read(
+      sourceReadKey(ctx.cacheKey, url),
+      url,
+      ctx.input.market.language,
+    );
+    if (read.ok && read.page.url === destination)
+      redirects.set(url, destination);
+  }
+  return redirects.size ? canonicalLinks(ctx, redirects) : ctx.draft.markdown;
 }
 
 export async function liveEvidence(

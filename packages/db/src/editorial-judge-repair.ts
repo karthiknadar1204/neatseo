@@ -7,7 +7,12 @@ import {
 } from "@repo/contracts";
 import type { EditorialContext } from "./editorial-context";
 import { ArticleModelError, type ArticleRuntime } from "./article-runtime";
-import { introducedTerms, standaloneListSize } from "./article-guidelines";
+import {
+  introducedTerms,
+  minimumArticleWords,
+  standaloneListSize,
+} from "./article-guidelines";
+import { words } from "./article-evidence-sources";
 import { writingContext } from "./article-style";
 import { actionPlacement } from "./editorial-template";
 import { currentPassages, disputedClaims } from "./editorial-evidence";
@@ -312,6 +317,24 @@ function patchTask(
 ): Extract<ModelTask, { kind: "generate" }> {
   const { site } = evidence;
   const { template } = input;
+  const resize = targets.some((t) =>
+    t.issues.some((i) => i.code === "word_count"),
+  );
+  const count = (text: string) =>
+    words(
+      proseLines(text)
+        .lines.join("\n")
+        .replace(inlineCode, " ")
+        .replace(inlineLink, "$1"),
+      input.market.language,
+    ).length;
+  const missing = resize ? minimumArticleWords - count(draft.markdown) : 0;
+  const expand =
+    missing > 0
+      ? targets.filter(
+          (t) => t.id.startsWith("section_") && t.id !== "section_0",
+        )
+      : [];
   const actionSection =
     template?.version && !template.prohibitedBlocks.includes("cta")
       ? actionPlacement(template, draft).section
@@ -346,6 +369,11 @@ function patchTask(
       "For numbered sections return the entire body in Markdown, without its H1 or H2. Do not introduce new H1s or H2s. The introduction (section_0) cannot contain any headings. Remove any misplaced subheading and its duplicated content there, preserving independent material such as tables. The headings in outline already exist. Never repeat another section or apply a section-specific writing requirement to a different target. Change only the problematic passages. Retain all correct information, citations, formatting, working internal links, and the requested layout. Keep confirmed product names and relevant examples. Do not answer complaints in prose or discuss your changes. Avoid raw HTML, code expressions, and embedded media.",
       "For each rejected statement, fix the substance. Do not repeat the rejected wording with a different marker. Keep one verifiable claim per sentence. If a single passage cannot establish the whole sentence, split it into shorter statements, each followed by its own exact source URL in a Markdown link before the final punctuation. Drop any unsupported detail. Separate sourced facts from practical advice and illustrative examples. For a disputed table cell, correct just that product and column. Preserve the other cells and their evidence. If the entire row is disputed, narrow it to one supported comparison or move its supporting claims into separate sentences.",
       "When repairing word count, keep each existing heading and the requested call to action. If too short, expand the substantive sections with distinct practical decisions, worked examples and verification steps. Distribute the missing words across those sections with room to spare, without new factual claims, padding, extra headings or repetitions. If too long, condense the prose while preserving required material.",
+      ...(expand.length
+        ? [
+            "Meet minimumSectionWords for each marked section using a concrete hypothetical example or a reader decision. Keep all existing source URLs exactly as supplied.",
+          ]
+        : []),
       "When replacing a rejected offer, tie its price, term, quantity and conditions to the same owner quote. The evidence supplied with a contradiction describes what needs correcting. Do not copy the rejected association back into the draft. Keep the exact primary phrase intact even if removing other words from the introduction.",
       "For source_overlap or style_overlap, locate every listed phrase even across sentences, list items, links or table cells. The listed words are lowercased without punctuation. Rebuild the affected explanation around the reader's decision. Replace copied lists and examples with an original structure that preserves the requested format. Do not wrap the text in quotes or change only punctuation or individual synonyms. Keep supported facts, exact values, necessary citations and the author's voice.",
       "Every replacement will be checked against all sources again. Never paste source sentences to fix an unsupported claim. Extract the deciding conditions, preserve names and exact values, and give the reader a new explanation or example in your own words. Avoid strings of eight consecutive source words. Omit a nonessential detail if you cannot express it accurately without copying. For an answer-first issue, lead with a specific recommendation, condition or usable example.",
@@ -401,6 +429,10 @@ function patchTask(
         const section = plan.sections.find((s) => s.heading === t.heading);
         return {
           ...t,
+          ...(expand.includes(t) && {
+            minimumSectionWords:
+              count(t.text) + Math.ceil(missing / expand.length),
+          }),
           ...(section && {
             format: section.format,
             outcome: section.outcome,

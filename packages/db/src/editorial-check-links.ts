@@ -75,7 +75,44 @@ function destinations({ input, evidence }: EditorialContext) {
   return map;
 }
 
-export function canonicalLinks(ctx: EditorialContext) {
+export function citationVariants(ctx: EditorialContext) {
+  const sources = new Set(
+    ctx.evidence.sources.map((source) => encode(source.url)),
+  );
+  const variants = new Map<string, string>();
+  const unavailable = unavailableLinks(ctx.evidence);
+  for (const line of proseLines(ctx.draft.markdown).lines) {
+    for (const match of linksOf(line)) {
+      const raw = match[2]!;
+      if (
+        sources.has(raw) ||
+        variants.has(raw) ||
+        !safe(raw) ||
+        unavailable(raw)
+      )
+        continue;
+      const url = new URL(raw);
+      if (
+        url.pathname === "/" ||
+        url.pathname.endsWith("//") ||
+        url.href !== raw ||
+        belongsTo(url.hostname, ctx.input.profile.domain)
+      )
+        continue;
+      url.pathname = url.pathname.endsWith("/")
+        ? url.pathname.slice(0, -1)
+        : url.pathname + "/";
+      if (sources.has(url.href) && !unavailable(url.href))
+        variants.set(raw, url.href);
+    }
+  }
+  return variants;
+}
+
+export function canonicalLinks(
+  ctx: EditorialContext,
+  redirects?: ReadonlyMap<string, string>,
+) {
   const map = destinations(ctx);
   const sources = new Set(ctx.evidence.sources.map((s) => encode(s.url)));
   const unavailable = unavailableLinks(ctx.evidence);
@@ -102,6 +139,9 @@ export function canonicalLinks(ctx: EditorialContext) {
           if (!url || (!safe(url) && !/^\/(?![\\/])[^\s\\<>]*$/.test(url)))
             return full;
           const to = URL.parse(url, ctx.evidence.site.url);
+          const verified = redirects?.get(url);
+          if (verified && sources.has(verified) && map.has(verified))
+            return "[" + label + "](" + verified + ")";
           const destination = map.get(url);
           if (
             to &&

@@ -37,6 +37,8 @@ import {
 import type { EditorialContext } from "../src/editorial-context";
 import { hasMissingSection, sectionRepair } from "../src/editorial-sections";
 import {
+  canonicalLinks,
+  citationVariants,
   repeatedPageTitles,
   trimPageReferences,
 } from "../src/editorial-check-links";
@@ -909,6 +911,44 @@ test("canonical page links allow only known aliases and internal paths, excludin
       .map((i) => i.passage),
   ).toEqual(["[external](https://www.school.edu/costs)"]);
 });
+test("only confirmed redirects to exact evidence destinations repair external citations", () => {
+  const ctx = context();
+  const source = ctx.evidence.sources[0]!.url;
+  const variant = source + "/";
+  ctx.draft.markdown +=
+    "\n\n[fees](" +
+    variant +
+    ") [fees again](" +
+    variant +
+    ") `[code](" +
+    variant +
+    ")`";
+  const variants = citationVariants(ctx);
+  expect([...variants]).toEqual([[variant, source]]);
+  expect(codes(ctx)).toContain("invalid_link");
+  const unrelated = new Map([[variant, source + "-unknown"]]);
+  expect(canonicalLinks(ctx, unrelated)).toContain("[fees](" + variant + ")");
+  ctx.draft.markdown = canonicalLinks(ctx, variants);
+  expect(ctx.draft.markdown).toContain(
+    "[fees](" +
+      source +
+      ") [fees again](" +
+      source +
+      ") `[code](" +
+      variant +
+      ")`",
+  );
+  expect(codes(ctx)).not.toContain("invalid_link");
+  ctx.draft.markdown +=
+    "\n\n[variant](" +
+    variant +
+    "?different=true) [ambiguous](" +
+    variant +
+    "/)";
+  expect(citationVariants(ctx).size).toBe(0);
+  expect(codes(ctx)).toContain("invalid_link");
+});
+
 test("link placement never grows after replay or inserts into a heading, code or existing anchor", () => {
   const ctx = context();
   const labels = [

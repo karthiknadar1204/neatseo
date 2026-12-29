@@ -4,7 +4,7 @@ import {
   recordSupport,
 } from "./context-dependencies";
 import { writeCitationUpdate } from "./article-citation";
-import { liveEvidence } from "./editorial-live";
+import { liveEvidence, resolveCitationRedirects } from "./editorial-live";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { EditorialIssue, EditorialReport } from "@repo/contracts";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
@@ -286,7 +286,17 @@ export async function reviewPass(
   const deduplicated = focused
     ? ctx.draft
     : await reviewPageReferences(ctx, runtime);
-  const initial = editorialChecks({ ...ctx, draft: deduplicated });
+  const markdown = focused
+    ? deduplicated.markdown
+    : await resolveCitationRedirects({ ...ctx, draft: deduplicated }, runtime);
+  const initial = editorialChecks({
+    ...ctx,
+    draft: { ...deduplicated, markdown },
+  });
+  if (markdown !== deduplicated.markdown)
+    initial.fixes.push(
+      "Replaced redirected citations with their verified source URLs.",
+    );
   if (deduplicated.markdown !== ctx.draft.markdown)
     initial.fixes.push(
       "Consolidated repeated internal references after checking their context.",
