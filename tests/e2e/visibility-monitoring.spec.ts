@@ -144,6 +144,15 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
     await expect(
       evidence.getByRole("heading", { name: "Observed" }),
     ).toBeVisible();
+    await evidence.getByRole("tab", { name: "Review" }).click();
+    const updated = page.waitForResponse(
+      (r) => r.url().endsWith("/reanalyze") && r.request().method() === "POST",
+    );
+    await evidence.getByRole("button", { name: "Reanalyze this run" }).click();
+    const request = await updated;
+    expect(request.status()).toBe(202);
+    expect(request.request().postDataJSON().scope).toBe("comparison");
+    await expect(evidence).toContainText("Queued");
     await page.keyboard.press("Escape");
     await expect(evidence).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });

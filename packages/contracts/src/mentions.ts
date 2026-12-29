@@ -1,6 +1,6 @@
 import { z } from "zod/mini";
 
-export const MENTION_RULE = "mentions-v2";
+export const MENTION_RULE = "mentions-v3";
 
 const count = z.int().check(z.nonnegative());
 const position = z.nullable(z.int().check(z.positive()));
@@ -125,6 +125,21 @@ function occurrences(index: ReturnType<typeof indexText>, word: string) {
   return hits;
 }
 
+function lowercaseInProse(
+  text: string,
+  label: string,
+  start: number,
+  end: number,
+) {
+  if (!/^\p{Lu}\p{Ll}+$/u.test(label.normalize("NFKC"))) return false;
+  const token = text.slice(start, end);
+  return (
+    token === token.toLowerCase() &&
+    /\p{L}\s$/u.test(text.slice(Math.max(0, start - 3), start)) &&
+    /^\s\p{L}/u.test(text.slice(end, end + 3))
+  );
+}
+
 function candidates(text: string, entities: readonly MentionEntity[]) {
   const index = indexText(text);
   const groups = new Map<string, Candidate[]>();
@@ -152,7 +167,7 @@ function candidates(text: string, entities: readonly MentionEntity[]) {
             start,
             end,
             kind: label === name ? "name" : "alias",
-            common,
+            common: common || lowercaseInProse(text, label, start, end),
           });
       }
     }

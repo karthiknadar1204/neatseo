@@ -291,3 +291,32 @@ test("a review selects the rival when it shares a name with an owned product", (
     { name: "Studio", review: null, order: 1 },
   ]);
 });
+
+test("lowercase uses in ordinary sentences require review without losing original spelling or explicit names", () => {
+  const entityList = [
+    entity("Gather"),
+    entity("Améliore"),
+    entity("lumen"),
+    entity("Acme Studio"),
+    entity("ERP"),
+  ];
+  const text =
+    "Teams gather ideas. Cette étape améliore vos résultats. Use Gather, lumen and acme studio. Choose **gather** or an erp system.";
+  const hits = extractMentions(text, entityList);
+  expect(hits.map(({ quote, review }) => [quote, review])).toEqual([
+    ["gather", "common_word"],
+    ["améliore", "common_word"],
+    ["Gather", null],
+    ["lumen", null],
+    ["acme studio", null],
+    ["gather", null],
+    ["erp", null],
+  ]);
+  const { name, start, end } = hits[0]!;
+  expect(
+    extractMentions(text, entityList, [{ name, start, end, accept: true }])[0],
+  ).toMatchObject({ review: null, order: 1 });
+  expect(
+    extractMentions(text, entityList, [{ name, start, end, accept: false }]),
+  ).toHaveLength(hits.length - 1);
+});

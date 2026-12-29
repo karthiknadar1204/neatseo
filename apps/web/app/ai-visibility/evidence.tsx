@@ -53,6 +53,7 @@ export function Evidence({
 }: Props) {
   const [details, setDetails] = useState<Details>();
   const [failed, setFailed] = useState(false);
+  const [queued, setQueued] = useState<number>();
   const [attempt, refresh] = useState(0);
   const mutation = useMutation();
   const { checkId, analysisRevision, outcome } = s;
@@ -99,14 +100,20 @@ export function Evidence({
     mutation.pending ||
     details?.history?.pending ||
     version?.assessment === "pending";
-  function analyze(review?: MentionReview) {
+  function analyze(review?: MentionReview, wholeRun = false) {
     if (!answer) return;
+    setQueued(undefined);
     mutation.run(async (send) => {
-      await send(path + "/answers/" + answer.id + "/reanalyze", "POST", {
-        requestKey: crypto.randomUUID(),
-        scope: "answer",
-        review,
-      });
+      const result = await send(
+        path + "/answers/" + answer.id + "/reanalyze",
+        "POST",
+        {
+          requestKey: crypto.randomUUID(),
+          scope: wholeRun ? "comparison" : "answer",
+          review,
+        },
+      );
+      if (wholeRun) setQueued((await result.json()).queued);
       refresh((n) => n + 1);
       reload();
     });
@@ -256,9 +263,9 @@ export function Evidence({
                       {can(role, "prompts.manage") && (
                         <div className="grid justify-items-start gap-2 border-t pt-4">
                           <p className="text-muted-foreground">
-                            After editing names under Plan a check → Brand &amp;
-                            competitors, apply the latest rules to this saved
-                            answer. No new provider request.
+                            Apply current brand names and matching rules to
+                            saved answers. This runs locally without buying new
+                            checks.
                           </p>
                           <Button
                             variant="outline"
@@ -267,6 +274,20 @@ export function Evidence({
                           >
                             Reanalyze saved answer
                           </Button>
+                          <Button
+                            variant="outline"
+                            disabled={busy}
+                            onClick={() => analyze(undefined, true)}
+                          >
+                            Reanalyze this run
+                          </Button>
+                          {queued !== undefined && (
+                            <p role="status">
+                              Queued {queued} saved{" "}
+                              {queued === 1 ? "answer" : "answers"} for
+                              reanalysis.
+                            </p>
+                          )}
                         </div>
                       )}
                       {details.history?.pending && (
