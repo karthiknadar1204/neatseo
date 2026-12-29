@@ -1242,6 +1242,29 @@ test("an approved outline, destination, call to action and excluded terms are ch
   expect(codes(ctx)).toContain("template_faq");
 });
 
+test("section repairs keep the approved call to action in a single section", () => {
+  const ctx = templatedArticle();
+  const { cta } = ctx.input.template!;
+  const original = ctx.draft.markdown;
+  const last = "section_" + ctx.plan.sections.length;
+  ctx.draft.markdown = original.replace(
+    "## Lesson schedule",
+    "**" + cta + "**\n\n## Lesson schedule",
+  );
+  const issues = editorialChecks(ctx).issues.filter(
+    (i) => i.code === "template_cta",
+  );
+  expect(issues).toHaveLength(1);
+  expect(repairTargets(ctx, issues)[0]?.id).not.toBe(last);
+  expect(rewriteTask(ctx, "Use shorter sentences.").task.state).toMatchObject({
+    actionSection: last,
+  });
+  ctx.draft.markdown = original + "\n\n" + cta;
+  expect(codes(ctx)).toContain("template_cta");
+  ctx.draft.markdown = original;
+  expect(codes(ctx)).toEqual([]);
+});
+
 test("the pinned Eve skill reaches a separate review and every style decision must pass", () => {
   const ctx = templatedArticle();
   const task = styleTask(ctx);

@@ -28,7 +28,7 @@ export function writingSkill(template: PinnedTemplate) {
       template.prohibitedBlocks.includes("cta")
         ? "Do not include a call to action."
         : template.cta &&
-          `Call to action (${template.requiredBlocks.includes("cta") ? "use this exact sentence before any FAQ" : "optional"}): ${template.cta}`,
+          `Call to action (${template.requiredBlocks.includes("cta") ? "use this exact sentence once before any FAQ" : "optional, at most once"}): ${template.cta}`,
       template.sample &&
         `Starter paragraph for style only, if no matching examples are supplied: ${template.sample}`,
       ...template.conflicts,

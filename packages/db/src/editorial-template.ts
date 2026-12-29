@@ -46,6 +46,21 @@ const plain = (text: string) =>
     .replace(/\s+/gu, " ")
     .trim();
 
+export function actionPlacement(template: PinnedTemplate, draft: ArticleDraft) {
+  const sentence = plain(template.cta);
+  const body = sectionBlocks(draft.markdown).filter(
+    (section) => section.heading !== draft.faqHeading,
+  );
+  const matches = body.flatMap(({ text, id }) => {
+    const visible = proseLines(text).lines.join("\n").replace(inlineCode, " ");
+    const count = sentence ? plain(visible).split(sentence).length - 1 : 0;
+    return count ? [{ id, count }] : [];
+  });
+  const section = matches.at(-1)?.id ?? body.at(-1)?.id;
+  const duplicates = matches.filter((m) => m.id !== section || m.count > 1);
+  return { section, duplicates, present: matches.length > 0 };
+}
+
 export function templateIssues(template: PinnedTemplate, draft: ArticleDraft) {
   const issues: EditorialIssue[] = [];
   if (!template.version) return issues;
@@ -60,21 +75,34 @@ export function templateIssues(template: PinnedTemplate, draft: ArticleDraft) {
     .replace(inlineCode, " ");
   const sections = sectionBlocks(visible);
   const intro = sections[0]!.text;
-  const body = sections.filter((s) => s.heading !== draft.faqHeading);
-  const cta =
-    template.cta &&
-    body.find((s) => plain(s.text).includes(plain(template.cta)));
+  const action = actionPlacement(template, draft);
+  if (!template.prohibitedBlocks.includes("cta")) {
+    for (const { id } of action.duplicates)
+      issues.push({
+        code: "template_cta",
+        severity: "block",
+        sectionId: id,
+        message:
+          id === action.section
+            ? "Keep only one copy of the call to action in this section."
+            : "Remove the duplicate call to action. It appears later in the article.",
+        passage: template.cta,
+      });
+  }
   const present: Record<TemplateBlock, boolean> = {
     tldr: /^>\s*\*\*TL;DR/i.test(intro),
     comparison_table: hasTable(visible),
     cover: !!draft.cover,
     visuals: draft.figures.length > 0,
     faq: !!draft.faqHeading && draft.faq.length > 0,
-    cta: !!cta,
+    cta: action.present,
   };
   for (const key of template.requiredBlocks) {
     if (present[key]) continue;
-    const passage = key === "cta" ? body.at(-1)?.heading : undefined;
+    const passage =
+      key === "cta"
+        ? sections.find((s) => s.id === action.section)?.heading
+        : undefined;
     block(
       "template_" + key,
       key === "cta"

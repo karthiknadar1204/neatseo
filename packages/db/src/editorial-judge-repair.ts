@@ -9,6 +9,7 @@ import type { EditorialContext } from "./editorial-context";
 import { ArticleModelError, type ArticleRuntime } from "./article-runtime";
 import { introducedTerms, standaloneListSize } from "./article-guidelines";
 import { writingContext } from "./article-style";
+import { actionPlacement } from "./editorial-template";
 import { currentPassages, disputedClaims } from "./editorial-evidence";
 import { articleSlug, authorRules } from "./article-writer-plan";
 import {
@@ -293,11 +294,16 @@ export function repairTargets(
 }
 
 function patchTask(
-  { input, plan, evidence }: EditorialContext,
+  { input, plan, evidence, draft }: EditorialContext,
   targets: Target[],
   feedback?: string,
 ): Extract<ModelTask, { kind: "generate" }> {
   const { site } = evidence;
+  const { template } = input;
+  const actionSection =
+    template?.version && !template.prohibitedBlocks.includes("cta")
+      ? actionPlacement(template, draft).section
+      : undefined;
   return {
     kind: "generate",
     search: false,
@@ -305,6 +311,11 @@ function patchTask(
     maxOutputTokens: 12000,
     instructions: [
       authorRules,
+      ...(actionSection
+        ? [
+            "The call to action belongs only in the section named by actionSection. Keep it there once if required or already present. Remove duplicates elsewhere. If that section is outside the repair targets, do not insert the call to action.",
+          ]
+        : []),
       input.internalLinks
         ? "Link a related page on this site once, using a phrase that reads naturally in context. Never append its page title to the ends of sentences as a source marker. For repeated internal links, keep one contextual link in the indicated section and remove only redundant references. Preserve the factual meaning and necessary external citations."
         : "Omit links and references to this site. Keep necessary external citations.",
@@ -326,6 +337,7 @@ function patchTask(
       "Fix an incorrect number using ONE quoted passage or remove the sentence. Do not calculate an alternative. Cite evidence inline using Markdown links with exact supplied URLs. No bare URLs, reference markers, or invented links. For a repeated passage replace the reasoning or example. An article length issue applies to the total article, not each section. Preserve a concise introduction. For a metadata target use a single plain-text line. Include the exact primary keyword naturally within the first 120 words when revising the introduction. Keep the primary keyword in a revised title. Preserve the requested table and list placement.",
     ].join("\n"),
     state: {
+      ...(actionSection && { actionSection }),
       ...(feedback && { feedback }),
       language: input.market.language,
       market: input.market.country,
