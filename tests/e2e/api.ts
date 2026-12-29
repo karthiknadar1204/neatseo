@@ -23,7 +23,7 @@ export const apiEnv = {
   GOOGLE_CLIENT_SECRET: "e2e",
 };
 
-const vault = randomBytes(32).toString("base64");
+export const vault = randomBytes(32).toString("base64");
 
 export function connectOpenAI(
   client: APIRequestContext,

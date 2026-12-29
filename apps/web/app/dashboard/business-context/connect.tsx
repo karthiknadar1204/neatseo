@@ -3,7 +3,13 @@ import type {
   ContextPreviewRequest,
   ContextProvider,
 } from "@repo/contracts";
-import { ArrowLeft, CircleAlert, LockKeyhole, ScanEye } from "lucide-react";
+import {
+  ArrowLeft,
+  CircleAlert,
+  CircleCheck,
+  LockKeyhole,
+  ScanEye,
+} from "lucide-react";
 import { useState, type FormEvent } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -69,6 +75,7 @@ export function ReadIssues({
 }
 
 const errors = {
+  exists: "This link is already in Sources. Manage sync there.",
   invalid: "Check the link and try again.",
   denied: "Access denied. Check the connected account and sharing permissions.",
   missing: "Location unavailable. Check the link and sharing permissions.",
@@ -83,6 +90,7 @@ export function Connect({
   drive,
   comments,
   reconnect,
+  sourceId,
   actions,
   close,
 }: {
@@ -92,6 +100,7 @@ export function Connect({
   drive: boolean;
   comments: boolean;
   reconnect: { url: string; title: string }[];
+  sourceId?: string;
   actions: ContextActions;
   close: () => void;
 }) {
@@ -100,13 +109,17 @@ export function Connect({
   const [validation, setValidation] = useState("");
   const [locations, setLocations] = useState("");
   const [descendants, setDescendants] = useState(false);
-  const scope =
-    provider === "notion" && descendants ? { descendants: true } : {};
+  const scope = {
+    sourceId,
+    ...(provider === "notion" && descendants && { descendants: true }),
+  };
   const check = useMutation();
   const { location, access } = permissions[provider];
   const pending = check.pending || actions.pending;
   const available =
     preview?.items.filter((item) => item.status === "ok").length ?? 0;
+  const existing =
+    preview?.items.filter((item) => item.status === "exists").length ?? 0;
   const items =
     preview?.items.flatMap((item) =>
       item.status === "ok" && selected.includes(item.url)
@@ -135,6 +148,8 @@ export function Connect({
     check.run(async (send) => {
       const response = await send(actions.path + "/preview", "POST", request, {
         CONTEXT_UNAVAILABLE: "This provider is unavailable. Try again later.",
+        CONTEXT_CHANGED:
+          "Access changed. Reload Sources and choose a saved account again.",
         CONTEXT_PREVIEW_EXPIRED:
           "The connection expired. Cancel and connect again.",
       });
@@ -144,6 +159,7 @@ export function Connect({
     });
   }
   function cancel() {
+    if (sourceId) return close();
     actions.submit({ action: "cancel" }, close);
   }
   const error = validation || check.error || actions.error;
@@ -152,12 +168,20 @@ export function Connect({
       wide
       pending={pending}
       close={cancel}
-      title={"Connect " + providerNames[provider]}
+      title={
+        sourceId
+          ? "Add " + providerNames[provider] + " links"
+          : "Connect " + providerNames[provider]
+      }
     >
       <div className="grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere">
         <dl className="grid min-w-0 gap-3 rounded-lg bg-muted/50 p-3 sm:grid-cols-2">
           <div>
-            <dt className="text-xs text-muted-foreground">Neatseo account</dt>
+            <dt className="text-xs text-muted-foreground">
+              {sourceId
+                ? providerNames[provider] + " account"
+                : "Neatseo account"}
+            </dt>
             <dd>{account}</dd>
           </div>
           <div>
@@ -182,19 +206,26 @@ export function Connect({
               <h2>
                 {available
                   ? "Choose what to import"
-                  : "No links ready to import"}
+                  : existing === preview.items.length
+                    ? "Already in Sources"
+                    : "No links ready to import"}
               </h2>
               <p className="mt-1 text-muted-foreground">
                 {available
-                  ? "Confirm the account and sample for each link. Only checked locations will be saved."
-                  : "Check the issues below, then edit your selection to try again."}
+                  ? "Check the links you want Neatseo to follow."
+                  : existing === preview.items.length
+                    ? "Edit your selection to add more links."
+                    : "Check the links and access, then edit your selection."}
               </p>
               <p
                 className="mt-2 text-xs text-muted-foreground"
                 aria-live="polite"
               >
-                {selected.length} selected · {available} available ·{" "}
-                {preview.items.length - available} unavailable
+                {available > 0 &&
+                  selected.length +
+                    " of " +
+                    available +
+                    " available links selected"}
               </p>
               {provider === "notion" && (
                 <Badge variant="secondary" className="mt-2">
@@ -254,8 +285,19 @@ export function Connect({
                     key={item.url + i}
                     className="grid min-w-0 gap-2 rounded-lg border p-4"
                   >
-                    <p className="flex items-start gap-2 text-chart-4">
-                      <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                    <p
+                      className={
+                        "flex items-start gap-2 " +
+                        (item.status === "exists"
+                          ? "text-muted-foreground"
+                          : "text-chart-4")
+                      }
+                    >
+                      {item.status === "exists" ? (
+                        <CircleCheck className="mt-0.5 size-4 shrink-0" />
+                      ) : (
+                        <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                      )}
                       {errors[item.status]}
                     </p>
                     <p className="text-xs text-muted-foreground">{item.url}</p>
@@ -276,7 +318,13 @@ export function Connect({
             className="grid gap-4"
           >
             <div className="grid gap-2">
-              <p className="text-muted-foreground">{access}</p>
+              <p className="text-muted-foreground">
+                {sourceId
+                  ? provider === "notion"
+                    ? "Paste links to pages shared with this connection. Open comments and replies stay private."
+                    : "Paste Google Docs links. Neatseo reads accepted text across all tabs."
+                  : access}
+              </p>
               {reconnect.length > 0 && (
                 <div className="grid min-w-0 gap-2">
                   <span className="text-xs text-muted-foreground">
@@ -355,9 +403,8 @@ export function Connect({
         <div className="flex items-start gap-2 rounded-lg bg-primary/5 p-3 text-[13px] leading-relaxed">
           <LockKeyhole className="mt-0.5 size-4 shrink-0 text-primary" />
           <p>
-            Only the project owner can see private sources. Confirming saves
-            selected text, links and available author and date information.
-            Composio manages read access. No AI calls or publishing.
+            Neatseo saves the selected text, links, authors and dates for the
+            project owner. AI analysis needs separate permission.
           </p>
         </div>
         {error && (
@@ -365,7 +412,7 @@ export function Connect({
             {error}
           </p>
         )}
-        <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t bg-card py-3">
+        <div className="flex flex-wrap items-center justify-end gap-2 border-t pt-3">
           {preview && (
             <Button
               variant="ghost"

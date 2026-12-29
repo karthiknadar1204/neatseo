@@ -37,7 +37,7 @@ const notices = {
   refresh: "Updated from the latest saved website data.",
   review: "Review decision saved.",
   cancel: "Connection cancelled.",
-  connect: "Selection confirmed. Check each location for sync status.",
+  connect: "Links added. Neatseo will check for changes hourly.",
   sync: "Sync requested.",
   pause: "Source paused.",
   resume: "Source resumed.",
@@ -186,7 +186,9 @@ export function BusinessContextPage({
       try {
         const response = await send(path, "POST", command, {
           CONTEXT_CHANGED:
-            "This selection changed. Review the latest version before saving again.",
+            command.action === "connect"
+              ? "The link, content or access changed. Preview your selection again before saving."
+              : "This selection changed. Review the latest version before saving again.",
           CONTEXT_CONSENT_REQUIRED:
             "Review the latest AI permissions for this source.",
           CONTEXT_PREVIEW_EXPIRED:

@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 import { eq } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
@@ -38,7 +38,8 @@ const scope = {
 };
 const db = openDatabase(config);
 const admin = connect(DATABASE_URL_UNPOOLED, 1);
-const key = randomBytes(32).toString("base64");
+const key = await Bun.stdin.text();
+assert.equal(Buffer.from(key, "base64").length, 32);
 
 async function discussion(user: CurrentUser) {
   const context = businessContext(db, user, scope, key);

@@ -33,6 +33,12 @@ type Attempt = ContextConnection & {
   expires: number;
   ready: boolean;
 };
+type Selection = ContextConnection & {
+  provider: ContextProvider;
+  state: string;
+  account?: string;
+  locations?: Set<string>;
+};
 type Variables = Identity & {
   workspaceId: string;
   projectId: string;
@@ -58,6 +64,25 @@ function pending({ attempt }: Variables, provider: ContextProvider) {
   )
     throw new WorkspaceError(409, "CONTEXT_PREVIEW_EXPIRED");
   return attempt;
+}
+async function selectionFor(
+  vars: Variables,
+  provider: ContextProvider,
+  sourceId?: string,
+): Promise<Selection> {
+  if (!sourceId) {
+    await vars.store.authorize();
+    return pending(vars, provider);
+  }
+  const saved = await vars.store.authorize({ provider, sourceId });
+  if (!saved) unavailable();
+  return {
+    ...saved.grant,
+    provider,
+    account: saved.account,
+    locations: saved.locations,
+    state: sign(vars.binding, [provider, sourceId, saved.grant]),
+  };
 }
 function equal(a: string, b: string) {
   const x = Buffer.from(a),
@@ -88,18 +113,29 @@ export function release(connections: ContextConnection[]) {
 }
 function previewProof(
   binding: string,
-  attempt: Attempt,
+  attempt: Selection,
   url: string,
   result: Extract<ContextRead, { passages: unknown }>,
+  expires: number,
 ) {
-  return sign(binding, [
-    attempt.state,
-    url,
-    { ...result, cursor: null, requests: undefined, commentsSince: undefined },
-  ]);
+  return (
+    expires +
+    "." +
+    sign(binding, [
+      expires,
+      attempt.state,
+      url,
+      {
+        ...result,
+        cursor: null,
+        requests: undefined,
+        commentsSince: undefined,
+      },
+    ])
+  );
 }
 async function read(
-  attempt: Attempt,
+  attempt: Selection,
   urls: string[],
   descendants: boolean | undefined,
 ) {
@@ -303,10 +339,10 @@ export function contextRoutes(
     return c.redirect(back.href + "&connect=" + provider, 303);
   });
   api.post("/preview", json(contextPreviewRequest), async (c) => {
-    const { provider, urls, descendants } = c.req.valid("json");
-    await c.var.store.authorize();
-    const attempt = pending(c.var, provider);
+    const { provider, urls, descendants, sourceId } = c.req.valid("json");
+    const attempt = await selectionFor(c.var, provider, sourceId);
     const results = await read(attempt, urls, descendants);
+    const expires = Date.now() + lifetime * 1000;
     const items = results.map(
       ({ url, result }): ContextPreview["items"][number] => {
         if (result.status === "unchanged") return { url, status: "retry" };
@@ -317,6 +353,10 @@ export function contextRoutes(
             retryAfter: result.retryAfter,
             issues: "issues" in result ? result.issues : undefined,
           };
+        if (attempt.account && attempt.account !== result.accountId)
+          return { url, status: "denied" };
+        if (attempt.locations?.has(result.externalId))
+          return { url, status: "exists" };
         return {
           url,
           status: "ok",
@@ -329,7 +369,7 @@ export function contextRoutes(
             .map((p) => p.text)
             .join("\n")
             .slice(0, 500),
-          proof: previewProof(c.var.binding, attempt, url, result),
+          proof: previewProof(c.var.binding, attempt, url, result, expires),
         };
       },
     );
@@ -361,8 +401,11 @@ export function contextRoutes(
       return c.json(list(await store.get(), undefined));
     }
     if (command.action === "connect") {
-      await store.authorize();
-      const selection = pending(c.var, command.provider);
+      const selection = await selectionFor(
+        c.var,
+        command.provider,
+        command.sourceId,
+      );
       const results = await read(
         selection,
         command.items.map((i) => i.url),
@@ -371,10 +414,15 @@ export function contextRoutes(
       const saved: Extract<ContextRead, { status: "ok" | "partial" }>[] = [];
       for (const { url, result } of results) {
         const expected = command.items.find((i) => i.url === url);
+        const expires = Number(expected?.proof.split(".")[0]);
         if (
           result.status === "ok" &&
           expected &&
-          equal(previewProof(binding, selection, url, result), expected.proof)
+          expires > Date.now() &&
+          equal(
+            previewProof(binding, selection, url, result, expires),
+            expected.proof,
+          )
         )
           saved.push(result);
       }
@@ -390,10 +438,14 @@ export function contextRoutes(
             comments: selection.comments,
           },
           saved,
+          command.sourceId,
         ),
       );
-      deleteCookie(c, cookieName, cookie);
-      const data = list(await store.get(), undefined);
+      if (!command.sourceId) deleteCookie(c, cookieName, cookie);
+      const data = list(
+        await store.get(),
+        command.sourceId ? attempt : undefined,
+      );
       return c.json({ ...data, skipped: results.length - saved.length });
     }
     const { id, action } = command;

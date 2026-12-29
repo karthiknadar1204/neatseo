@@ -13,6 +13,7 @@ import {
   ArrowUpRight,
   CircleAlert,
   Pause,
+  Plus,
   Play,
   RefreshCw,
   Unplug,
@@ -24,6 +25,13 @@ import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from "@/components/ui/select";
 import { Modal } from "../modal";
 import { useMutation } from "../mutation";
 import { Connect, ReadIssues, permissions } from "./connect";
@@ -496,6 +504,210 @@ function Source({
   );
 }
 
+function AccessCard({
+  provider,
+  data,
+  actions,
+  project,
+  authorize,
+  ready,
+  connecting,
+}: {
+  provider: ContextProvider;
+  data: BusinessContext;
+  actions: ContextActions;
+  project: string;
+  authorize: (
+    provider: ContextProvider,
+    drive: boolean,
+    comments: boolean,
+  ) => void;
+  ready: boolean;
+  connecting: ContextProvider | null;
+}) {
+  const [selected, select] = useState<string>();
+  const [adding, add] = useState<ContextSource>();
+  const [another, setAnother] = useState(false);
+  const [trackChanges, setTrackChanges] = useState(false);
+  const [comments, setComments] = useState(false);
+  const busy = !!connecting || actions.pending;
+  const name = providerNames[provider];
+  const connections = data.sources.filter(
+    (source) =>
+      source.provider === provider && source.connectionId === source.id,
+  );
+  const saved = connections.find((s) => s.id === selected) ?? connections[0];
+  const accounts = connections.map((s) => ({
+    value: s.id,
+    label: [s.account, s.title].filter(Boolean).join(" · "),
+  }));
+  const resume = data.pending === provider;
+  const useSaved = saved && !another && !resume;
+  return (
+    <Card className="min-w-0 gap-3 p-4">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="flex items-center gap-2">
+          <span className="rounded-md bg-muted p-2 text-primary">
+            <OriginIcon provider={provider} />
+          </span>
+          {name}
+        </h3>
+        {saved && (
+          <Badge variant="secondary" className="text-primary">
+            Connected
+          </Badge>
+        )}
+      </div>
+      {useSaved ? (
+        <div className="grid min-w-0 gap-1.5">
+          {connections.length > 1 ? (
+            <Select
+              items={accounts}
+              value={saved.id}
+              onValueChange={(value) => value && select(value)}
+            >
+              <SelectTrigger
+                className="w-full min-w-0"
+                aria-label={name + " account"}
+              >
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent alignItemWithTrigger={false}>
+                {accounts.map(({ value, label }) => (
+                  <SelectItem key={value} value={value}>
+                    {label}
+                  </SelectItem>
+                ))}
+              </SelectContent>
+            </Select>
+          ) : (
+            <p className="text-sm">{saved.account || saved.title}</p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {provider === "notion"
+              ? "Shared pages, comments and replies"
+              : saved.comments
+                ? "Document text, comments and replies"
+                : saved.drive
+                  ? "Document text with Drive change tracking"
+                  : "Document text only"}
+          </p>
+        </div>
+      ) : (
+        <>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {permissions[provider].description}
+          </p>
+          {provider === "google-docs" &&
+            (data.driveAvailable || data.commentsAvailable) &&
+            ready &&
+            !data.pending && (
+              <div className="grid gap-1.5 rounded-md bg-muted/40 p-2.5">
+                {data.driveAvailable && (
+                  <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
+                    <Checkbox
+                      checked={trackChanges || comments}
+                      aria-label="Track Drive changes"
+                      onCheckedChange={setTrackChanges}
+                      disabled={comments || busy}
+                      aria-describedby="drive-scope"
+                    />
+                    Track Drive changes
+                  </Label>
+                )}
+                {data.commentsAvailable && (
+                  <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
+                    <Checkbox
+                      checked={comments}
+                      onCheckedChange={setComments}
+                      disabled={busy}
+                      aria-describedby="drive-scope"
+                    />
+                    Import comments and replies
+                  </Label>
+                )}
+                <p
+                  id="drive-scope"
+                  className="text-xs leading-relaxed text-muted-foreground"
+                >
+                  {comments
+                    ? "Google requires read access across Drive. Neatseo imports only the Docs you select, including open discussions."
+                    : trackChanges
+                      ? "Requires read access to Drive file metadata. Only selected Docs are imported."
+                      : "Optional. Leave off to import document text only."}
+                </p>
+              </div>
+            )}
+        </>
+      )}
+      <div className="mt-auto flex flex-wrap items-center justify-between gap-2">
+        {useSaved ? (
+          <Button
+            size="sm"
+            disabled={busy || !data.canConnect || !!data.pending}
+            aria-label={"Add " + name + " links"}
+            onClick={() => {
+              actions.clear();
+              add(saved);
+            }}
+          >
+            <Plus /> Add links
+          </Button>
+        ) : (
+          <Button
+            size="sm"
+            variant="outline"
+            aria-label={
+              resume ? "Choose " + name + " links" : "Connect " + name
+            }
+            disabled={!ready || busy || !!(data.pending && !resume)}
+            onClick={() => authorize(provider, trackChanges, comments)}
+          >
+            {!ready ? (
+              "Setup required"
+            ) : connecting === provider ? (
+              "Connecting…"
+            ) : resume ? (
+              "Choose links"
+            ) : (
+              <>
+                Connect <ArrowUpRight />
+              </>
+            )}
+          </Button>
+        )}
+        {saved && ready && !data.pending && (
+          <Button
+            variant="link"
+            size="sm"
+            className="px-0 text-xs text-muted-foreground"
+            disabled={busy}
+            onClick={() => setAnother(!another)}
+          >
+            {another ? "Use saved account" : "Use another account"}
+          </Button>
+        )}
+      </div>
+      {adding && (
+        <Connect
+          project={project}
+          provider={provider}
+          sourceId={adding.connectionId}
+          account={adding.account || adding.title}
+          drive={!!adding.drive}
+          comments={!!adding.comments}
+          actions={actions}
+          reconnect={[]}
+          close={() => {
+            actions.clear();
+            add(undefined);
+          }}
+        />
+      )}
+    </Card>
+  );
+}
+
 export function Sources({
   data,
   project,
@@ -512,8 +724,6 @@ export function Sources({
   const target = params.get("location");
   const pending = data.pending;
   const [connecting, setConnecting] = useState<ContextProvider | null>(null);
-  const [trackChanges, setTrackChanges] = useState(false);
-  const [comments, setComments] = useState(false);
   const auth = useMutation();
   const ready = (provider: ContextProvider) =>
     data.canConnect && data.providers?.includes(provider);
@@ -575,13 +785,10 @@ export function Sources({
       {data.canManage && (
         <section className="grid min-w-0 gap-4">
           <div>
-            <h2>Connect a source</h2>
-            <p className="mt-1 max-w-prose text-muted-foreground">
-              Preview the links you want to import for {project}. Both
-              connections are read-only.
-            </p>
-            <p className="mt-2 text-xs text-muted-foreground">
-              Signed in as {account}
+            <h2>Add sources</h2>
+            <p className="mt-1 text-muted-foreground">
+              Choose an account, then paste the links you want to follow.
+              Neatseo has read-only access.
             </p>
           </div>
           {params.has("cancelled") && (
@@ -631,87 +838,23 @@ export function Sources({
           )}
           <div className="grid min-w-0 gap-3 @xl:grid-cols-2">
             {providers.map((provider) => (
-              <Card key={provider} className="min-w-0 gap-2 p-4">
-                <h3 className="flex items-center gap-2">
-                  <span className="rounded-md bg-muted p-2 text-primary">
-                    <OriginIcon provider={provider} />
-                  </span>
-                  {providerNames[provider]}
-                </h3>
-                <p className="flex-1 text-[13px] leading-relaxed text-muted-foreground">
-                  {permissions[provider].description}
-                </p>
-                {provider === "google-docs" &&
-                  (data.driveAvailable || data.commentsAvailable) &&
-                  ready(provider) &&
-                  !pending && (
-                    <div className="grid gap-1.5 rounded-md bg-muted/40 p-2.5">
-                      {data.driveAvailable && (
-                        <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
-                          <Checkbox
-                            checked={trackChanges || comments}
-                            aria-label="Track Drive changes"
-                            onCheckedChange={setTrackChanges}
-                            disabled={
-                              comments || auth.pending || actions.pending
-                            }
-                            aria-describedby="drive-scope"
-                          />
-                          Track Drive changes
-                        </Label>
-                      )}
-                      {data.commentsAvailable && (
-                        <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
-                          <Checkbox
-                            checked={comments}
-                            onCheckedChange={setComments}
-                            disabled={auth.pending || actions.pending}
-                            aria-describedby="drive-scope"
-                          />
-                          Import comments and replies
-                        </Label>
-                      )}
-                      <p
-                        id="drive-scope"
-                        className="text-xs leading-relaxed text-muted-foreground"
-                      >
-                        {comments
-                          ? "Google requires read access across Drive. Neatseo imports only the Docs you select, including open discussions."
-                          : trackChanges
-                            ? "Requires read access to Drive file metadata. Only selected Docs are imported."
-                            : "Optional. Leave off to import document text only."}
-                      </p>
-                    </div>
-                  )}
-                <Button
-                  size="sm"
-                  className="mt-2"
-                  variant="outline"
-                  aria-label={"Connect " + providerNames[provider]}
-                  disabled={
-                    !ready(provider) ||
-                    auth.pending ||
-                    actions.pending ||
-                    !!(pending && pending !== provider)
-                  }
-                  onClick={() => authorize(provider, trackChanges, comments)}
-                >
-                  {!ready(provider) ? (
-                    "Setup required"
-                  ) : auth.pending && connecting === provider ? (
-                    "Connecting…"
-                  ) : pending === provider ? (
-                    "Choose links"
-                  ) : (
-                    <>
-                      Connect <ArrowUpRight />
-                    </>
-                  )}
-                </Button>
-              </Card>
+              <AccessCard
+                key={provider}
+                provider={provider}
+                data={data}
+                project={project}
+                actions={actions}
+                authorize={authorize}
+                ready={!!ready(provider)}
+                connecting={auth.pending ? connecting : null}
+              />
             ))}
           </div>
-          {providers.some((provider) => !ready(provider)) && (
+          {providers.some(
+            (provider) =>
+              !ready(provider) &&
+              !external.some((s) => s.provider === provider && s.connectionId),
+          ) && (
             <p className="text-[13px] text-muted-foreground">
               {!data.site
                 ? "Add a website in General to enable connections."
@@ -756,11 +899,10 @@ export function Sources({
       {data.canManage && external.length > 0 && (
         <section className="grid min-w-0 gap-3">
           <div>
-            <h2>Connected locations</h2>
+            <h2>Synced links</h2>
             <p className="mt-1 max-w-prose text-muted-foreground">
               Neatseo checks for changes hourly and reads each source in full
-              daily. Between full reads, it skips unchanged content when
-              possible.
+              daily.
             </p>
           </div>
           <Card className="gap-0 divide-y py-0">

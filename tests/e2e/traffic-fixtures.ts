@@ -2,6 +2,7 @@ import { execFileSync } from "node:child_process";
 import { env } from "node:process";
 import { URL, URLSearchParams } from "node:url";
 import { expect, type Page } from "@playwright/test";
+import { vault } from "./api.js";
 
 export function fixture(
   script:
@@ -20,6 +21,7 @@ export function fixture(
     execFileSync("bun", ["--no-env-file", "tests/" + script + ".ts", ...args], {
       cwd: new URL("../../packages/db/", import.meta.url),
       encoding: "utf8",
+      input: script === "context-reads-data" ? vault : undefined,
       env: {
         PATH: env.PATH,
         DATABASE_URL: env.DATABASE_URL,

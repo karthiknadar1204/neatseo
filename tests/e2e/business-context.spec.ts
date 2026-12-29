@@ -289,10 +289,20 @@ test("Notion changes and unchanged Drive checks preserve their last full reads o
   page,
 }) => {
   await withSession(page.context(), async ({ user }) => {
-    const { path, workspaceId, projectId } = await website(page, user.id);
+    const { path, endpoint, workspaceId, projectId } = await website(
+      page,
+      user.id,
+    );
+    const connectionWrites: string[] = [];
     const externalWrites: string[] = [];
     page.on("request", (request) => {
-      const { origin } = new URL(request.url());
+      const { origin, pathname } = new URL(request.url());
+      if (
+        request.method() === "POST" &&
+        pathname.includes(endpoint) &&
+        pathname !== endpoint + "/preview"
+      )
+        connectionWrites.push(pathname);
       if (
         origin !== baseURL &&
         !["GET", "HEAD", "OPTIONS"].includes(request.method())
@@ -327,25 +337,67 @@ test("Notion changes and unchanged Drive checks preserve their last full reads o
       await page.setViewportSize({ width, height: 844 });
       await page.goto(path + "&tab=sources");
       await expect(
-        page.getByText(/Both connections are read-only/),
+        page.getByText(/Neatseo has read-only access/),
       ).toBeVisible();
       await expect(page.getByRole("button", { name: /^Connect / })).toHaveCount(
-        2,
+        0,
       );
+      await expect(page.getByText("Connected", { exact: true })).toHaveCount(2);
       await expect(page.getByText(/Slack/i)).toHaveCount(0);
       for (const source of sources) {
         await expect(
           page.getByRole("heading", { name: source.provider, exact: true }),
         ).toBeVisible();
-        await expect(
-          page.getByRole("button", {
-            name: "Connect " + source.provider,
-            exact: true,
-          }),
-        ).toBeDisabled();
+        const label = "Add " + source.provider + " links";
+        const add = page.getByRole("button", { name: label, exact: true });
         const card = page.getByRole("article").filter({
           has: page.getByRole("link", { name: source.title, exact: true }),
         });
+        const savedId = (await card.getAttribute("id"))?.replace(
+          /^source-/,
+          "",
+        );
+        expect(savedId).toBeTruthy();
+        await add.click();
+        const drawer = page.getByRole("dialog", { name: label, exact: true });
+        await expect(drawer).toContainText(user.email);
+        await drawer
+          .getByPlaceholder("One link per line")
+          .fill("http://example.invalid");
+        await drawer.getByRole("button", { name: "Preview selection" }).click();
+        await expect(drawer.getByRole("alert")).toContainText("HTTPS link");
+        if (width === 390) await fitsPhone(page);
+        const preview = page.waitForResponse(
+          (r) =>
+            r.url().endsWith(endpoint + "/preview") &&
+            r.request().method() === "POST",
+        );
+        await drawer
+          .getByPlaceholder("One link per line")
+          .fill("https://example.invalid");
+        await drawer.getByRole("button", { name: "Preview selection" }).click();
+        const response = await preview;
+        expect(response.ok()).toBe(true);
+        expect(response.request().postDataJSON()).toMatchObject({
+          sourceId: savedId,
+        });
+        await expect(
+          drawer.getByText("Check the link and try again."),
+        ).toBeVisible();
+        await expect(
+          drawer.getByRole("button", { name: "Confirm import" }),
+        ).toBeDisabled();
+        await drawer
+          .getByRole("button", { name: "Cancel", exact: true })
+          .click();
+        await expect(drawer).toHaveCount(0);
+        await add.click();
+        await expect(drawer.getByPlaceholder("One link per line")).toHaveValue(
+          "",
+        );
+        await page.keyboard.press("Escape");
+        await expect(drawer).toHaveCount(0);
+        expect(connectionWrites).toEqual([]);
         await expect(card).toContainText(
           [source.provider, user.email, source.scope].join(" · "),
         );

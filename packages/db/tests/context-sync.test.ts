@@ -84,6 +84,82 @@ async function start(sourceId: string) {
   return lease;
 }
 
+for (const provider of ["google-docs", "notion"] as const) {
+  test(
+    provider +
+      " links reuse the owner's grant only within the same project and account",
+    async () => {
+      const service = await project();
+      const other = await project();
+      const grant = {
+        ...connection(),
+        ...(provider === "google-docs" ? { drive: true, comments: true } : {}),
+      };
+      const first = snapshot(
+        provider,
+        "Templates can be shared across the team.",
+      );
+      const second = snapshot(
+        provider,
+        "Exports include every selected template.",
+      );
+      await service.connect(provider, grant, [first]);
+      const sources = async () =>
+        (await service.get()).sources.filter((s) => s.provider === provider);
+      const original = required((await sources())[0]);
+      expect(original.connectionId).toBe(original.id);
+      expect(JSON.stringify(original)).not.toContain(grant.accountId);
+      const reuse = { provider, sourceId: original.id };
+      const saved = required(await service.authorize(reuse));
+      expect(saved.grant).toEqual(grant);
+      expect(saved.locations.has(first.externalId)).toBe(true);
+      const changed = { code: "CONTEXT_CHANGED" };
+      await expect(other.authorize(reuse)).rejects.toMatchObject(changed);
+      await expect(
+        service.authorize({
+          ...reuse,
+          provider: provider === "notion" ? "google-docs" : "notion",
+        }),
+      ).rejects.toMatchObject(changed);
+      await expect(
+        service.connect(provider, grant, [first], original.id),
+      ).rejects.toMatchObject(changed);
+      await expect(
+        service.connect(
+          provider,
+          grant,
+          [{ ...second, accountId: randomUUID() }],
+          original.id,
+        ),
+      ).rejects.toMatchObject(changed);
+      await expect(
+        service.connect(provider, connection(), [second], original.id),
+      ).rejects.toMatchObject(changed);
+      await service.control(original.id, "pause");
+      expect(
+        await service.connect(provider, grant, [second], original.id),
+      ).toEqual([]);
+      const links = await sources();
+      expect(links).toHaveLength(2);
+      expect(new Set(links.map((l) => l.connectionId)).size).toBe(1);
+      expect(links.find((l) => l.id === original.id)?.status).toBe("paused");
+      expect(await service.control(original.id, "disconnect")).toEqual([]);
+      await expect(service.authorize(reuse)).rejects.toMatchObject(changed);
+      await expect(
+        service.connect(provider, grant, [first], original.id),
+      ).rejects.toMatchObject(changed);
+      const remaining = required((await sources())[0]);
+      expect(remaining.connectionId).toBe(remaining.id);
+      expect(
+        (await service.authorize({ provider, sourceId: remaining.id }))?.grant,
+      ).toEqual(grant);
+      expect(await service.control(remaining.id, "disconnect")).toEqual([
+        grant,
+      ]);
+    },
+  );
+}
+
 test("Each connected source schedules its next check one hour after import and each successful sync", async () => {
   const service = await project();
   for (const provider of ["notion", "google-docs"] as const) {

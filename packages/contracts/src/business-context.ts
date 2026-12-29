@@ -173,6 +173,7 @@ export type ContextRead =
 export type ContextStatus =
   "current" | "syncing" | "partial" | "paused" | "retry" | "reconnect";
 export type ContextSource = {
+  connectionId?: string;
   comments?: boolean;
   discussions?: boolean;
   ai?: ModelRoute;
@@ -272,6 +273,7 @@ export type BusinessContext = Omit<
 };
 const locations = z.array(item(2048)).check(z.minLength(1), z.maxLength(10));
 const credentials = {
+  sourceId: z.optional(resourceId),
   provider: contextProvider,
   urls: locations,
   descendants: z.optional(z.boolean()),
@@ -292,7 +294,8 @@ export type ContextPreview = {
       }
     | {
         url: string;
-        status: "invalid" | "denied" | "missing" | "retry" | "partial";
+        status:
+          "invalid" | "denied" | "missing" | "retry" | "partial" | "exists";
         issues?: string[];
         retryAfter?: number;
       }
@@ -325,6 +328,7 @@ export const contextCommand = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("connect"),
+    sourceId: z.optional(resourceId),
     provider: contextProvider,
     descendants: z.optional(z.boolean()),
     items: z

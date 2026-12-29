@@ -57,6 +57,67 @@ async function project(tx: Tx, scope: ProviderScope) {
 function owner(role: WorkspaceRole) {
   if (role !== "owner") throw new WorkspaceError(403, "FORBIDDEN");
 }
+function reusable(row: SourceRow, actorId: string) {
+  return (
+    connected(row) &&
+    row.ownerId === actorId &&
+    !!row.sealed &&
+    row.status !== "reconnect"
+  );
+}
+
+function savedConnection(
+  rows: SourceRow[],
+  actorId: string,
+  provider: ContextProvider,
+  sourceId: string,
+  key: string | undefined,
+) {
+  const source = rows.find(
+    (s) => s.id === sourceId && s.provider === provider && reusable(s, actorId),
+  );
+  if (!source) throw new WorkspaceError(409, "CONTEXT_CHANGED");
+  return {
+    grant: accountFor(source, key),
+    account: source.accountId,
+    locations: new Set(
+      rows
+        .filter(
+          (s) => s.provider === provider && s.accountId === source.accountId,
+        )
+        .map((s) => s.externalId),
+    ),
+  };
+}
+
+function markConnections(
+  data: BusinessContext["sources"],
+  rows: SourceRow[],
+  actorId: string,
+  key: string,
+) {
+  const ids = new Map<string, string>();
+  const sources = new Map(data.map((s) => [s.id, s]));
+  for (const row of rows
+    .filter((s) => reusable(s, actorId))
+    .sort((a, b) => a.id.localeCompare(b.id))) {
+    const source = sources.get(row.id);
+    if (!source) continue;
+    try {
+      const { accountId } = accountFor(row, key);
+      const group = `${row.provider}:${accountId}`;
+      const id = ids.get(group) ?? row.id;
+      ids.set(group, id);
+      source.connectionId = id;
+    } catch (error) {
+      if (!(
+        error instanceof WorkspaceError && error.code === "VAULT_UNAVAILABLE"
+      ))
+        throw error;
+    }
+  }
+}
+
 function released(
   rows: SourceRow[],
   next: SourceRow[],
@@ -107,6 +168,7 @@ export function businessContext(
       local,
       decision && { ...decision, route },
     );
+    if (site && key) markConnections(data.sources, rows, actor.id, key);
     return {
       route,
       site,
@@ -148,7 +210,7 @@ export function businessContext(
           };
         },
       ),
-    authorize: () =>
+    authorize: (reuse?: { provider: ContextProvider; sourceId: string }) =>
       scoped(workspaceId, projectId, "read", async (tx, role) => {
         owner(role);
         if (!key) throw new WorkspaceError(409, "CONTEXT_UNAVAILABLE");
@@ -160,6 +222,14 @@ export function businessContext(
               .where(matches(scope, siteProfiles))
           )[0],
         );
+        if (reuse)
+          return savedConnection(
+            await readSources(tx, scope),
+            actor.id,
+            reuse.provider,
+            reuse.sourceId,
+            key,
+          );
       }),
     refresh: () => write((tx) => view(tx, true)),
     review: (id: string, decision: ContextDecision, detail?: ContextDetail) =>
@@ -298,6 +368,7 @@ export function businessContext(
       provider: ContextProvider,
       connection: ContextConnection,
       reads: Snapshot[],
+      sourceId?: string,
     ) =>
       write(async (tx) => {
         if (
@@ -308,6 +379,25 @@ export function businessContext(
         )
           throw new WorkspaceError(409, "CONTEXT_CHANGED");
         const rows = await readSources(tx, scope);
+        if (sourceId) {
+          const { grant, account, locations } = savedConnection(
+            rows,
+            actor.id,
+            provider,
+            sourceId,
+            key,
+          );
+          if (
+            grant.accountId !== connection.accountId ||
+            grant.userId !== connection.userId ||
+            grant.drive !== connection.drive ||
+            grant.comments !== connection.comments ||
+            reads.some(
+              (r) => r.accountId !== account || locations.has(r.externalId),
+            )
+          )
+            throw new WorkspaceError(409, "CONTEXT_CHANGED");
+        }
         const saved = await storeDocuments(tx, scope, actor.id, rows, {
           provider,
           connection,
