@@ -13,6 +13,7 @@ import {
   citationEdit,
 } from "../src/editorial-judge-claims";
 import {
+  acceptedRepairs,
   repairTargets,
   applyRepair,
   removeUnresolved,
@@ -349,6 +350,22 @@ test("blocks mismatched offer combinations even when individual numbers are pres
     passage: unit.raw,
   });
 });
+test("missing repair targets stay distinct from completed, ambiguous or unsafe replacements", () => {
+  const targets = repairTargets(ctx, [{ ...issue, code: "word_count" }]);
+  const accepted = acceptedRepairs(
+    "@@section_0\nNew start.\n@@section_1\n<script>\n@@section_2\nOne.\n@@section_2\nTwo.",
+    targets,
+  );
+  expect([...accepted.keys()]).toEqual(["section_0"]);
+  expect(acceptedRepairs("A replacement.", targets).size).toBe(0);
+  expect(
+    acceptedRepairs("A replacement.", [targets[1]!]).get("section_1"),
+  ).toBe("A replacement.");
+  expect(
+    acceptedRepairs("@@section_0\nNot requested.", [targets[1]!]).size,
+  ).toBe(0);
+});
+
 test("patches only blocking sections and rejects unsafe replacements", () => {
   expect(
     repairTargets(ctx, [

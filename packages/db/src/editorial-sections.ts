@@ -109,12 +109,8 @@ export function sectionRepair(ctx: EditorialContext) {
   } as const;
   function apply(output: string) {
     const arranged = { ...draft, markdown };
-    const body =
-      targets.length === 1 && !/@@|=== SECTION:|^\s*\{/m.test(output)
-        ? "@@" + targets[0]!.id + "\n" + output
-        : output;
     const updated = targets.length
-      ? applyRepair({ ...ctx, draft: arranged }, targets, body).draft
+      ? applyRepair({ ...ctx, draft: arranged }, targets, output).draft
       : arranged;
     const result = sectionBlocks(updated.markdown);
     for (const target of targets) {

@@ -405,15 +405,24 @@ function replacements(text: string, targets: Target[]) {
   return answers;
 }
 
+type RepairContext = Pick<EditorialContext, "draft" | "plan"> & {
+  input: Pick<EditorialContext["input"], "latinSlugs">;
+};
+
 export function applyRepair(
-  ctx: Pick<EditorialContext, "draft" | "plan"> & {
-    input: Pick<EditorialContext["input"], "latinSlugs">;
-  },
+  ctx: RepairContext,
   targets: Target[],
   output: string,
 ) {
+  return applyParts(ctx, targets, acceptedRepairs(output, targets));
+}
+
+function applyParts(
+  ctx: RepairContext,
+  targets: Target[],
+  parts: Map<string, string>,
+) {
   const { draft, plan, input } = ctx;
-  const parts = replacements(output, targets);
   if (!parts.size)
     return {
       draft,
@@ -485,6 +494,39 @@ export function applyRepair(
   };
 }
 
+export function acceptedRepairs(text: string, targets: Target[]) {
+  const only = targets.length === 1 ? targets[0] : undefined;
+  const output =
+    only?.id.startsWith("section_") && !/@@|=== SECTION:|^\s*\{/m.test(text)
+      ? "@@" + only.id + "\n" + text
+      : text;
+  return replacements(output, targets);
+}
+
+async function repairSections(
+  ctx: EditorialContext,
+  runtime: ArticleRuntime,
+  key: string,
+  targets: Target[],
+  instructions: string,
+) {
+  const task = patchTask(ctx, targets);
+  task.instructions += instructions;
+  const response = await runtime.model(key, "patcher", task);
+  const accepted = acceptedRepairs(response.text ?? "", targets);
+  for (const target of targets) {
+    if (targets.length === 1 || accepted.has(target.id)) continue;
+    const single = patchTask(ctx, [target]);
+    single.instructions +=
+      instructions +
+      "\nReturn the replacement for this one target only. Include its marker. Address every supplied issue in this section.";
+    const retry = await runtime.model(key + "-" + target.id, "patcher", single);
+    const body = acceptedRepairs(retry.text ?? "", [target]).get(target.id);
+    if (body) accepted.set(target.id, body);
+  }
+  return applyParts(ctx, targets, accepted);
+}
+
 export async function rebuildDisputedSections(
   ctx: EditorialContext,
   issues: EditorialIssue[],
@@ -495,18 +537,21 @@ export async function rebuildDisputedSections(
   );
   if (!targets.length) return ctx.draft;
   const facts = await currentPassages(ctx, runtime);
-  const task = patchTask(
-    { ...ctx, evidence: { ...ctx.evidence, facts } },
-    targets,
-  );
-  task.instructions += [
+  const verified = { ...ctx, evidence: { ...ctx.evidence, facts } };
+  const instructions = [
     "",
     "The prior claim repairs failed. Replan each affected section around its reader's task using only the current verified passages. Replace the disputed reasoning from scratch. Do not try to defend the previous wording.",
     "Preserve supported material and working links. Remove unsupported assertions, including compound claims, and do not imply outcomes. Where sources are silent, give a useful decision rule or an explicitly hypothetical example instead of attributing it to an external source.",
     "Keep numbered instructions coherent. Use one supported step per list item. Link the descriptive words directly instead of appending a publisher name. Avoid invented details and unnecessary attributions.",
   ].join("\n");
-  const result = await runtime.model(ctx.key + "-replan", "patcher", task);
-  return applyRepair(ctx, targets, result.text ?? "").draft;
+  const repaired = await repairSections(
+    verified,
+    runtime,
+    ctx.key + "-replan",
+    targets,
+    instructions,
+  );
+  return repaired.draft;
 }
 
 export function rewriteTask(ctx: EditorialContext, feedback: string) {
@@ -548,13 +593,15 @@ export async function editorialRepair(
   if (!targets.length)
     return { draft: ctx.draft, plan: ctx.plan, fixes: [], usedPatch: false };
   try {
-    const response = await runtime.model(
+    const repaired = await repairSections(
+      ctx,
+      runtime,
       ctx.key + "-" + mode,
-      "patcher",
-      patchTask(ctx, targets),
+      targets,
+      "",
     );
     return {
-      ...applyRepair(ctx, targets, response.text ?? ""),
+      ...repaired,
       usedPatch: true,
     };
   } catch (error) {
