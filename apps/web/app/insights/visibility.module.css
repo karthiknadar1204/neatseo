@@ -1,0 +1,39 @@
+.breakdown {
+  min-width: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 13px;
+}
+.breakdown table {
+  border-bottom: 1px solid var(--border);
+}
+.breakdown table th,
+.breakdown table td {
+  padding: 12px 15px;
+  font-size: 13px;
+}
+.breakdown table thead th {
+  padding-block: 9px;
+}
+.label {
+  color: var(--foreground);
+}
+.label svg {
+  width: 14px;
+  height: 14px;
+  color: var(--muted-foreground);
+}
+.label:hover,
+.label:hover svg,
+.breakdown table td a:hover {
+  color: var(--highlight);
+}
+@media (max-width: 720px) {
+  .breakdown table td {
+    padding-block: 4px;
+  }
+  .breakdown table td small {
+    margin-left: auto;
+    padding-top: 0;
+  }
+}
