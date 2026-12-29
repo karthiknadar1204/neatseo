@@ -10,7 +10,12 @@ import { ChevronRight, FilterIcon, RefreshCw, X } from "lucide-react";
 import { useSearchParams } from "next/navigation";
 import { useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from "@/components/ui/accordion";
 import {
   DetailBody,
   DetailContent,
@@ -51,15 +56,8 @@ function Summary({ data }: { data: BusinessContext }) {
     .sort()
     .at(-1);
   const counts = [
-    [
-      "Documents",
-      new Set(
-        data.activity.flatMap((e) =>
-          e.status === "imported" && e.sourceId ? [e.sourceId] : [],
-        ),
-      ).size,
-    ],
-    ["Passages checked", data.sources.reduce((n, s) => n + s.count, 0)],
+    ["Sources", data.sources.length],
+    ["Saved passages", data.sources.reduce((n, s) => n + s.count, 0)],
     ["Facts", data.facts.filter((f) => f.kind === "fact").length],
     [
       "Updates",
@@ -82,25 +80,32 @@ function Summary({ data }: { data: BusinessContext }) {
       <header>
         <h2>Context history</h2>
         <p className="mt-1 text-muted-foreground">
+          See when sources synced and what changed. Open an event for details.
+        </p>
+        <p className="mt-2 text-xs text-muted-foreground">
           {last
             ? "Last successful sync · " + stamp(last)
             : "No successful sync yet"}
-          . Imported facts can still need review.
         </p>
       </header>
-      <Card className="min-w-0 p-4">
-        <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 @xl:grid-cols-4 @5xl:grid-cols-8">
-          {counts.map(([label, count]) => (
-            <div
-              key={label}
-              className="flex flex-col-reverse justify-end gap-1"
-            >
-              <dt className="text-xs text-muted-foreground">{label}</dt>
-              <dd className="text-xl font-medium tabular-nums">{count}</dd>
-            </div>
-          ))}
-        </dl>
-      </Card>
+      <Accordion>
+        <AccordionItem className="rounded-lg border px-3">
+          <AccordionTrigger>Project totals</AccordionTrigger>
+          <AccordionContent className="pt-2">
+            <dl className="grid min-w-0 grid-cols-2 gap-x-3 gap-y-4 @xl:grid-cols-4 @5xl:grid-cols-8">
+              {counts.map(([label, count]) => (
+                <div
+                  key={label}
+                  className="flex flex-col-reverse justify-end gap-1"
+                >
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd className="text-xl font-medium tabular-nums">{count}</dd>
+                </div>
+              ))}
+            </dl>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
     </div>
   );
 }
@@ -190,7 +195,16 @@ function HistoryFilters({ data }: { data: BusinessContext }) {
   );
 }
 
-function Entries({ items }: { items: ContextEvent[] }) {
+function Entries({
+  items,
+  sources,
+}: {
+  items: ContextEvent[];
+  sources: ContextSource[];
+}) {
+  const origins = new Map(
+    sources.map((source) => [source.id, providerNames[source.provider]]),
+  );
   return (
     <ol className="divide-y border-y">
       {items.map((event) => (
@@ -214,8 +228,12 @@ function Entries({ items }: { items: ContextEvent[] }) {
                 dateTime={event.at}
                 className="mt-1.5 block text-xs font-normal text-muted-foreground"
               >
-                {stamp(event.at)}
-                {event.status && " · " + event.status.replaceAll("_", " ")}
+                {[
+                  event.sourceId && origins.get(event.sourceId),
+                  stamp(event.at),
+                ]
+                  .filter(Boolean)
+                  .join(" · ")}
               </time>
             </span>
             <ChevronRight className="shrink-0 text-muted-foreground" />
@@ -244,7 +262,8 @@ export function Activity({
         </Button>
       </Empty>
     );
-  if (compact) return <Entries items={data.activity.slice(0, 4)} />;
+  if (compact)
+    return <Entries items={data.activity.slice(0, 4)} sources={data.sources} />;
   const entries = contextEvents(data, {
     from: params.get("from") || undefined,
     to: params.get("to") || undefined,
@@ -261,7 +280,7 @@ export function Activity({
         {entries.length} of {data.activity.length} events
       </p>
       {entries.length ? (
-        <Entries items={entries.slice(0, limit)} />
+        <Entries items={entries.slice(0, limit)} sources={data.sources} />
       ) : (
         <Empty title="No matching events">
           Change the dates or clear your filters.

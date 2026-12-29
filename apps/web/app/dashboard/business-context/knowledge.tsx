@@ -13,6 +13,7 @@ import {
   ArrowRight,
   ChevronRight,
   FileText,
+  FilterIcon,
   History,
   Search,
   X,
@@ -156,11 +157,6 @@ function FactRows({
         const origins = [
           ...new Set(f.evidence.map((e) => providerNames[e.provider])),
         ];
-        const stages = [
-          ...new Set(
-            f.evidence.flatMap((e) => (e.stage ? [stageNames[e.stage]] : [])),
-          ),
-        ];
         return (
           <Button
             key={f.id}
@@ -176,14 +172,12 @@ function FactRows({
                   f.detail?.discussion
                     ? "Suggested from comments"
                     : f.kind !== "feedback" && kindNames[f.kind],
-                  f.detail?.relationship &&
-                    f.detail.relationship !== "new" &&
-                    f.detail.relationship,
+                  f.status === "approved" &&
+                    (f.detail?.publicText
+                      ? "Public wording approved"
+                      : "Private"),
                   f.product,
-                  f.detail?.plan,
                   f.market,
-                  f.language,
-                  ...stages,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -267,7 +261,11 @@ export function Knowledge(props: KnowledgeProps) {
   const text = (params.get("q") ?? "").trim();
   const query = text.toLowerCase();
   const result = useKnowledgeSearch(props, text);
-  const searching = !!query && !result;
+  const searching =
+    data.canManage && data.facts.length > 0 && !!query && !result;
+  const [expanded, setExpanded] = useState(
+    !!(params.get("market") || params.get("product")),
+  );
   const ranks = new Map(result?.matches.map(({ id }, i) => [id, i]));
   const reasons = new Map(result?.matches.map(({ id, via }) => [id, via]));
   const source = params.get("source");
@@ -320,10 +318,10 @@ export function Knowledge(props: KnowledgeProps) {
         </Button>
       </Empty>
     );
-  const choices = Object.entries(stateNames).map(([value, label]) => ({
-    value,
-    label,
-  }));
+  const products = uniqueOptions(data.facts.map((f) => f.product));
+  const markets = uniqueOptions(data.facts.map((f) => f.market));
+  const statuses = [...new Set(data.facts.map((f) => f.status))];
+  const kinds = [...new Set(data.facts.map((f) => f.kind))];
   const feedback = matches.filter(isFeedback);
   const otherEntries = matches.filter((f) => !isFeedback(f));
   return (
@@ -343,24 +341,15 @@ export function Knowledge(props: KnowledgeProps) {
       </InputGroup>
       <div className="flex min-w-0 flex-wrap gap-2">
         <Filter
-          name="product"
-          label="All products"
-          items={uniqueOptions(data.facts.map((f) => f.product))}
-        />
-        <Filter
-          name="market"
-          label="All markets"
-          items={uniqueOptions(data.facts.map((f) => f.market))}
-        />
-        <Filter
           name="kind"
           label="All types"
-          items={Object.entries(kindNames).map(([value, label]) => ({
-            value,
-            label,
-          }))}
+          items={kinds.map((value) => ({ value, label: kindNames[value] }))}
         />
-        <Filter name="status" label="All statuses" items={choices} />
+        <Filter
+          name="status"
+          label="All statuses"
+          items={statuses.map((value) => ({ value, label: stateNames[value] }))}
+        />
         <Filter
           name="source"
           label="All sources"
@@ -369,6 +358,15 @@ export function Knowledge(props: KnowledgeProps) {
             label: providerNames[s.provider] + " · " + s.title,
           }))}
         />
+        {(products.length > 0 || markets.length > 0) && (
+          <Button
+            variant="outline"
+            aria-expanded={expanded}
+            onClick={() => setExpanded(!expanded)}
+          >
+            <FilterIcon /> More filters
+          </Button>
+        )}
         {filtered && (
           <Button variant="ghost" onClick={() => navigate(filters, "replace")}>
             <X />
@@ -376,6 +374,12 @@ export function Knowledge(props: KnowledgeProps) {
           </Button>
         )}
       </div>
+      {expanded && (
+        <div className="flex flex-wrap gap-2">
+          <Filter name="product" label="All products" items={products} />
+          <Filter name="market" label="All markets" items={markets} />
+        </div>
+      )}
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {matches.length} of {data.facts.length}{" "}
         {data.facts.length === 1 ? "entry" : "entries"}
@@ -384,22 +388,22 @@ export function Knowledge(props: KnowledgeProps) {
           !result.semanticAvailable &&
           " · Keyword search only. Search by meaning is unavailable."}
       </p>
+      {otherEntries.length > 0 && (
+        <section className="grid gap-3">
+          {feedback.length > 0 && <h2>Business information</h2>}
+          <FactRows facts={otherEntries} reasons={reasons} />
+        </section>
+      )}
       {feedback.length > 0 && (
         <section className="grid gap-3">
           <header>
             <h2>Feedback</h2>
             <p className="mt-1 text-muted-foreground">
-              Comments and replies stay private. If you allow discussion
-              analysis in Sources, suggested updates appear in Review.
+              Comments stay private. When enabled, AI suggests updates for you
+              to review.
             </p>
           </header>
           <FactRows facts={feedback} reasons={reasons} />
-        </section>
-      )}
-      {otherEntries.length > 0 && (
-        <section className="grid gap-3">
-          {feedback.length > 0 && <h2>Business information</h2>}
-          <FactRows facts={otherEntries} reasons={reasons} />
         </section>
       )}
       {!matches.length && !searching && (
@@ -950,7 +954,7 @@ export function Review({
   if (!proposed.length)
     return (
       <Empty title="No pending suggestions">
-        New suggestions will appear here when sources change.
+        All caught up. Find previous decisions in Activity.
         <Button
           variant="outline"
           size="sm"
@@ -963,10 +967,13 @@ export function Review({
   return (
     <div className="grid gap-4">
       <div>
-        <h2>Suggested entries</h2>
+        <h2>
+          {proposed.length} {proposed.length === 1 ? "item" : "items"} waiting
+          for review
+        </h2>
         <p className="mt-1 text-muted-foreground">
           {data.canManage
-            ? "Choose an entry to compare versions and check which articles reference it."
+            ? "Open a suggestion to check its source, then approve, correct or reject it. You choose which wording can appear in articles."
             : "Open an entry to inspect the source. The project owner can make a decision."}
         </p>
       </div>

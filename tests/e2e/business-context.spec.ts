@@ -229,6 +229,10 @@ test("Owner can filter the knowledge list, inspect a source with the keyboard, a
     await expect(
       page.getByRole("heading", { name: "Context history" }),
     ).toBeVisible();
+    await page.getByRole("button", { name: "Project totals" }).click();
+    await expect(
+      page.getByText("Articles affected", { exact: true }),
+    ).toBeVisible();
     await fitsPhone(page);
   });
 });
@@ -624,6 +628,9 @@ test("An owner correction survives a stale second session, mobile history and tr
     await page.getByLabel("Owner statement").fill(initial);
     await page.getByLabel("How do you know this?").fill(reason);
     await page.getByRole("button", { name: "Send to review" }).click();
+    await expect(
+      page.getByRole("heading", { name: /^\d+ items? waiting for review$/ }),
+    ).toBeVisible();
     await page.getByRole("button").filter({ hasText: initial }).click();
     const version = new URL(page.url()).searchParams.get("compare");
     expect(version).toBeTruthy();

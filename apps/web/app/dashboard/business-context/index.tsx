@@ -26,8 +26,8 @@ import { navigate, needsReview, showTab, providerNames } from "./shared";
 const sections = [
   ["overview", "Overview", LayoutDashboard],
   ["sources", "Sources", Plug],
-  ["knowledge", "Knowledge", BookOpen],
   ["review", "Review", ListChecks],
+  ["knowledge", "Knowledge", BookOpen],
   ["activity", "Activity", History],
 ] as const;
 
@@ -240,8 +240,7 @@ export function BusinessContextPage({
         <div>
           <h1>Business context</h1>
           <p className="mt-1 text-muted-foreground">
-            Explore what Neatseo knows about {project} and check where it came
-            from.
+            Choose what Neatseo can use when writing about {project}.
           </p>
         </div>
         {data?.canManage && (
@@ -329,12 +328,17 @@ export function BusinessContextPage({
                     key={key}
                     className="flex-none flex-col px-0 text-[11px] data-active:after:bg-primary @sm:px-1 @sm:text-xs @lg:flex-row @lg:px-2 @lg:text-sm"
                     aria-label={title}
+                    aria-description={
+                      key === "review" && proposed
+                        ? proposed + " pending"
+                        : undefined
+                    }
                   >
                     <Icon className="size-4 @lg:hidden" />
                     {title}
                     {key === "review" && !!proposed && (
                       <span className="hidden rounded-md bg-chart-4/10 px-1.5 text-xs tabular-nums text-chart-4 @lg:inline">
-                        {proposed}
+                        {proposed} pending
                       </span>
                     )}
                   </TabsTrigger>
@@ -353,7 +357,16 @@ export function BusinessContextPage({
               />
             </TabsContent>
             <TabsContent value="knowledge">
-              {data.canManage && <Statement actions={actions} />}
+              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <h2>Saved information</h2>
+                  <p className="mt-1 max-w-prose text-muted-foreground">
+                    Search your sources and open an entry to see its evidence
+                    and review history.
+                  </p>
+                </div>
+                {data.canManage && <Statement actions={actions} />}
+              </div>
               <Knowledge data={data} path={path} accessLost={accessLost} />
             </TabsContent>
             <TabsContent value="review">

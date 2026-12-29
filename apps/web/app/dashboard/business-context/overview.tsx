@@ -85,17 +85,18 @@ export function Overview({ data, base }: ContextView) {
           <div>
             <div className="flex items-center gap-2 text-primary">
               <ListChecks className="size-5" />
-              <h2 className="text-base">Review</h2>
+              <h2 className="text-base">Waiting for review</h2>
             </div>
-            <div className="mt-3 text-3xl font-medium tracking-tight tabular-nums">
-              {decisions.length}
+            <div className="mt-3 text-2xl font-medium tracking-tight tabular-nums">
+              {decisions.length === 0
+                ? "All caught up"
+                : decisions.length +
+                  (decisions.length === 1 ? " pending item" : " pending items")}
             </div>
             <p className="mt-1 leading-relaxed text-muted-foreground">
               {decisions.length
-                ? decisions.length === 1
-                  ? "Suggestion awaiting a decision."
-                  : "Suggestions awaiting a decision."
-                : "No suggestions waiting for a decision."}
+                ? "Check each suggestion and decide what to keep."
+                : "New suggestions appear here when your sources change."}
             </p>
           </div>
           <div className="grid gap-3">

@@ -47,7 +47,7 @@ function field(values: FormData, key: string) {
 export function Statement({ actions }: { actions: ContextActions }) {
   const [editing, edit] = useState(false);
   return (
-    <div className="mb-4">
+    <div className={editing ? "w-full" : undefined}>
       {editing ? (
         <Card className="p-4">
           <form
