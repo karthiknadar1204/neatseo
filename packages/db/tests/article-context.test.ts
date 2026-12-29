@@ -1,5 +1,5 @@
-import { afterAll, beforeAll, expect, test } from "bun:test";
-import { randomUUID } from "node:crypto";
+import { afterAll, afterEach, beforeAll, expect, test } from "bun:test";
+import { randomBytes, randomUUID } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   defaultAutomationModel,
@@ -22,6 +22,7 @@ import {
 } from "../src/context-schema";
 import {
   recordSupport,
+  refreshSupport,
   recheckContextArticles,
   contextArticleReferences,
   invalidSupport,
@@ -32,6 +33,7 @@ import { editEvidence } from "../src/owner-context";
 import { readImprovements } from "../src/improvements";
 import { matches } from "../src/provider-targets";
 import { tenant } from "../src/tenant";
+import { projectCredential } from "./project-credential";
 import { improvementData } from "./improvement-data";
 const config = readDatabaseConfig(process.env);
 const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -62,6 +64,9 @@ const statement = "The ledger subscription costs $17 per month.";
 beforeAll(async () => {
   await api.db.insert(authSchema.user).values(owner);
 });
+afterEach(async () => {
+  await db`delete from workspaces where owner_id=${owner.id}`;
+});
 afterAll(async () => {
   await db`delete from "user" where id=${owner.id}`;
   await Promise.all([api.close(), admin.close(), db.close()]);
@@ -74,6 +79,14 @@ async function project() {
   const scope = { workspaceId, projectId };
   const { scoped } = tenant(api, owner);
   await siteService(api, owner, workspaceId, projectId).add({ url: site });
+  await projectCredential(
+    api,
+    owner,
+    workspaceId,
+    projectId,
+    route.supplier,
+    randomBytes(32).toString("base64"),
+  );
   const { primary } = await improvementData(api, admin, db, owner, scope);
   const docs = [];
   for (const provider of ["slack", "notion"] as const) {
@@ -314,6 +327,7 @@ test("Only dependent sections are blocked. Alternative proof preserves approval 
   ).items.filter((r) => r.contextCorrection);
   expect(updates).toHaveLength(1);
   expect(updates[0]?.url).toBe(primary);
+  expect(updates[0]?.contextSections).toEqual(["Price"]);
   expect(updates[0]?.evidence[0]).toContain("Price");
   expect(updates[0]?.evidence[0]).toContain(other);
   const revision = current[0]!.history!.revisions[0]!;
@@ -347,4 +361,96 @@ test("Only dependent sections are blocked. Alternative proof preserves approval 
     other,
   );
   expect(stale.evaluate({})).toContain("Price");
+});
+
+test("Future publication, expiry, scoped replacement and bilingual retrieval use the project's approved evidence", async () => {
+  const { scope, scoped, id, record, selection } = await project();
+  const { workspaceId, projectId } = scope;
+  const now = new Date();
+  const later = new Date(+now + 86400000);
+  const due = new Date(+later + 86400000);
+  const keyword = "Subscription costs for ledgers";
+  const select = (text: string, at: Date, publishAt: Date | null) =>
+    scoped(workspaceId, projectId, "read", (tx) =>
+      selectContext(tx, scope, { text, at, publishAt, market }, [route]),
+    );
+  await db`update context_facts set retired_at=now() where id=${id}`;
+  await admin.db.insert(contextFacts).values({
+    ...record,
+    id: randomUUID(),
+    detail: { ...record.detail, market: "Canada" },
+  });
+  const edit = editEvidence(
+    { title: "Fee", description: "Rate", body: "## Price\n\n" + statement },
+    [],
+    selection,
+    null,
+    "",
+    "initial",
+  );
+  expect(
+    edit.evaluate({
+      uses_0: {
+        type: "choice",
+        choice: "section_1",
+        probabilities: { section_1: 1 },
+        confidence: 1,
+      },
+    }),
+  ).toBeNull();
+  const refresh = (at: Date) =>
+    scoped(workspaceId, projectId, "read", (tx) =>
+      refreshSupport(tx, scope, edit.support, [], at),
+    );
+  expect((await refresh(now)).stale).toEqual(["Price"]);
+  const replacement = randomUUID();
+  await admin.db.insert(contextFacts).values({
+    ...record,
+    id: replacement,
+    key: randomUUID(),
+    detail: { ...record.detail, effectiveUntil: later.toISOString() },
+  });
+  const active = await refresh(now);
+  expect(active.uses[0]?.fact?.id).toBe(replacement);
+  expect(active.stale).toBeUndefined();
+  expect((await select(keyword, now, due)).facts).toBeEmpty();
+  expect((await select(keyword, now, null)).facts[0]?.id).toBe(replacement);
+  expect((await refresh(later)).stale).toEqual(["Price"]);
+  await admin.db.insert(contextFacts).values({
+    ...record,
+    id: randomUUID(),
+    key: randomUUID(),
+    status: "scheduled",
+    detail: {
+      ...record.detail,
+      language: "en-US",
+      publicText: "Ledger subscriptions come with support.",
+      effectiveFrom: later.toISOString(),
+    },
+  });
+  expect((await select(keyword, now, due)).facts).toBeEmpty();
+  expect((await select(keyword, due, null)).facts).toHaveLength(1);
+  await admin.db.insert(contextFacts).values({
+    ...record,
+    id: randomUUID(),
+    key: randomUUID(),
+    detail: {
+      ...record.detail,
+      language: "es-US",
+      publicText: "El precio de los libros incluye impuestos.",
+    },
+  });
+  const localized = await scoped(workspaceId, projectId, "read", (tx) =>
+    selectContext(
+      tx,
+      scope,
+      {
+        text: "Precios del libro",
+        at: due,
+        market: { country: "US", language: "es" },
+      },
+      [route],
+    ),
+  );
+  expect(localized.facts[0]?.matched.length).toBe(2);
 });

@@ -356,7 +356,13 @@ async function analyze(
   const list = entries.map((e) => e.article);
   type Suggestion = Pick<
     Improvement,
-    "kind" | "reason" | "evidence" | "links" | "keyword" | "contextCorrection"
+    | "kind"
+    | "reason"
+    | "evidence"
+    | "links"
+    | "keyword"
+    | "contextCorrection"
+    | "contextSections"
   >;
   function add(target: Article, related: Article[], suggestion: Suggestion) {
     const affected = [target, ...related];
@@ -403,13 +409,13 @@ async function analyze(
   }
   if (!query) {
     for (const { article } of entries) {
-      const evidence = corrections.get(
-        pageKey(article.page.url) ?? "",
-      )?.evidence;
-      if (!evidence) continue;
+      const correction = corrections.get(pageKey(article.page.url) ?? "");
+      if (!correction) continue;
+      const { evidence, contextSections } = correction;
       add(article, [], {
         kind: "refresh",
         contextCorrection: true,
+        contextSections,
         keyword: article.keyword,
         reason,
         evidence,

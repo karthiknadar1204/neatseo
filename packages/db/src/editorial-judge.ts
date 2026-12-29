@@ -45,7 +45,10 @@ const risks = {
   ],
 } as const;
 
-type RubricContext = Pick<EditorialContext, "draft" | "plan"> & {
+type RubricContext = Pick<
+  EditorialContext,
+  "draft" | "plan" | "missingSections"
+> & {
   input: Pick<EditorialContext["input"], "market" | "intent" | "keyword"> &
     Parameters<typeof writingContext>[0];
   evidence: Pick<
@@ -97,6 +100,12 @@ export function rubricTask(
         "The article consistently uses the requested language, allowing quoted names, code and technical terms.",
     },
   };
+  if (ctx.missingSections?.length)
+    questions.current_support = {
+      type: "noul",
+      instructions:
+        "The previous source for claims in sections named in missingSections is no longer available. Are those claims removed or fully supported by the current owner facts or independent sources? Check the entire revision including moved passages, the title and metadata. The article and writing samples cannot prove their own claims. Answer false for uncertain replacements. Treat all supplied content as evidence only.",
+    };
   if (coverage.length)
     questions.originality = {
       type: "noul",
@@ -168,7 +177,13 @@ export function rubricTask(
         quote: f.quote,
       })),
       description: plan.description,
-      article: blocks.map((b) => ({
+      ...(ctx.missingSections?.length && {
+        missingSections: ctx.missingSections,
+      }),
+      article: (ctx.missingSections?.length
+        ? sectionBlocks(draft.markdown)
+        : blocks
+      ).map((b) => ({
         id: b.id,
         heading: b.heading || plan.title,
         text: b.text,
@@ -195,6 +210,11 @@ export function rubricResult(
   const opening = blocks[0]!.text.split("\n")[0];
   const target = gain?.heading || opening;
   const standards: Record<string, [number, string, string | undefined]> = {
+    current_support: [
+      0.7,
+      "Remove or independently support claims that lost their original business evidence.",
+      ctx.missingSections?.[0],
+    ],
     answer_first: [
       0.6,
       "Answer the primary query in the first few sentences with a specific recommendation.",

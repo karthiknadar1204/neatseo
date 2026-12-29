@@ -4,6 +4,7 @@ import type { ArticleInput } from "./article-runtime";
 export type EditorialContext = {
   input: ArticleInput;
   localOwnerFacts?: string[];
+  missingSections?: string[];
   draft: ArticleDraft;
   plan: ArticlePlan;
   evidence: EvidenceSheet;

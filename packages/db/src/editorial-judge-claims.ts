@@ -702,7 +702,10 @@ export async function reviewClaims(
     fixes: string[] = [];
   if (overflow)
     issues.push({
-      severity: "warning",
+      severity:
+        ctx.input.business?.facts.length || ctx.missingSections?.length
+          ? "block"
+          : "warning",
       code: "claim_limit",
       message: `${overflow} additional passages exceed the 60-claim review limit.`,
     });

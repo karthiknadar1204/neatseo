@@ -71,6 +71,7 @@ export async function articleSelection(
   market: ArticleInput["market"],
   text: string,
   at: Date,
+  publishAt: Date | null,
 ) {
   const routes = await taskRoutes(tx, scope, [
     "planner",
@@ -80,7 +81,7 @@ export async function articleSelection(
     "illustrator",
     "extractor",
   ]);
-  return selectContext(tx, scope, { market, text, at }, routes);
+  return selectContext(tx, scope, { market, text, at, publishAt }, routes);
 }
 export function draftOutline(markdown: string) {
   const body = markdown.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
@@ -250,9 +251,8 @@ export async function enqueueArticle(
     scope,
     input.market,
     [idea.keyword, idea.title, idea.cluster, idea.rationale].join(" "),
-    new Date(
-      Math.max(+now, Date.parse(state.dates.get(idea.id) ?? now.toISOString())),
-    ),
+    now,
+    new Date(state.dates.get(idea.id) ?? now),
   );
   await tx.insert(runs).values({
     ...scope,

@@ -1,4 +1,8 @@
-import { recordSupport } from "./context-dependencies";
+import {
+  liveSupport,
+  missingSections,
+  recordSupport,
+} from "./context-dependencies";
 import { liveEvidence } from "./editorial-live";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { EditorialReport } from "@repo/contracts";
@@ -91,7 +95,18 @@ export async function reviewContext(
   };
   const evidence = required(run.evidence);
   const cacheKey = "review-" + progress.start;
+  const prior = run.editorial?.revisions
+    .slice()
+    .reverse()
+    .find((r) => !!r.support)?.support;
+  const original = input.target && (await liveSupport(tx, scope, input.target));
+  const missing = new Set(
+    [prior, original || undefined].flatMap((support) =>
+      missingSections(support, prefs?.ownerFacts ?? [], business?.facts ?? []),
+    ),
+  );
   return {
+    ...(missing.size && { missingSections: [...missing] }),
     input: reviewInput,
     localOwnerFacts: prefs?.ownerFacts ?? [],
     corpus,

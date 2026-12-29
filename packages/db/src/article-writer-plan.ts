@@ -398,7 +398,13 @@ export function articleContext(input: ArticleInput, sheet: EvidenceSheet) {
       : null,
     writing: writingContext(input),
     ...(input.improvement && {
-      change: input.improvement,
+      change: input.improvement.contextCorrection
+        ? {
+            kind: input.improvement.kind,
+            reason: input.improvement.reason,
+            sections: input.improvement.contextSections ?? [],
+          }
+        : input.improvement,
       relatedPages: input.pages
         .filter((page) =>
           input.improvement?.related.some((r) => r.url === page.url),

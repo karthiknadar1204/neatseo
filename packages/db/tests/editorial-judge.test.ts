@@ -1321,3 +1321,20 @@ test("exhausted recovery removes uniquely located unsupported prose without cutt
   );
   expect(result.fixes).toHaveLength(2);
 });
+
+test("A review cannot clear a section that lost evidence without a positive replacement judgment", () => {
+  const article = { ...ctx, missingSections: ["Calculate"] };
+  const review = rubricTask(article);
+  expect(modelTask.safeParse(review).success).toBeTrue();
+  const questions = { current_support: review.questions.current_support! };
+  expect(() => rubricResult(article, questions, {})).toThrow();
+  const check = (noul: number) =>
+    rubricResult(article, questions, {
+      current_support: { type: "noul", noul },
+    }).issues.filter((i) => i.code === "current_support");
+  expect(check(0.5)[0]).toMatchObject({
+    severity: "block",
+    passage: "Calculate",
+  });
+  expect(check(1)).toBeEmpty();
+});

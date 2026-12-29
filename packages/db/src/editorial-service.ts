@@ -293,8 +293,10 @@ export async function changeEditorial(
       current.title,
       current.description,
       current.markdown,
+      command.action === "rewrite" ? command.feedback : "",
     ].join(" "),
     now,
+    null,
   );
   const { authorization } = await researchAuthorization(tx, scope, vault);
   const context = {

@@ -42,6 +42,7 @@ export type EditorialSupport = {
       key: string;
       id: string;
       validUntil?: string;
+      scope?: string;
       proofs: { documentId: string; index: number }[];
     };
   }[];

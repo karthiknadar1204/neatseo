@@ -18,6 +18,7 @@ import {
 import { sql } from "drizzle-orm";
 import {
   dispatchAssessments,
+  projectModels,
   authSchema,
   checkRunner,
   checkService,
@@ -2158,6 +2159,14 @@ test("59B · onboarding uses approved public wording only, checks the lease agai
     outputTokens: 3072,
   });
   const target = (await spending.targets()).find((t) => t.id === "nano")!;
+  await projectModels(api, owner, { workspaceId: w, projectId: p }).save({
+    version: 0,
+    roles: {
+      extractor: {
+        primary: { connectionId: isolated.credential.id, model: target.model },
+      },
+    },
+  });
   const source = crypto.randomUUID(),
     doc = crypto.randomUUID(),
     fact = crypto.randomUUID();

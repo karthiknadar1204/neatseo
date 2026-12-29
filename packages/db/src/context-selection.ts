@@ -5,6 +5,7 @@ import {
   type ModelRoute,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
+import { contextDigest } from "./context-store";
 import { executionPlan } from "./automation";
 import { publicContextFacts, type PublicContextFact } from "./context-public";
 import type { Market } from "./keyword-rules";
@@ -15,6 +16,7 @@ type Task = {
   text: string;
   market: Market;
   at: Date;
+  publishAt?: Date | null;
 };
 export type Selection = {
   routes: ModelRoute[];
@@ -70,16 +72,16 @@ export async function permittedContext(
   return eligible;
 }
 
-export function sameStatement(a: PublicContextFact, b: PublicContextFact) {
-  return (
-    a.key === b.key &&
-    a.text === b.text &&
-    a.market === b.market &&
-    a.language === b.language &&
-    a.product === b.product &&
-    a.audience === b.audience &&
-    a.plan === b.plan
+export function factScope(f: PublicContextFact) {
+  return contextDigest(
+    [f.market, f.language, f.product, f.audience, f.plan].map((field) =>
+      field?.trim().normalize("NFC").toLowerCase().replace(/\s+/gu, " "),
+    ),
   );
+}
+
+function sameStatement(a: PublicContextFact, b: PublicContextFact) {
+  return a.text === b.text && factScope(a) === factScope(b);
 }
 
 export async function selectionCurrent(
@@ -99,7 +101,13 @@ export async function selectContext(
   task: Task,
   routes: ModelRoute[],
 ): Promise<Selection> {
-  const permitted = await permittedContext(tx, scope, task.at, routes);
+  let permitted = await permittedContext(tx, scope, task.at, routes);
+  if (permitted.length && task.publishAt && task.publishAt > task.at) {
+    const future = await permittedContext(tx, scope, task.publishAt, routes);
+    permitted = permitted.filter((f) =>
+      future.some((g) => sameStatement(f, g)),
+    );
+  }
   if (!permitted.length) return { routes, facts: [] };
   return { routes, facts: await rankContext(tx, task, permitted) };
 }
@@ -112,10 +120,11 @@ export async function rankContext(
   const { country, language } = market;
   const locale = keywordLocations[country];
   const markets = [country, locale.country, locale.label].map(normalized);
-  const languages = [
-    language,
-    new Intl.DisplayNames("en", { type: "language" }).of(language) ?? language,
-  ].map(normalized);
+  const languageName =
+    new Intl.DisplayNames("en", { type: "language" }).of(language) ?? language;
+  const languages = [language, language + "-" + country, languageName].map(
+    normalized,
+  );
   const subject = " " + normalized(text) + " ";
   const candidates = permitted.filter(
     (f) =>
@@ -127,12 +136,17 @@ export async function rankContext(
   );
   if (!candidates.length) return [];
   candidates.sort((a, b) => a.key.localeCompare(b.key));
-  const config = language === "en" ? "english" : "simple";
+  const config = languageName.toLowerCase();
   const terms = [...new Set(subject.split(" ").filter(Boolean))].slice(0, 128);
   if (!terms.length) return [];
   const { rows } = await tx.execute<{ idx: number; matched: string[] }>(sql`
-    with candidates as (
-      select idx, to_tsvector(${config}::regconfig, phrase) document
+    with settings as (
+      select coalesce((
+        select oid::regconfig from pg_catalog.pg_ts_config
+        where cfgnamespace='pg_catalog'::regnamespace and cfgname=${config}
+      ), 'pg_catalog.simple'::regconfig) as config
+    ), candidates as (
+      select idx, to_tsvector(config, phrase) document
       from jsonb_to_recordset(${JSON.stringify(
         candidates.map((c, idx) => ({
           idx,
@@ -140,15 +154,18 @@ export async function rankContext(
             .filter(Boolean)
             .join(" "),
         })),
-      )}::jsonb) as item(idx int, phrase text)
+      )}::jsonb) as item(idx int, phrase text), settings
     ), search as (
-      select websearch_to_tsquery(${config}::regconfig,${terms.join(" OR ")}) query,
-        to_tsvector(${config}::regconfig, ${terms.join(" ")}) keywords
+      select websearch_to_tsquery(config,${terms.join(" OR ")}) query,
+        to_tsvector(config, ${terms.join(" ")}) keywords from settings
+    ), ranked as (
+      select idx, array(select unnest(tsvector_to_array(document))
+        intersect select unnest(tsvector_to_array(keywords)) order by 1) matched,
+        ts_rank_cd(document,query) rank
+      from candidates, search where document @@ query
     )
-    select idx, array(select unnest(tsvector_to_array(document))
-      intersect select unnest(tsvector_to_array(keywords)) order by 1) matched
-    from candidates, search where document @@ query
-    order by ts_rank_cd(document,query) desc, idx limit 12
+    select idx, matched from ranked
+    order by cardinality(matched) desc, rank desc, idx limit 12
   `);
   return rows.map(({ idx, matched }) => ({ ...candidates[idx]!, matched }));
 }

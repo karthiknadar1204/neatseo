@@ -9,7 +9,7 @@ import type {
 import { and, eq, sql } from "drizzle-orm";
 import { articleRuns as runs } from "./article-schema";
 import type { ArticleInput } from "./article-runtime";
-import { permittedContext } from "./context-selection";
+import { factScope, permittedContext } from "./context-selection";
 import { pageKey, sitePage } from "./search-history";
 import { type ProviderScope, matches } from "./provider-targets";
 import { type Tx } from "./tenant";
@@ -17,8 +17,52 @@ import { type Tx } from "./tenant";
 type Use = EditorialSupport["uses"][number];
 type Fact = NonNullable<Use["fact"]>;
 
-export function usedFact({ id, key, proofs, validUntil }: Fact): Fact {
-  return { id, key, proofs, ...(validUntil && { validUntil }) };
+type Allowed = Awaited<ReturnType<typeof permittedContext>>;
+
+export function usedFact(f: Allowed[number]): Fact {
+  const { id, key, proofs, validUntil } = f;
+  return {
+    id,
+    key,
+    proofs,
+    scope: factScope(f),
+    ...(validUntil && { validUntil }),
+  };
+}
+
+function replacement(use: Use, allowed: Allowed) {
+  const prior = use.fact;
+  if (!prior) return;
+  return allowed
+    .filter(
+      (f) =>
+        f.text === use.quote &&
+        (prior.scope ? factScope(f) === prior.scope : f.id === prior.id),
+    )
+    .sort(
+      (a, b) =>
+        Number(!b.validUntil) - Number(!a.validUntil) ||
+        (b.validUntil ?? "").localeCompare(a.validUntil ?? "") ||
+        Number(b.key === prior.key) - Number(a.key === prior.key) ||
+        a.key.localeCompare(b.key),
+    )[0];
+}
+
+export function missingSections(
+  prior: EditorialSupport | null | undefined,
+  ownerFacts: readonly string[],
+  allowed: Allowed,
+) {
+  return [
+    ...new Set(
+      prior?.uses
+        .filter(
+          (use) =>
+            !ownerFacts.includes(use.quote) && !replacement(use, allowed),
+        )
+        .map((use) => use.section),
+    ),
+  ];
 }
 
 export function ruleVersion(rules: string) {
@@ -34,7 +78,12 @@ export function recordSupport(
   if (!report || report.claims.some((c) => c.verdict === "unjudged")) return;
   const uses: Use[] = [];
   for (const c of report.claims) {
-    if (c.verdict !== "supported" || c.factIds.length || !c.quote) continue;
+    if (
+      (c.verdict !== "supported" && c.verdict !== "weak") ||
+      c.factIds.length ||
+      !c.quote
+    )
+      continue;
     if (!c.section) return;
     const fact = input.business?.facts.find((f) => f.text === c.quote);
     const owner = ownerFacts.includes(c.quote);
@@ -96,11 +145,10 @@ function applyEvidence(
 ) {
   const stale = new Set<string>();
   const uses = support.uses.map((use) => {
-    const current =
-      use.fact &&
-      allowed.find((f) => f.key === use.fact?.key && f.text === use.quote);
-    if (current) return { ...use, fact: usedFact(current) };
-    if (ownerFacts.includes(use.quote)) return { ...use, owner: true };
+    const current = replacement(use, allowed);
+    const owner = ownerFacts.includes(use.quote);
+    if (current) return { ...use, owner, fact: usedFact(current) };
+    if (owner) return { ...use, owner };
     stale.add(use.section);
     return use;
   });
@@ -173,6 +221,17 @@ async function articles(tx: Tx, scope: ProviderScope) {
     order by created_at desc, id
   `);
   return rows;
+}
+
+export async function liveSupport(tx: Tx, scope: ProviderScope, url: string) {
+  const { rows } = await tx.execute<{ support: EditorialSupport | null }>(sql`
+    select coalesce(context->'editedSupport',editorial#>'{revisions,-1,support}') support
+      from article_runs where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
+      and context#>>'{publication,live,status}'='live'
+      and rtrim(context#>>'{publication,live,url}','/')=rtrim(${url},'/')
+      order by created_at desc,id limit 1
+  `);
+  return rows[0]?.support;
 }
 
 export async function contextArticleReferences(tx: Tx, scope: ProviderScope) {
@@ -249,7 +308,13 @@ export async function changedLiveSections(
 ) {
   const pages = new Map<
     string,
-    { url: string; title: string; keyword: string; evidence: string[] }
+    {
+      url: string;
+      title: string;
+      keyword: string;
+      evidence: string[];
+      contextSections: string[];
+    }
   >();
   const seen = new Set<string>();
   const revalidate = revalidateBatch(tx, scope, ownerFacts, now);
@@ -272,7 +337,13 @@ export async function changedLiveSections(
           ),
       ),
     ];
-    pages.set(key, { url: live, title, keyword, evidence });
+    pages.set(key, {
+      url: live,
+      title,
+      keyword,
+      evidence,
+      contextSections: changed.stale,
+    });
   }
   return pages;
 }
