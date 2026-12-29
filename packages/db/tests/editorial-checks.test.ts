@@ -946,6 +946,8 @@ test("optional layout choices cannot suppress a published question section", () 
   expect(request.instructions).toContain(
     "Retain every existing linked section",
   );
+  ctx.plan.sections.pop();
+  ctx.plan.faq = ["When should I practice?"];
   const article = formatArticle(
     ctx.draft.markdown +
       "\n\n## " +

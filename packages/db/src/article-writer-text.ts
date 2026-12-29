@@ -203,9 +203,19 @@ function cleanProse(block: string, site: EvidenceSheet["site"]) {
   );
 }
 
-function extractFaq(raw: string, plan: ArticlePlan) {
+function extractFaq(
+  raw: string,
+  plan: ArticlePlan,
+  linked: string[] | undefined,
+) {
   const last = [...raw.matchAll(/^##[ \t]+(.+)$/gm)].at(-1);
-  if (!last || plan.sections.some((s) => s.heading === last[1]?.trim()))
+  const heading = last?.[1]?.trim();
+  if (
+    !last ||
+    !heading ||
+    linked?.includes(heading) ||
+    plan.sections.some((s) => s.heading === heading)
+  )
     return { body: raw, heading: null, faq: [] };
   const contents = raw.slice(last.index + last[0].length).trim();
   const pairs = [
@@ -332,7 +342,10 @@ export function formatArticle(
       .join("")
       .trim();
   }
-  const { body, faq, heading } = extractFaq(raw, plan);
+  const linked = input.pages.find(
+    (p) => p.url === input.target,
+  )?.linkedSections;
+  const { body, faq, heading } = extractFaq(raw, plan, linked);
   const parts = ["# " + title, prose(body)];
   for (const item of faq) {
     section = item.question;
