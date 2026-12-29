@@ -44,6 +44,7 @@
     "api#test:integration": {
       "passThroughEnv": [
         "DATABASE_URL",
+        "DATABASE_URL_UNPOOLED",
         "DATABASE_POOL_MAX",
         "REDIS_URL",
         "LIVE_ARTICLE_URL",
