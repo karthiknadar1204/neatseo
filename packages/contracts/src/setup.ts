@@ -29,6 +29,7 @@ export const setupMarkets = [
 export const articleTypes = [
   "tutorial",
   "comparison",
+  "audience",
   "data-study",
   "opinion",
   "reference",
@@ -44,7 +45,13 @@ const author = z.strictObject({
   name: item(120).check(z.regex(/^[^<>\r\n]+$/)),
   url: z.optional(item(2048).check(z.refine(safeUrl))),
 });
+export const businessPriority = z.strictObject({
+  kind: z.enum(["product", "audience", "decision"]),
+  text: item(240).check(z.minLength(3), z.regex(/^[^<>\r\n]+$/)),
+});
+export type BusinessPriority = z.infer<typeof businessPriority>;
 export type SetupPreferences = {
+  priority?: BusinessPriority | null;
   author?: z.infer<typeof author> | null;
   company: string;
   description: string;
@@ -91,6 +98,7 @@ function disabled<const T extends readonly string[]>(
 }
 
 export const setupEdit = z.strictObject({
+  priority: z.optional(z.nullable(businessPriority)),
   company: z.optional(item(160)),
   description: z.optional(bounded(1000)),
   country: z.optional(item(2)),

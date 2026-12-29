@@ -1,4 +1,6 @@
 import { starterTemplate, type JudgmentAnswers } from "@repo/contracts";
+import { pageReviewCriteria, passedPageReview } from "@repo/contracts";
+import { pageReviewTask, pageReviewResult } from "../src/editorial-page";
 import {
   styleTask,
   styleResult,
@@ -1215,6 +1217,126 @@ function templatedArticle() {
   ctx.draft.markdown += "\n\n" + ctx.input.template.cta;
   return ctx;
 }
+
+test("comparison claims need two distinct linked pages, including without a style template", () => {
+  const ctx = context();
+  expect(pageReviewTask(ctx)).toBeUndefined();
+  ctx.plan.archetype = "comparison";
+  ctx.input.format = "comparison";
+  ctx.input.requireSources = false;
+  expect(codes(ctx)).toContain("comparison_sources");
+  const second = ctx.evidence.sources[1]!.url;
+  ctx.draft.markdown +=
+    "\n\nEvening tuition costs 40 USD [college](" + second + ").";
+  expect(codes(ctx)).not.toContain("comparison_sources");
+  ctx.draft.markdown = ctx.draft.markdown
+    .replace("Evening tuition costs 40 USD", "Day tuition costs $20")
+    .replace(second, ctx.evidence.sources[0]!.url);
+  expect(codes(ctx)).toContain("comparison_sources");
+});
+
+test("each page review requires a confident decision, with pricing and unsupported rankings identified separately", () => {
+  const ctx = context();
+  ctx.evidence.facts[0]!.date = "2020-01-01";
+  for (const archetype of ["comparison", "audience"] as const) {
+    ctx.plan.archetype = archetype;
+    ctx.input.format = archetype;
+    const task = pageReviewTask(ctx)!;
+    expect(modelTask.parse(task).kind).toBe("judge");
+    expect(task.state).toMatchObject({
+      market: ctx.input.market,
+      asOf: ctx.input.now.slice(0, 10),
+      passages: expect.arrayContaining([
+        expect.objectContaining({
+          date: "2020-01-01",
+          url: ctx.evidence.facts[0]!.url,
+        }),
+      ]),
+    });
+    expect(Object.keys(task.questions)).toEqual(
+      Object.keys(pageReviewCriteria[archetype]),
+    );
+    const answers: JudgmentAnswers = Object.fromEntries(
+      Object.keys(task.questions).map((key) => [
+        key,
+        { type: "noul", noul: 0.99 },
+      ]),
+    );
+    const pass = pageReviewResult(ctx, answers);
+    expect(pass.issues).toHaveLength(0);
+    expect(passedPageReview(archetype, pass.scores)).toBeTrue();
+    for (const key of Object.keys(task.questions)) {
+      const incomplete = { ...answers };
+      delete incomplete[key];
+      const missing = pageReviewResult(ctx, incomplete);
+      expect(missing.issues).toMatchObject([
+        { code: "unjudged", severity: "block" },
+      ]);
+      expect(passedPageReview(archetype, missing.scores)).toBeFalse();
+      const uncertain = pageReviewResult(ctx, {
+        ...answers,
+        [key]: { type: "noul", noul: 0.6 },
+      });
+      expect(uncertain.issues).toMatchObject([
+        { code: key, severity: "block" },
+      ]);
+      expect(passedPageReview(archetype, uncertain.scores)).toBeFalse();
+      expect(repairTargets(ctx, uncertain.issues).length).toBeGreaterThan(0);
+      const failed = pageReviewResult(ctx, {
+        ...answers,
+        [key]: { type: "noul", noul: 0.05 },
+      });
+      expect(failed.issues).toMatchObject([{ code: key, severity: "block" }]);
+      expect(passedPageReview(archetype, failed.scores)).toBeFalse();
+      if (key === "comparison_pricing")
+        expect(failed.issues[0]!.message).toContain("stale");
+      if (key === "comparison_decision")
+        expect(failed.issues[0]!.message).toContain("superiority");
+      if (key === "comparison_sources")
+        expect(repairTargets(ctx, failed.issues).length).toBeGreaterThan(1);
+    }
+  }
+});
+
+test("an audience change alone cannot qualify as a new page but its own URL is allowed for a refresh", () => {
+  const ctx = context();
+  ctx.input.format = "audience";
+  ctx.plan.archetype = "audience";
+  const original = ctx.draft.markdown;
+  const other = {
+    keyword: "lesson planning",
+    title: "Lessons for students",
+    slug: "lessons-students",
+    markdown: original
+      .replaceAll("work", "class")
+      .replaceAll("adults", "students"),
+  };
+  ctx.corpus.push(other);
+  expect(codes(ctx)).toContain("audience_originality");
+  expect(pageReviewTask(ctx)?.state).toMatchObject({
+    existingPages: expect.arrayContaining([
+      expect.objectContaining({ title: other.title }),
+    ]),
+  });
+  ctx.input.target = url + other.slug;
+  expect(codes(ctx)).not.toContain("audience_originality");
+  ctx.corpus = [];
+  const page = {
+    ...ctx.input.pages[0]!,
+    url: ctx.input.target,
+    canonical: null,
+    title: other.title,
+    text: other.markdown,
+  };
+  ctx.input.pages = [page];
+  expect(codes(ctx)).not.toContain("audience_originality");
+  ctx.input.target = null;
+  expect(codes(ctx)).toContain("audience_originality");
+  ctx.input.format = "guide";
+  ctx.plan.archetype = "tutorial";
+  expect(pageReviewTask(ctx)).toBeUndefined();
+  expect(codes(ctx)).not.toContain("audience_originality");
+});
 
 test("an approved outline, destination, call to action and excluded terms are checked on the final copy", () => {
   const ctx = templatedArticle();

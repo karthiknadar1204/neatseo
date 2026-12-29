@@ -1,7 +1,8 @@
 import { z } from "zod/mini";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
-import { pageFormats } from "./page-templates";
+import { pageFormats, type PageFormat } from "./page-templates";
+import { businessPriority, type BusinessPriority } from "./setup";
 
 const weekdays = z.array(z.int().check(z.minimum(0), z.maximum(6))).check(
   z.maxLength(6),
@@ -10,7 +11,12 @@ const weekdays = z.array(z.int().check(z.minimum(0), z.maximum(6))).check(
 export const contentKeyword = item(120).check(z.minLength(3));
 export const contentCommand = z.union([
   z.strictObject({
+    action: z.literal("priority"),
+    priority: z.nullable(businessPriority),
+  }),
+  z.strictObject({
     action: z.literal("suggest"),
+    format: z.optional(z.enum(pageFormats)),
     id: resourceId,
     keyword: contentKeyword,
   }),
@@ -97,6 +103,10 @@ export type ContentCycle = {
   improvements: boolean;
 };
 export type ContentItem = {
+  priorityReason?: string | null;
+  format?: PageFormat;
+  destination?: string | null;
+  needsDecision?: boolean;
   visibilityChecks?: string[];
   selectionReason?: string | null;
   improvement?: import("./improvements").Improvement | null;
@@ -135,6 +145,8 @@ export type IndexingSample = {
   }[];
 };
 export type ContentDashboard = {
+  disabledTypes?: string[];
+  priority?: BusinessPriority | null;
   canManage: boolean;
   items: ContentItem[];
   nextId: string | null;

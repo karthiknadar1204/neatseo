@@ -187,6 +187,7 @@ export function activityMessage(reason: string | null | undefined) {
 }
 
 export type ArticleDetail = ArticleSummary & {
+  destinationProposal?: string | null;
   format?: PageFormat;
   template?: PinnedTemplate | null;
   currentTemplateVersion?: number;

@@ -7,6 +7,8 @@ import {
   defaultAutomationModel,
 } from "@repo/contracts";
 import { modelPayload } from "../src/model-provider";
+import { recommendPage } from "../src/research-decisions";
+import { rankCandidates } from "../src/research-engine-policy";
 import { day } from "../src/keyword-rules";
 import {
   applySearchJudgments,
@@ -21,6 +23,11 @@ import {
   kdRecoveryKeys,
   keywordProposalTask,
   openCluster,
+  overlappingPage,
+  keywordEligibility,
+  pageFormatOf,
+  priorityMatch,
+  topicPolicy,
   pageTypeOf,
   pageTypeRoom,
   passesJudge,
@@ -28,6 +35,7 @@ import {
   proposedKeywords,
   proposedSeeds,
   readJudgment,
+  reviewablePriority,
   rejectionReason,
   researchEveryMs,
   searchPlan,
@@ -124,7 +132,7 @@ function context(): FilterContext {
     takenKeywords: keywords,
     existingTexts: texts,
     kdCeiling: 15,
-    pageTypeRoom: pageTypeRoom(56, [], now),
+    pageTypeRoom: pageTypeRoom([]),
   };
 }
 
@@ -404,18 +412,235 @@ test("difficulty recovery picks the highest measured volume for terms with no av
     "ski waxing",
     "frozen lake",
   ]);
-  expect(filter.pageTypeRoom).toEqual({ versus: 1, listLike: 2 });
+  expect(filter.pageTypeRoom).toEqual({ listLike: 2 });
 });
 
-test("the 56-day comparison gate and the 28-day cooldown end at their exact boundaries", () => {
-  const prior = (elapsed: number) => [
-    { keyword: "boots vs shoes", createdAt: ago(elapsed) },
+test("distinct comparisons are eligible immediately without changing list limits or young site topic caps", () => {
+  const prior = [
+    { keyword: "boots vs shoes" },
+    { keyword: "What is skiing" },
+    { keyword: "6 tips for hiking" },
   ];
-  expect(pageTypeRoom(55.99, [], now).versus).toBe(0);
-  expect(pageTypeRoom(56, prior(27.99), now).versus).toBe(0);
-  expect(pageTypeRoom(56, prior(28), now).versus).toBe(1);
+  const filter = {
+    ...context(),
+    pageTypeRoom: pageTypeRoom(prior),
+    existingTexts: prior.map((row) => row.keyword),
+  };
+  expect(filter.pageTypeRoom.listLike).toBe(0);
+  expect(keywordEligibility("shoes versus boots", filter)).toBe(
+    "Similar to an existing topic",
+  );
+  expect(keywordEligibility("3 tips for waterskiing", filter)).toBe(
+    "List and glossary limit reached",
+  );
+  expect(keywordEligibility("top 5 boot apps", filter)).toContain("ranking");
+  expect(keywordEligibility("best boot alternatives", filter)).toBeNull();
+  expect(
+    keywordEligibility("how to pick boots", {
+      ...filter,
+      format: "audience",
+      disabledTypes: ["audience"],
+    }),
+  ).toContain("disabled");
+  expect(
+    keywordEligibility("boots vs skis", {
+      ...filter,
+      format: "audience",
+      disabledTypes: ["audience"],
+    }),
+  ).toContain("disabled");
+  expect(pageFormatOf("alternatives to bindings")).toBe("comparison");
+  expect(pageFormatOf("competitors to alpine supplies")).toBe("comparison");
+  expect(
+    keywordEligibility("snow vs rain", {
+      ...filter,
+      disabledTypes: ["comparison"],
+    }),
+  ).toContain("disabled");
+  expect(
+    filterCandidates(
+      [
+        "boots vs shoes",
+        "skins vs wax",
+        "pole alternatives",
+        "downhill versus slalom",
+      ].map((keyword) => candidate(keyword, 80, 8)),
+      filter,
+    ).kept,
+  ).toHaveLength(3);
   expect(isYoungSite(ago(89.99), now.getTime())).toBeTrue();
   expect(isYoungSite(ago(90), now.getTime())).toBeFalse();
+});
+
+test("Search Console and both market strategies share comparison eligibility, destination and duplicate intent", () => {
+  const source = history();
+  const keyword = "ski boots vs snowshoes";
+  const reversed = "snowshoes versus ski boots";
+  const alternative = "trail boots alternatives";
+  source.search = Array.from({ length: 25 }, (_, i) => ({
+    date: ago(i + 1).slice(0, 10),
+    queries: [keyword, reversed, alternative, "top 5 ski boots"].map(
+      (query, id) => ({ query, impressions: 10 - id, position: 20 }),
+    ),
+  }));
+  const stats = { total: 0, approved: 0, fromSearch: 0 };
+  const plan = searchPlan(profile, source, now, stats);
+  applySearchJudgments(
+    plan,
+    0,
+    plan.batch.map(() => pass),
+  );
+  const admitted = plan.decisions.filter((row) => row.status === "approved");
+  expect(admitted.map((row) => row.keyword)).toEqual([keyword, alternative]);
+  const duplicate = plan.decisions.find((row) => row.keyword === reversed);
+  expect(duplicate?.reason).toContain("Similar");
+  const market = {
+    ...context(),
+    ...topicPolicy(profile, source),
+  };
+  const pool = [
+    candidate(keyword, 75, 8),
+    candidate(reversed, 70, 5),
+    candidate(alternative, 100, 3),
+  ];
+  expect(filterCandidates(pool, market).kept.map((c) => c.keyword)).toEqual([
+    alternative,
+    keyword,
+  ]);
+  source.topics.push(
+    ...admitted.map((row) => ({ keyword: row.keyword, title: null })),
+  );
+  expect(
+    filterCandidates(pool, { ...market, ...topicPolicy(profile, source) }).kept,
+  ).toHaveLength(0);
+  const pages = [
+    {
+      url: profile.url + "guides/ski-boots-vs-snowshoes",
+      title: keyword,
+      keywords: [],
+    },
+  ];
+  expect(overlappingPage(reversed, pages)).toBe(pages[0]!.url);
+  expect(overlappingPage(alternative, pages)).toBeUndefined();
+  const disabled = { ...profile, disabledTypes: ["comparison"] };
+  expect(searchPlan(disabled, source, now, stats).batch).toHaveLength(0);
+  expect(
+    filterCandidates(pool, { ...market, disabledTypes: disabled.disabledTypes })
+      .kept,
+  ).toHaveLength(0);
+});
+
+test("a marketing priority selects a matching task without changing measured rankings or filling missing metrics", () => {
+  const priority = { kind: "audience" as const, text: "cross country skiers" };
+  const focused = { ...profile, priority };
+  const source = history();
+  const phrase = "ski poles for cross country skiers";
+  expect(priorityMatch(phrase, priority)).toBeTrue();
+  expect(priorityMatch("cross country", priority)).toBeFalse();
+  expect(seedsFor(focused, source, new Set(), true).seeds[0]).toBe(
+    priority.text,
+  );
+  const task = candidateTask(focused, [candidate(phrase, 100, 10)]);
+  const { answers } = judgeAnswers(task.questions, {
+    fit_0: { noul: 0.93 },
+    intent_0: { choice: "audience" },
+    pitch_0: { noul: 0.1 },
+    evergreen_0: { noul: 0.8 },
+    goal_0: { noul: 0.92 },
+  });
+  expect(readJudgment(answers!, 0)).toMatchObject({
+    intent: "informational",
+    format: "audience",
+    goalMatch: true,
+  });
+  const policy = topicPolicy(focused, source);
+  const ranked = rankCandidates(
+    [
+      { ...candidate("slalom race timing", 1000, 3), ...pass },
+      { ...candidate(phrase, 50, 9), ...readJudgment(answers!, 0) },
+    ],
+    new Map(),
+    new Map(),
+    null,
+  );
+  const selected = selectRanked(ranked, {
+    needed: 1,
+    visibleNeeded: 1,
+    young: true,
+    open: [],
+    policy,
+  });
+  expect(selected[0]).toMatchObject({
+    keyword: phrase,
+    rank: 1,
+    status: "approved",
+    volume: 50,
+    kd: 9,
+  });
+  expect(selected[1]).toMatchObject({ rank: 0, status: "deferred" });
+  const unknown = recommendPage(
+    {
+      keyword: phrase,
+      status: "approved",
+      reason: "Awaiting review",
+      source: "discovery",
+      days: null,
+      impressions: null,
+      position: null,
+      volume: null,
+      difficulty: null,
+      fit: pass.fit,
+      evergreen: pass.evergreen,
+      competitor: pass.pitch,
+      intent: "informational",
+      cluster: null,
+      shortlist: null,
+      rank: null,
+      worth: null,
+      competition: null,
+    },
+    readJudgment(answers!, 0),
+    focused,
+    source,
+  );
+  expect(unknown).toMatchObject({
+    status: "pending",
+    reviewRequired: true,
+    priority,
+    format: "audience",
+    volume: null,
+    difficulty: null,
+  });
+  expect(unknown.reason).toContain("unknown");
+  expect(
+    keywordEligibility(phrase, { ...policy, disabledTypes: ["audience"] }),
+  ).toContain("disabled");
+});
+
+test("reviewing a strategic proposal cannot bypass a known difficulty, volume, language or format failure", () => {
+  const missing = {
+    ...candidate("ski boot alternatives", 90, null),
+    volume: null,
+    proposed: true,
+  };
+  const policy = {
+    ...context(),
+    priority: { kind: "decision" as const, text: "ski boot alternatives" },
+  };
+  expect(reviewablePriority([missing, missing], policy)).toEqual([missing]);
+  expect(
+    reviewablePriority([missing], { ...policy, disabledTypes: ["comparison"] }),
+  ).toEqual([]);
+  for (const failure of [
+    { kd: policy.kdCeiling + 1 },
+    { volume: 0 },
+    { isAnotherLanguage: true },
+    { kd: 2, volume: 50 },
+  ]) {
+    expect(
+      reviewablePriority([{ ...missing, ...failure }, missing], policy),
+    ).toEqual([]);
+  }
 });
 
 test("deferred topics leave capacity for the next eligible cluster", () => {

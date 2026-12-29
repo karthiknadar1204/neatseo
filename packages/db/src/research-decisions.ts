@@ -1,9 +1,20 @@
 import type { KeywordResponse, ResearchCandidate } from "@repo/contracts";
-import { day } from "./keyword-rules";
+import { researchPolicy } from "./research-engine-policy";
 import {
   backlogNeeded,
   backlogTarget,
-  existingTopics,
+  judgeCandidates,
+  keywordEligibility,
+  overlappingPage,
+  priorityMatch,
+  qualificationBatch,
+  researchFormat,
+  reviewablePriority,
+  supportsGoal,
+  topicPolicy,
+  type FilterContext,
+  type ResearchProfile,
+  type ResearchHistory,
   ideasNeeded,
   isYoungSite,
   pageTypeRoom,
@@ -21,6 +32,7 @@ import {
   type ResearchEngineResult,
 } from "./research-engine";
 import { ResearchInterrupted } from "./research-pause";
+import { reasonOf } from "./research-engine-measurements";
 import type { researchProvider } from "./research-provider";
 import type { ResearchRun, ResearchResult } from "./research-schema";
 
@@ -31,6 +43,47 @@ function scores(v: JudgedCandidate | null) {
     evergreen: v?.evergreen ?? null,
     intent: v?.intent ?? null,
     competitor: v?.pitch ?? null,
+  };
+}
+
+export function recommendPage(
+  row: ResearchCandidate,
+  verdict: JudgedCandidate | null,
+  profile: ResearchProfile,
+  history: ResearchHistory,
+) {
+  if (!verdict || (row.status !== "approved" && row.status !== "pending"))
+    return row;
+  const judged = { ...verdict, keyword: row.keyword };
+  const format = researchFormat(judged, profile.priority);
+  const priority = supportsGoal(judged, profile.priority)
+    ? profile.priority
+    : undefined;
+  if (!priority && !format) return row;
+  const target = overlappingPage(row.keyword, history.pages);
+  const unknown = priority && (row.volume === null || row.difficulty === null);
+  const reason = [
+    row.reason,
+    priority &&
+      `Matches the selected ${priority.kind === "decision" ? "buyer decision" : priority.kind} “${priority.text}”.`,
+    format === "comparison" && "Compare the options on the same terms.",
+    format === "audience" && "Address this audience’s specific task.",
+    target && "Review the existing page before creating a new one.",
+    unknown &&
+      "Monthly demand or difficulty is unknown. Review before scheduling.",
+  ]
+    .filter(Boolean)
+    .join(" ");
+  return {
+    ...row,
+    ...(format && { format }),
+    ...(priority && { priority }),
+    ...(target && { target }),
+    ...((target || unknown) && {
+      status: "pending" as const,
+      reviewRequired: true,
+    }),
+    reason,
   };
 }
 function searchCandidate(row: SearchDecision): ResearchCandidate {
@@ -75,6 +128,8 @@ function summarize(
   engine: ResearchEngineResult,
   limits: Parameters<typeof selectRanked>[1],
   results: Map<string, KeywordResponse>,
+  profile: ResearchProfile,
+  history: ResearchHistory,
 ) {
   const candidates = new Map<string, ResearchCandidate>();
   for (const row of selectRanked(engine.ranked, limits)) {
@@ -91,19 +146,27 @@ function summarize(
           })),
         }
       : null;
-    candidates.set(row.keyword, {
-      ...discovery(row.keyword),
-      ...scores(row),
-      rank: row.rank + 1,
-      shortlist: index < 0 ? null : index + 1,
-      worth: row.worth,
-      cluster: row.cluster,
-      volume: row.volume,
-      difficulty: row.kd,
-      status: row.status,
-      reason: row.reason,
-      competition,
-    });
+    candidates.set(
+      row.keyword,
+      recommendPage(
+        {
+          ...discovery(row.keyword),
+          ...scores(row),
+          rank: row.rank + 1,
+          shortlist: index < 0 ? null : index + 1,
+          worth: row.worth,
+          cluster: row.cluster,
+          volume: row.volume,
+          difficulty: row.kd,
+          status: row.status,
+          reason: row.reason,
+          competition,
+        },
+        row,
+        profile,
+        history,
+      ),
+    );
   }
   for (const row of engine.failedJudge)
     candidates.set(row.keyword, {
@@ -138,11 +201,96 @@ function summarize(
   }
   return [...candidates.values()];
 }
+
+async function reviewUnmeasured(
+  run: ResearchRun,
+  io: IO,
+  engine: ResearchEngineResult,
+  context: FilterContext,
+  candidates: ResearchCandidate[],
+  history: ResearchHistory,
+) {
+  const { profile } = run.input;
+  const { priority } = profile;
+  if (
+    !priority ||
+    engine.metrics.batches >= researchPolicy[run.request.policy].batches
+  )
+    return;
+  const active = candidates.filter(
+    (c) => c.status === "approved" || c.status === "pending",
+  );
+  const policy = {
+    ...context,
+    existingTexts: [...context.existingTexts, ...active.map((c) => c.keyword)],
+  };
+  const decisions = new Map(candidates.map((c) => [c.keyword, c]));
+  const possible = reviewablePriority(engine.measurements, policy).filter(
+    (m) => decisions.get(m.keyword)?.status === "skipped",
+  );
+  const focus = (row: { keyword: string }) =>
+    Number(priorityMatch(row.keyword, priority));
+  const batch = possible
+    .sort((a, b) => focus(b) - focus(a))
+    .slice(0, qualificationBatch(priority));
+  if (!batch.length) return;
+  const votes = await judgeCandidates(
+    profile,
+    batch,
+    io.model,
+    "judge-priority",
+  ).catch((error) => {
+    engine.metrics.judgeError = reasonOf(error);
+    return [];
+  });
+  if (!votes.length) return;
+  engine.metrics.batches++;
+  engine.metrics.judged += votes.length;
+  for (const [index, verdict] of votes.entries()) {
+    const { keyword, volume, kd } = batch[index]!;
+    if (
+      !verdict.goalMatch ||
+      rejectionReason(verdict) ||
+      keywordEligibility(keyword, { ...policy, format: verdict.format })
+    )
+      continue;
+    const row = decisions.get(keyword)!;
+    Object.assign(
+      row,
+      recommendPage(
+        {
+          ...row,
+          volume,
+          difficulty: kd,
+          ...scores(verdict),
+          status: "pending",
+          reason: "Qualified for owner review.",
+        },
+        verdict,
+        profile,
+        history,
+      ),
+    );
+    policy.existingTexts.push(keyword);
+  }
+}
 type Outcome = {
   status: "skipped" | "completed";
   reason: string | null;
   result: ResearchResult | null;
 };
+
+function reserveDestinations(rows: ResearchCandidate[], used: Set<string>) {
+  for (const row of rows) {
+    if (!row.target || (row.status !== "approved" && row.status !== "pending"))
+      continue;
+    if (used.has(row.target)) {
+      row.status = "skipped";
+      row.reason = "Another idea is already updating this page.";
+      delete row.reviewRequired;
+    } else used.add(row.target);
+  }
+}
 
 export async function decideResearch(
   run: ResearchRun,
@@ -153,12 +301,19 @@ export async function decideResearch(
   const search = request.shadow
     ? { decisions: [], days: 0, room: 0 }
     : await searchDemand(profile, history, now, stats, io.model);
-  const added = search.decisions.filter(
+  const demand = search.decisions.map((row) =>
+    recommendPage(searchCandidate(row), row.verdict, profile, history),
+  );
+  const used = new Set(
+    history.topics.flatMap((row) => (row.target ? [row.target] : [])),
+  );
+  reserveDestinations(demand, used);
+  const added = demand.filter(
     (c) => c.status === "approved" || c.status === "pending",
   );
   const approved = added.filter((c) => c.status === "approved");
   const result: ResearchResult = {
-    candidates: search.decisions.map(searchCandidate),
+    candidates: demand,
     searchDays: search.days,
     searchRoom: search.room,
     engine: null,
@@ -169,7 +324,7 @@ export async function decideResearch(
   };
   if (added.length) await io.saveDemand(result);
   const needed = backlogNeeded(
-    stats.total + added.length,
+    stats.total + added.filter((c) => !c.reviewRequired).length,
     backlogTarget(articlesPerWeek),
   );
   const visibleNeeded = ideasNeeded(
@@ -205,7 +360,6 @@ export async function decideResearch(
       if (error instanceof ResearchInterrupted) throw error;
       return null;
     });
-  const { keywords, texts } = existingTopics(effective);
   const recent = [
     ...added.map((c) => ({ keyword: c.keyword, createdAt: now.toISOString() })),
     ...input.recent,
@@ -219,14 +373,8 @@ export async function decideResearch(
   const context = {
     kdCeiling: strength.kdCeiling,
     languageCode: profile.language,
-    blockedTopics: profile.blockedTopics,
-    takenKeywords: keywords,
-    existingTexts: texts,
-    pageTypeRoom: pageTypeRoom(
-      (+now - Date.parse(input.projectCreated)) / day,
-      recent,
-      now,
-    ),
+    ...topicPolicy(profile, effective),
+    pageTypeRoom: pageTypeRoom(recent),
   };
   const open = young ? input.open : [];
   const engine = await runResearchEngine(
@@ -254,9 +402,13 @@ export async function decideResearch(
   );
   const candidates = summarize(
     engine,
-    { needed, visibleNeeded, young, open },
+    { needed, visibleNeeded, young, open, policy: context },
     io.results,
+    profile,
+    effective,
   );
+  await reviewUnmeasured(run, io, engine, context, candidates, effective);
+  reserveDestinations(candidates, used);
   const { metrics } = engine;
   const notices = [
     rating == null &&
@@ -280,7 +432,9 @@ export async function decideResearch(
     result: {
       ...result,
       engine,
-      measured: engine.measurements.length,
+      measured: engine.measurements.filter(
+        (m) => m.volume !== null || m.kd !== null,
+      ).length,
       passed: engine.passed.length,
       shortlist: engine.shortlist,
       deadSeeds: engine.deadSeeds.map((d) => d.seed),

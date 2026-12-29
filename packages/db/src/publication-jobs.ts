@@ -17,7 +17,6 @@ import { articleRuns as runs, latestManuscript } from "./article-schema";
 import { articleService } from "./article-service";
 import { type Tx, WorkspaceError } from "./tenant";
 import {
-  approved,
   sourceFor,
   type NativeJob,
   canAddLinks,
@@ -37,6 +36,7 @@ import { contentIdeas } from "./content-schema";
 import { siteProfiles } from "./site-schema";
 import {
   newPublication,
+  publicationRevision,
   samePublicationSource,
   type PublicationJob,
 } from "./publication-plan";
@@ -259,6 +259,7 @@ export async function acquirePublication(
   if (!claimed) return null;
   const { action, native, job } = claimed;
   const { view } = job;
+  const recovery = action === "verify-live" || !!view.rollbackOf;
   const lease = and(
     where,
     sql`${runs.context}#>>'{publication,view,id}'=${view.id} AND ${runs.context}#>>'{publication,lease}'=${leaseId} AND (${runs.context}#>>'{publication,due}')::timestamptz>now()`,
@@ -289,7 +290,7 @@ export async function acquirePublication(
       row.requester !== actorId ||
       row.previewId !== view.build ||
       row.previewStatus !== "ready" ||
-      approved(row) !== view.revision
+      publicationRevision(row, recovery ? job : null) !== view.revision
     )
       throw invalid();
     const { site, current, prefs } = await researchSite(tx, scope);

@@ -1,4 +1,5 @@
 export type Improvement = {
+  matchedTopic?: boolean;
   id: string;
   contextCorrection?: boolean;
   contextSections?: string[];

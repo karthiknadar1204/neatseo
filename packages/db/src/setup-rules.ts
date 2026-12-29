@@ -97,6 +97,7 @@ export function editorial(
   return {
     review,
     ...(parsed.data.author ? { author: parsed.data.author } : {}),
+    ...(parsed.data.priority && { priority: parsed.data.priority }),
     houseRules: houseRules.trim(),
     launchDate,
     ownerFacts,

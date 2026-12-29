@@ -58,16 +58,14 @@ test("article preflight can validate while a workspace write holds the lock, but
       .update(inventories)
       .set({ snapshot: inventory() })
       .where(eq(inventories.projectId, projectId));
-    await admin.db
-      .insert(contentIdeas)
-      .values({
-        ...scope,
-        site: url,
-        keyword: draft.primary_keyword,
-        title: draft.title,
-        source: "agent",
-        status: "approved",
-      });
+    await admin.db.insert(contentIdeas).values({
+      ...scope,
+      site: url,
+      keyword: draft.primary_keyword,
+      title: draft.title,
+      source: "agent",
+      status: "approved",
+    });
     const articles = articleService(api, owner, scope, vault);
     await articles.change({
       action: "settings",
@@ -79,6 +77,38 @@ test("article preflight can validate while a workspace write holds the lock, but
         requireSources: true,
       },
     });
+    for (const format of ["comparison", "audience"] as const) {
+      await admin.db
+        .update(contentIdeas)
+        .set({
+          verification: {
+            format,
+            owner: owner.id,
+            authorization: null,
+            request: randomUUID(),
+          },
+        })
+        .where(eq(contentIdeas.projectId, projectId));
+      for (const confirm of [false, true])
+        expect(
+          await submitArticle(
+            api,
+            owner,
+            scope,
+            vault,
+            { ...draft, format: "guide" },
+            confirm,
+          ),
+        ).toMatchObject({
+          status: "rejected",
+          blocking: expect.arrayContaining([
+            expect.objectContaining({
+              id: "format",
+              fix: expect.stringContaining(format),
+            }),
+          ]),
+        });
+    }
     await api.db.execute(sql`set lock_timeout = '50ms'`);
     await admin.db.transaction(async (tx) => {
       await tx.execute(

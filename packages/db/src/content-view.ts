@@ -11,12 +11,14 @@ import { revalidateImprovement } from "./improvements";
 import { contentCycle } from "./content-cycle";
 import { contentTiming } from "./content-timing";
 import {
-  compareIdeas,
+  orderQueue,
+  relevantPriority,
   demandScore,
   preflight,
   nextPick,
 } from "./content-order";
 import { researchInput } from "./research-input";
+import { pageFormatOf } from "./research-choices-math";
 import { auditEvents } from "./workspace-schema";
 import type { ContentSettings } from "./content-schema";
 
@@ -63,7 +65,8 @@ export async function contentState(
     confirmed,
   );
   const active = ideas.find((i) => i.status === "scheduled");
-  const queue = ideas.filter((i) => i.status === "approved").sort(compareIdeas);
+  const priority = site?.setup?.editorial?.priority;
+  const queue = orderQueue(ideas, priority);
   const checks = new Map<string, string>();
   const published = ideas.filter(
     (i) => i.status === "published" || i.status === "review",
@@ -94,6 +97,7 @@ export async function contentState(
     now,
     checks,
     config.check?.refused ?? 0,
+    priority,
   );
   const next = active ?? selection.next;
   const ordered =
@@ -259,6 +263,9 @@ export async function present(
     timing,
   } = state;
   const { readiness, settings, stored } = research;
+  const priority = canManage
+    ? (research.site?.setup?.editorial?.priority ?? null)
+    : null;
   const tracked = new Map(research.measurements.map((m) => [m.keyword, m]));
   const items = displayed.map((row): ContentItem => {
     const {
@@ -274,8 +281,20 @@ export async function present(
       : undefined;
     const volume = measured?.volume ?? item.volume;
     const difficulty = measured?.difficulty ?? item.difficulty;
+    const goal = relevantPriority(row, priority);
     return {
       ...item,
+      format: row.verification?.format ?? pageFormatOf(row.keyword, goal),
+      priorityReason: goal
+        ? "Matches your " +
+          (goal.kind === "decision" ? "buyer decision" : goal.kind) +
+          " priority — " +
+          goal.text
+        : null,
+      destination:
+        row.verification?.improvement?.url ?? row.verification?.target ?? null,
+      needsDecision:
+        item.status === "pending" && !!row.verification?.reviewRequired,
       visibilityChecks: row.verification?.visibilityChecks,
       improvement: row.verification?.improvement ?? null,
       selectionReason:
@@ -327,6 +346,10 @@ export async function present(
   const cycle = await contentCycle(tx, state, canManage);
   return {
     canManage,
+    ...(canManage && {
+      disabledTypes: research.site?.setup?.editorial?.disabledTypes ?? [],
+    }),
+    priority,
     items,
     nextId: next?.id ?? null,
     activity: activity.slice(0, 60),
@@ -338,7 +361,7 @@ export async function present(
         0,
       ),
       available: queue.length - checks.size,
-      pending: readiness.inventory - readiness.approved,
+      pending: items.filter((item) => item.status === "pending").length,
       target: readiness.target,
       total: readiness.inventory,
       backlog: readiness.backlog,

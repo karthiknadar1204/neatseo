@@ -9,13 +9,17 @@ import {
 import { ArticlePark, type ArticleInput } from "./article-runtime";
 import { unavailableLinks } from "./article-evidence-sources";
 import { minimumArticleWords } from "./article-guidelines";
-import { articleContext, authorRules } from "./article-writer-plan";
+import {
+  articleContext,
+  authorRules,
+  pageGuidance,
+} from "./article-writer-plan";
 
 const modes: Record<ArticleArchetype, string> = {
   tutorial:
     "Give the working answer in the opening. Follow the requested procedure format and length. Otherwise use numbered steps with practical checks where useful. Mention prerequisites or remedies only where needed, never as repeating boilerplate.",
-  comparison:
-    "Put actual like-for-like figures in one table if tables are enabled. Give each reader profile a verdict and explain where each choice fails.",
+  comparison: pageGuidance("comparison"),
+  audience: pageGuidance("audience"),
   reference:
     "Make this an easy-to-scan guide, explanation, glossary or list, as indicated by the plan. Source each entry and omit filler.",
   "data-study":
@@ -54,13 +58,18 @@ export function articleRequest(
           ]
         : []),
       modes[archetype],
+      ...(archetype === "comparison" || archetype === "audience"
+        ? [
+            "Keep every factual statement within the cited source's actual scope. Do not turn one supplier’s marketing into a general claim. Teach with an explicitly hypothetical example and observable checks the reader can make. Keep prices and promotions out of the worked example and FAQ unless the outline requires them and current evidence supports every term.",
+          ]
+        : []),
       "Apply writing.houseRules and the approved writing.pageSkill.content before these format suggestions. Keep a requested short checklist to one line per item under its heading. For compactItems give exactly that many single-line Markdown list items and nothing else in that section. Give it once, without a second list, repeated heading or commentary. Keep each item actionable. Avoid every excluded term throughout the copy.",
       ...(input.requireSources
         ? [
             "Use specific external facts from the supplied research to support the reader's decision. Give each such fact its own [f…] marker with the actual ID. First-party [S…] references alone do not meet this requirement. If the plan uses only site pages, add a relevant supported example from the evidence, never an unrelated citation.",
           ]
         : []),
-      "Treat outline review notes as corrections to make when writing. Only use supplied verified IDs. Never invent a second source to make a comparison. If only one source supports the decision, explain its own options without comparing it with others.",
+      "Treat outline review notes as corrections to make when writing. Only use supplied verified IDs. Never invent a second source to make a comparison.",
 
       `Write only the article in Markdown. Use a single H1 equal to the approved title. Deliver the answer immediately. Use the exact keyword naturally in the first 120 words. Reach targetWords with specific advice in the main explanatory sections. Keep at least ${minimumArticleWords} words of article prose excluding URLs, evidence markers and metadata. Use original worked scenarios or decision criteria grounded in the supplied facts. Do not pad checklists, repeat an opening table or fill space with new unsupported product claims. Cover the intent, carry out the promised example or decision and keep H2 text identical to the planned headings. Deliver the result of each section in a form the reader can apply. Use meaningful short paragraphs, lists and concrete examples. No HTML, byline, references list or frontmatter.`,
       layout.summary
@@ -80,6 +89,11 @@ export function articleRequest(
       layout.faq
         ? "Use an existing linked question section when present, otherwise finish with a localized FAQ H2. Include each approved question verbatim on its own line in bold, a blank line, then two to four sentences answering it with new details and the appropriate citations."
         : "Omit any optional FAQ appendix. Retain every existing linked section, including a published question section, at its original position.",
+      ...(archetype === "comparison"
+        ? [
+            "In the introduction include one sentence naming site.name as publisher and explaining its perspective on these two options. This disclosure is separate from the byline. If the site supplies either option, identify which using site evidence. Apply both options to the same task under the same conditions and explain how that choice changes when a condition changes.",
+          ]
+        : []),
     ].join("\n"),
     state: {
       ...articleContext(input, sheet),

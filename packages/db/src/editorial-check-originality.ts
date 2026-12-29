@@ -6,6 +6,7 @@ import type {
 } from "@repo/contracts";
 import {
   evidenceHashes,
+  pageKey,
   shingleHashes,
   words,
 } from "./article-evidence-sources";
@@ -65,6 +66,37 @@ function similarity(a: string[], b: string[]) {
   const both = [...first].filter((p) => second.has(p)).length;
   return both ? both / (first.size + second.size - both) : 0;
 }
+
+export function audienceNeighbors({ input, draft, corpus }: EditorialContext) {
+  const target = input.target ? pageKey(input.target) : null;
+  const slug = input.target && urlSegment(input.target);
+  const other = [
+    ...corpus
+      .filter((p) => !slug || p.slug !== slug)
+      .map((p) => ({ title: p.title, text: p.markdown })),
+    ...input.pages
+      .filter(
+        (p) =>
+          p.text.trim() &&
+          pageKey(p.url) !== target &&
+          (!p.canonical || pageKey(p.canonical) !== target),
+      )
+      .map((p) => ({ title: p.h1 || p.title || p.url, text: p.text })),
+  ];
+  const phrases = (text: string) =>
+    rolling(
+      proseWords(text.replace(/^#{1,6}\s+.*$/gm, ""), input.market.language),
+      5,
+    );
+  const current = phrases(draft.markdown);
+  return other
+    .map((p) => {
+      const closeness = similarity(current, phrases(p.text));
+      return { ...p, closeness, duplicate: closeness > 0.6 };
+    })
+    .sort((a, b) => b.closeness - a.closeness);
+}
+
 function checkCorpus(
   { draft, input, plan, corpus }: EditorialContext,
   issues: EditorialIssue[],

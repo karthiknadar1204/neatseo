@@ -136,6 +136,18 @@ export function researchMeasurements(purchase: ResearchPurchase) {
       ...row,
       proposed: true,
     }));
+    const found = new Set(rows.map((row) => normalizeKeyword(row.keyword)));
+    for (const keyword of topics.keys()) {
+      if (found.has(keyword)) continue;
+      rows.push({
+        keyword,
+        volume: null,
+        kd: null,
+        proposed: true,
+        detectedLanguage: null,
+        isAnotherLanguage: null,
+      });
+    }
     for (const row of rows)
       remember(
         topics.get(normalizeKeyword(row.keyword)) ?? "proposed",
@@ -272,7 +284,7 @@ export function researchMeasurements(purchase: ResearchPurchase) {
 function candidates(receipt: KeywordResponse): Candidate[] {
   return (receipt.metrics ?? []).map((m) => ({
     keyword: m.keyword,
-    volume: m.volume ?? 0,
+    volume: m.volume,
     kd: m.difficulty,
     detectedLanguage: m.detectedLanguage,
     isAnotherLanguage: m.otherLanguage,

@@ -1,6 +1,8 @@
 import { z } from "zod/mini";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
+import type { BusinessPriority } from "./setup";
+import type { PageFormat } from "./page-templates";
 
 const policy = z.enum(["default", "v2"]);
 export const researchRun = z
@@ -20,6 +22,10 @@ export const researchSchedule = z.strictObject({
 export type ResearchRequest = z.infer<typeof researchRun>;
 export type ResearchSchedule = z.infer<typeof researchSchedule>;
 export type ResearchCandidate = {
+  format?: PageFormat;
+  priority?: BusinessPriority;
+  target?: string;
+  reviewRequired?: boolean;
   keyword: string;
   source: "search" | "discovery";
   status:

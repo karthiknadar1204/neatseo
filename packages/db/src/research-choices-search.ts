@@ -1,17 +1,20 @@
 import { day } from "./keyword-rules";
 import {
-  existingTopics,
+  topicPolicy,
   topicWords,
   type ResearchHistory,
   type ResearchProfile,
   type SearchDay,
 } from "./research-choices-history";
 import {
-  matchesBlockedTopic,
+  keywordEligibility,
+  keywordScreen,
   normalizeKeyword,
-  pageTypeOf,
+  priorityMatch,
+  qualificationBatch,
+  researchFormat,
   rejectionReason,
-  similar,
+  supportsGoal,
   type JudgedCandidate,
 } from "./research-choices-math";
 import { judgeCandidates, type ResearchModel } from "./research-choices-model";
@@ -47,7 +50,9 @@ function windowDemand(search: SearchDay[], now: Date) {
     if (date < since || date > today) continue;
     dates.add(date);
     for (const query of queries) {
-      const keyword = normalizeKeyword(query.query);
+      const keyword = normalizeKeyword(
+        query.query.replace(/\bvs\.(?=\s)/gi, "vs"),
+      );
       if (!keyword) continue;
       const tally = terms.get(keyword) ?? {
         dates: new Set<string>(),
@@ -87,11 +92,12 @@ export function searchPlan(
     ),
   );
   const batch: SearchDecision[] = [];
-  const words = (text: string) =>
-    new Set(normalizeKeyword(text).split(" ").filter(Boolean));
-  const existing = existingTopics(history);
-  const prior = existing.texts.map(words);
+  const policy = {
+    ...topicPolicy(profile, history),
+    pageTypeRoom: { listLike: 0 },
+  };
   const vocabulary = topicWords(profile);
+  const exclusion = keywordScreen(policy);
   function skip(row: Observation) {
     if (days < 25) return "Fewer than 25 days of Search Console history";
     const parts = row.keyword.split(" ");
@@ -106,15 +112,11 @@ export function searchPlan(
       return "Outside the site profile";
     if (row.impressions < 30) return "Fewer than 30 impressions";
     if (row.position <= 10) return "Already ranks in the top ten";
-    if (pageTypeOf(row.keyword)) return "Restricted article format";
-    if (matchesBlockedTopic(row.keyword, profile.blockedTopics))
-      return "Excluded topic";
-    if (existing.keywords.has(row.keyword)) return "Existing keyword";
-    const terms = words(row.keyword);
-    if (prior.some((known) => similar(terms, known)))
-      return "Similar to an existing topic";
-    return null;
+    return exclusion(row.keyword);
   }
+  const focus = (row: Observation) =>
+    Number(priorityMatch(row.keyword, profile.priority));
+  if (profile.priority) rows.sort((a, b) => focus(b) - focus(a));
   const decisions = rows.map((row): SearchDecision => {
     const cause = skip(row);
     if (cause)
@@ -127,10 +129,11 @@ export function searchPlan(
         : "Search Console share limit reached",
       verdict: null,
     };
-    if (batch.length < Math.min(10, room * 2)) batch.push(decision);
+    if (batch.length < Math.min(qualificationBatch(profile.priority), room * 2))
+      batch.push(decision);
     return decision;
   });
-  return { decisions, batch, room, days };
+  return { decisions, batch, room, days, policy };
 }
 
 export function applySearchJudgments(
@@ -139,14 +142,31 @@ export function applySearchJudgments(
   votes: JudgedCandidate[],
 ) {
   let queued = 0;
-  for (const [index, row] of plan.batch.entries()) {
-    const verdict = votes[index];
+  const { policy } = plan;
+  const matched = (row: SearchDecision) =>
+    Number(
+      supportsGoal({ keyword: row.keyword, ...row.verdict }, policy.priority),
+    );
+  for (const [index, row] of plan.batch.entries())
+    row.verdict = votes[index] ?? null;
+  const ordered = policy.priority
+    ? [...plan.batch].sort((a, b) => matched(b) - matched(a))
+    : plan.batch;
+  for (const row of ordered) {
+    const verdict = row.verdict;
     if (!verdict) {
       row.reason = "Missing qualification result";
       continue;
     }
-    row.verdict = verdict;
-    const reason = rejectionReason(verdict);
+    const reason =
+      rejectionReason(verdict) ||
+      keywordEligibility(row.keyword, {
+        ...policy,
+        format: researchFormat(
+          { keyword: row.keyword, ...verdict },
+          policy.priority,
+        ),
+      });
     if (queued >= plan.room) {
       row.reason = "Search Console share limit reached";
     } else if (reason) {
@@ -155,6 +175,7 @@ export function applySearchJudgments(
     } else {
       row.status = approved + queued < 6 ? "approved" : "pending";
       row.reason = "Qualified from Search Console demand";
+      policy.existingTexts.push(row.keyword);
       queued++;
     }
   }

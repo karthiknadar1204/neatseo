@@ -22,6 +22,7 @@ import {
   articleLayout,
   articleMetadata,
   articleSlug,
+  linkContribution,
   outlineIssues,
   outlineSignature,
   outlineSupport,
@@ -229,9 +230,43 @@ test("coverage, FAQ overlap and article-specific layout follow the measured inpu
   ).toEqual({ summary: false, table: false, faq: false });
 });
 
+test("planning can reuse verified IDs already assigned elsewhere for the exact contribution heading", () => {
+  const outline = articleOutline.parse(plan);
+  outline.sections[0]!.factIds = ["f1"];
+  outline.sections[1]!.factIds.push("f2");
+  expect(outlineSupport(outline, sheet).unsupported).toBeTrue();
+  expect(linkContribution(outline, sheet)).toBeTrue();
+  expect(outlineSupport(outline, sheet).unsupported).toBeFalse();
+  expect(linkContribution(outline, sheet)).toBeFalse();
+  outline.gain.backedBy.push("unknown");
+  expect(linkContribution(outline, sheet)).toBeFalse();
+  expect(outlineSupport(outline, sheet).unsupported).toBeTrue();
+  outline.gain.where = "Missing";
+  outline.gain.backedBy = ["f3"];
+  expect(linkContribution(outline, sheet)).toBeFalse();
+  expect(outlineSupport(outline, sheet).unsupported).toBeTrue();
+});
+
 test("a contribution needs exact supporting evidence in its own section", () => {
   const outline = articleOutline.parse(plan);
   expect(outlineSupport(outline, sheet).issues).toEqual([]);
+  const comparison = {
+    ...outline,
+    gain: { ...outline.gain, type: "decision_rule", backedBy: ["f1"] },
+    sections: outline.sections.map((s) => ({ ...s, factIds: ["f1"] })),
+  };
+  expect(outlineSupport(comparison, sheet)).toMatchObject({
+    unsupported: true,
+    issues: [expect.stringContaining("two distinct pages")],
+  });
+  expect(
+    outlineSupport({ ...comparison, archetype: "tutorial" }, sheet).unsupported,
+  ).toBeFalse();
+  comparison.sections[1]!.factIds.push("f2");
+  expect(outlineSupport(comparison, sheet).unsupported).toBeFalse();
+  const duplicated = structuredClone(sheet);
+  duplicated.facts[1]!.url = duplicated.facts[0]!.url + "?utm_source=social";
+  expect(outlineSupport(comparison, duplicated).unsupported).toBeTrue();
   for (const type of [
     "Comparison table",
     "comparison-table",

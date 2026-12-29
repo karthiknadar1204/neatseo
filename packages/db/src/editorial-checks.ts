@@ -1,4 +1,5 @@
 import { hasTable as table, templateIssues } from "./editorial-template";
+import { pageIssues } from "./editorial-page";
 import type { EditorialIssue } from "@repo/contracts";
 import type { EditorialContext } from "./editorial-context";
 import { words } from "./article-evidence-sources";
@@ -423,6 +424,7 @@ export function editorialChecks(ctx: EditorialContext) {
   structuralChecks(updated, report);
   checkOriginality(updated, issues);
   const draft = checkLinks(updated, issues, fixes);
+  issues.push(...pageIssues({ ...updated, draft }));
   const template = ctx.input.template;
   if (template?.version) issues.push(...templateIssues(template, draft));
   const rules = template?.version

@@ -703,11 +703,13 @@ export async function reviewClaims(
   if (overflow)
     issues.push({
       severity:
-        ctx.input.business?.facts.length || ctx.missingSections?.length
+        ctx.input.business?.facts.length ||
+        ctx.missingSections?.length ||
+        ctx.plan.archetype === "comparison"
           ? "block"
           : "warning",
       code: "claim_limit",
-      message: `${overflow} additional passages exceed the 60-claim review limit.`,
+      message: `${overflow} additional passages exceed the 60-claim review limit. Remove repeated statements and optional claims before checking again.`,
     });
   const edits: { start: number; end: number; text: string }[] = [];
   const sources = new Set(

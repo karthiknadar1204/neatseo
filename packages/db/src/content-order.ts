@@ -1,9 +1,16 @@
-import type { ModelTask, JudgmentAnswers } from "@repo/contracts";
+import type {
+  ModelTask,
+  JudgmentAnswers,
+  BusinessPriority,
+} from "@repo/contracts";
 import { day } from "./keyword-rules";
 import {
   ideasNeeded,
   matchesBlockedTopic,
   normalizeKeyword,
+  priorityMatch,
+  pageFormatOf,
+  keywordEligibility,
 } from "./research-choices-math";
 import type {
   ResearchHistory,
@@ -18,6 +25,35 @@ type Rankable = Pick<
 export function demandScore(row: Pick<Idea, "volume" | "difficulty">) {
   const kd = Math.min(100, Math.max(0, row.difficulty ?? 50));
   return Math.max(0, row.volume ?? 0) / (1 + kd / 20);
+}
+export function relevantPriority(
+  row: Pick<Idea, "keyword" | "verification">,
+  goal: BusinessPriority | null | undefined,
+) {
+  const match = row.verification?.priority;
+  return goal &&
+    ((match?.kind === goal.kind && match.text === goal.text) ||
+      priorityMatch(row.keyword, goal))
+    ? goal
+    : undefined;
+}
+
+export function orderQueue(
+  rows: Idea[],
+  goal: BusinessPriority | null | undefined,
+) {
+  const approved = rows.filter((i) => i.status === "approved");
+  if (!goal) return approved.sort(compareIdeas);
+  const matches = new Set(
+    approved.filter((row) => relevantPriority(row, goal)).map((row) => row.id),
+  );
+  return approved.sort((a, b) => {
+    if (a.position !== b.position) return compareIdeas(a, b);
+    return (
+      Number(matches.has(b.id)) - Number(matches.has(a.id)) ||
+      compareIdeas(a, b)
+    );
+  });
 }
 export function compareIdeas(a: Rankable, b: Rankable) {
   if (a.position !== b.position)
@@ -36,6 +72,7 @@ export function reserveFor(rows: Idea[], rate: number) {
     .filter(
       (i) =>
         i.status === "pending" &&
+        !i.verification?.reviewRequired &&
         (i.source === "discovery" || i.source === "search"),
     )
     .sort(
@@ -165,7 +202,22 @@ export function preflight(
   const keyword = idea.keyword;
   const blocked = matchesBlockedTopic(keyword, profile.blockedTopics);
   if (blocked) return "Excluded topic: " + blocked;
+  const reason = keywordEligibility(keyword, {
+    existingTexts: [],
+    takenKeywords: new Set(),
+    blockedTopics: profile.blockedTopics,
+    disabledTypes: profile.disabledTypes,
+    priority: profile.priority,
+    format:
+      idea.verification?.format ?? pageFormatOf(keyword, profile.priority),
+  });
+  if (reason) return reason;
   if (idea.verification?.improvement) return null;
+  if (idea.verification?.target)
+    return (
+      "Review the existing page before creating a new one: " +
+      idea.verification.target
+    );
   const slug = (s: string) =>
     normalizeKeyword(s)
       .replace(/[^\p{L}\p{N}]+/gu, "-")
@@ -293,15 +345,25 @@ export function nextPick(
   now: Date,
   checks: Map<string, string>,
   refused: number,
+  goal?: BusinessPriority | null,
 ) {
+  const choose = (rows: Idea[]) => {
+    const top = rows[0];
+    const matched = top && top.position === null && relevantPriority(top, goal);
+    return spacedChoice(
+      matched ? rows.filter((row) => relevantPriority(row, goal)) : rows,
+      history,
+      now,
+    );
+  };
   let remaining = queue;
-  let choice = spacedChoice(remaining, history, now);
+  let choice = choose(remaining);
   const first = choice.idea;
   while (choice.idea && checks.has(choice.idea.id)) {
     if (++refused >= 4) return { first, next: undefined };
     const id = choice.idea.id;
     remaining = remaining.filter((row) => row.id !== id);
-    choice = spacedChoice(remaining, history, now);
+    choice = choose(remaining);
   }
   const { idea: next, explanation } = choice;
   if (!next) return { first, next };
@@ -317,6 +379,9 @@ export function nextPick(
   const skipped = queue.length - remaining.length;
   const reason = [
     rank + "Queue order uses " + priority + ".",
+    relevantPriority(next, goal) && next.position === null
+      ? "Matches the current business priority."
+      : null,
     skipped
       ? "Skipped " +
         skipped +

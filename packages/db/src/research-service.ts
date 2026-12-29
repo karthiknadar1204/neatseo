@@ -6,6 +6,7 @@ import { contentIdeas, type Idea } from "./content-schema";
 import { inventoryFor } from "./content-store";
 import { matchesBlockedTopic } from "./research-choices-math";
 import { randomUUID } from "node:crypto";
+import { businessPriority } from "@repo/contracts";
 import type {
   CurrentUser,
   ResearchCandidate,
@@ -86,7 +87,12 @@ function researchReport(
       }: ResearchCandidate & {
         signals?: unknown;
         priority?: unknown;
-      }) => candidate,
+      }) => {
+        const focus = businessPriority.safeParse(_priority);
+        return focus.success
+          ? { ...candidate, priority: focus.data }
+          : candidate;
+      },
     ),
     receipts: Object.entries(checkpoints).flatMap(([key, c]) =>
       c.receipts.map((receipt) => {

@@ -33,6 +33,7 @@ export type ArticleWindow = {
     days: number;
     organicSessions: number | null;
     siteOrganicSessions: number | null;
+    conversions?: number | null;
   };
   ranking: {
     history?: ArticleRank[];

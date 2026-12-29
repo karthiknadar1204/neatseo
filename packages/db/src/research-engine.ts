@@ -2,6 +2,7 @@ import {
   filterCandidates,
   matchesBlockedTopic,
   normalizeKeyword,
+  qualificationBatch,
   passesJudge,
   rejectionReason,
   seedKey,
@@ -16,7 +17,6 @@ import {
   type ResearchPurchase,
 } from "./research-engine-measurements";
 import {
-  batchSize,
   canExpandTopic,
   prioritizedSeeds,
   rankCandidates,
@@ -100,13 +100,13 @@ function researchJudgments(
   const { needed, visibleNeeded, activeTopics, openPillar } = input;
   const passed: Judged[] = [];
   const eligible = () => {
-    if (!activeTopics) return passed.length;
     const ranked = rankCandidates(passed, clusters, new Map(), openPillar);
     return selectRanked(ranked, {
       needed,
       visibleNeeded,
-      young: true,
-      open: activeTopics,
+      young: !!activeTopics,
+      open: activeTopics ?? [],
+      policy: input.context,
     }).filter((row) => row.status !== "deferred").length;
   };
   const failedJudge: Judged[] = [];
@@ -139,6 +139,7 @@ function researchJudgments(
 
   async function qualify(pool: Candidate[], rung: Rung, cap: number) {
     const fresh = pool.filter((row) => !judgedKeys.has(row.keyword));
+    const batchSize = qualificationBatch(input.context.priority);
     for (
       let offset = 0;
       offset < fresh.length && eligible() < needed && batches < cap;
@@ -277,7 +278,9 @@ async function measureProposals({
     if (proposals.length) {
       const { rows, costMicros } = await data.overview(proposals);
       modelFirst.costMicros = costMicros;
-      modelFirst.measured = rows.length;
+      modelFirst.measured = rows.filter(
+        (row) => row.volume !== null || row.kd !== null,
+      ).length;
       const pool = await data.recover(rows, relaxed, "seeds");
       const { kept } = screen(pool, strict, 0);
       modelFirst.kept = kept.length;
@@ -328,7 +331,7 @@ async function expandSeeds(session: Session, skipExpansion: boolean) {
     throw new Error("All initial suggestions failed. " + failures[0]);
   const raw = await data.recover(rows, relaxed, "seeds");
   let candidates = raw.length;
-  const first = screen(raw, strict, 1);
+  const first = screen(raw, withPassed(strict), 1);
   keptByRung[1] = first.kept.length;
   let dropped = first.dropped;
   let widened = false;

@@ -2,6 +2,7 @@ import { passedTemplateReview } from "./editorial-template";
 import { invalidSupport, proofChanged } from "./context-dependencies";
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import {
+  passedPageReview,
   safeUrl,
   publicationLocked,
   type ArticleDraft,
@@ -193,6 +194,8 @@ export async function changeEditorial(
       (history.state !== "ready" ||
         !current.report ||
         !run.draft ||
+        !run.plan ||
+        !passedPageReview(run.plan.archetype, current.report.scores) ||
         !passedTemplateReview(
           run.input.template,
           current.report.scores,

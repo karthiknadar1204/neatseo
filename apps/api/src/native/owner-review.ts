@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { pageReviewCriteria } from "@repo/contracts";
 import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -40,6 +41,7 @@ export function ownerBinding(source: Source, change: Pending) {
           fact?.key,
         ]) ?? source.editorial?.ownerFacts,
         source.editorial?.houseRules,
+        pageReviewCriteria,
       ]),
     )
     .digest("hex");

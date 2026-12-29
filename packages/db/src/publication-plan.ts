@@ -4,6 +4,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
 import {
   publicationLocked,
+  pageReviewCriteria,
   type ArticleCommand,
   type Publication,
   type LivePublication,
@@ -12,6 +13,7 @@ import {
 import { articleRuns as runs, latestManuscript } from "./article-schema";
 import {
   approved,
+  reviewedRevision,
   binding,
   sourceFor,
   type NativeJob,
@@ -127,6 +129,41 @@ export function newPublication(
     sealed: null,
     charges: {},
   };
+}
+
+export function publicationRevision(
+  run: Parameters<typeof approved>[0],
+  job: PublicationJob | null | undefined,
+) {
+  const revision = approved(run);
+  if (revision || !job) return revision;
+  const type = run.plan?.archetype;
+  const scores = run.editorial?.revisions.at(-1)?.report?.scores;
+  if (
+    (type !== "comparison" && type !== "audience") ||
+    !scores ||
+    Object.keys(pageReviewCriteria[type]).some((key) =>
+      Object.hasOwn(scores, key),
+    )
+  )
+    return null;
+  const rollback = job.view.rollbackOf;
+  const merged = rollback ? job.previous?.view : job.view;
+  if (
+    merged?.status !== "merged" ||
+    !merged.number ||
+    !merged.url ||
+    !merged.mergeSha ||
+    !merged.headSha ||
+    merged.revision !== job.view.revision ||
+    merged.build !== job.view.build ||
+    (rollback &&
+      (rollback.mergeSha !== merged.mergeSha ||
+        rollback.number !== merged.number ||
+        rollback.url !== merged.url))
+  )
+    return null;
+  return reviewedRevision(run);
 }
 
 export function publicationState(
@@ -283,7 +320,7 @@ export async function requestPublication(
     actorId,
     native,
     existing,
-    approved(run),
+    publicationRevision(run, existing),
     true,
     (await proofChanged(
       tx,

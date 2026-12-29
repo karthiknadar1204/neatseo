@@ -67,7 +67,7 @@ export type ArticleDraft = {
 };
 
 export const articleArchetypes = articleTypes;
-const evidenceIds = z.array(item(32)).check(z.maxLength(100));
+export const evidenceIds = z.array(item(32)).check(z.maxLength(100));
 const heading = item(300).check(z.regex(/^[^\r\n]+$/));
 export const articleOutline = z.object({
   avoidTerms: z.optional(z.array(item(160)).check(z.maxLength(80))),

@@ -11,7 +11,12 @@ import { introducedTerms, standaloneListSize } from "./article-guidelines";
 import { writingContext } from "./article-style";
 import { actionPlacement } from "./editorial-template";
 import { currentPassages, disputedClaims } from "./editorial-evidence";
-import { articleSlug, authorRules } from "./article-writer-plan";
+import {
+  articleSlug,
+  authorRules,
+  audienceExamples,
+  pageGuidance,
+} from "./article-writer-plan";
 import {
   editorialNumbers,
   editorialUnits,
@@ -271,8 +276,15 @@ export function repairTargets(
         ) ||
           blocks.find((b) => b.text.toLowerCase().includes(needle)));
     if (issue.sectionId && !match) continue;
+    const pageIssue =
+      issue.code.startsWith("comparison_") ||
+      issue.code.startsWith("audience_");
     const affected =
-      issue.code === "word_count" ? blocks : [match || blocks[0]!];
+      issue.code === "word_count" ||
+      issue.code === "claim_limit" ||
+      (pageIssue && !match)
+        ? blocks
+        : [match || blocks[0]!];
     for (const b of affected) {
       if (
         issue.code === "word_count" &&
@@ -311,6 +323,12 @@ function patchTask(
     maxOutputTokens: 12000,
     instructions: [
       authorRules,
+      pageGuidance(plan.archetype),
+      ...(plan.archetype === "comparison"
+        ? [
+            "If any price or promotional terms are uncertain, remove them throughout the targets including examples and tables. For a required cost question explain which terms to verify without quoting or inferring offers. Preserve the publisher disclosure in the introduction.",
+          ]
+        : []),
       ...(actionSection
         ? [
             "The call to action belongs only in the section named by actionSection. Keep it there once if required or already present. Remove duplicates elsewhere. If that section is outside the repair targets, do not insert the call to action.",
@@ -342,6 +360,11 @@ function patchTask(
       language: input.market.language,
       market: input.market.country,
       keyword: input.keyword,
+      reader: plan.reader,
+      asOf: input.now.slice(0, 10),
+      retrievedAt: evidence.retrievedAt,
+      ...(input.priority && { priority: input.priority }),
+      ...audienceExamples(input),
       intent: input.intent,
       writing: writingContext(input),
       avoidTerms: plan.avoidTerms ?? [],

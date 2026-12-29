@@ -25,6 +25,7 @@ export function availableIdea(row: Idea, blocked: string[]) {
   return (
     (row.status === "approved" ||
       (row.status === "pending" &&
+        !row.verification?.reviewRequired &&
         (row.source === "discovery" || row.source === "search"))) &&
     !matchesBlockedTopic(row.keyword, blocked)
   );
@@ -150,7 +151,21 @@ export async function recordResearchIdeas(
         source: c.source,
         keyword,
         title: titleFor(keyword),
-        status: c.status,
+        status:
+          c.reviewRequired && c.status !== "rejected"
+            ? ("pending" as const)
+            : c.status,
+        ...((c.format || c.priority || c.reviewRequired || c.target) && {
+          verification: {
+            owner: run.requesterId,
+            request: run.id,
+            authorization: run.input.authorization,
+            format: c.format,
+            priority: c.priority,
+            reviewRequired: c.reviewRequired,
+            target: c.target,
+          },
+        }),
         createdAt,
         rationale: c.reason,
         volume: c.volume,
@@ -163,12 +178,37 @@ export async function recordResearchIdeas(
     ];
   });
   if (rows.length) {
-    const published = await tx
-      .select({ keyword: ideas.keyword })
+    const previous = await tx
+      .select({
+        keyword: ideas.keyword,
+        status: ideas.status,
+        destination: sql<
+          string | null
+        >`coalesce(${ideas.verification}->>'target', ${ideas.verification}#>>'{improvement,url}')`,
+      })
       .from(ideas)
-      .where(and(inventoryFor(run, site), eq(ideas.status, "published")));
-    const seen = new Set(published.map((i) => i.keyword));
-    const fresh = rows.filter((r) => !seen.has(r.keyword));
+      .where(
+        and(
+          inventoryFor(run, site),
+          sql`${ideas.status} not in ('failed','rejected')`,
+        ),
+      );
+    const published = new Set(
+      previous.filter((i) => i.status === "published").map((i) => i.keyword),
+    );
+    const active = previous.filter((i) => i.status !== "published");
+    const taken = new Set(active.map((i) => i.keyword));
+    const destinations = new Set(active.map((i) => i.destination));
+    const fresh = rows.filter((row) => {
+      const target = row.verification?.target;
+      if (taken.has(row.keyword) || (!target && published.has(row.keyword)))
+        return false;
+      if (row.status === "rejected") return true;
+      if (target && destinations.has(target)) return false;
+      if (target) destinations.add(target);
+      taken.add(row.keyword);
+      return true;
+    });
     if (fresh.length)
       await tx.insert(ideas).values(fresh).onConflictDoNothing();
   }

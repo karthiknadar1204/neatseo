@@ -259,6 +259,7 @@ test("verified article outcomes use the same page, market and complete days in b
   const { ideaId, runId } = await evidence(scope);
   const read = reader(scope, ideaId);
   const at = "2026-02-28T12:00:00.000Z";
+  await db`update analytics_daily set key_events=case when medium='organic' then 1 else 5 end where link_id=${ga} and report='sessions'`;
   const live = randomUUID(),
     draft = randomUUID();
   const context = {
@@ -331,7 +332,12 @@ test("verified article outcomes use the same page, market and complete days in b
       siteClicks: 560,
       siteImpressions: 28000,
     },
-    analytics: { days: 28, organicSessions: 56, siteOrganicSessions: 196 },
+    analytics: {
+      days: 28,
+      organicSessions: 56,
+      siteOrganicSessions: 196,
+      conversions: 28,
+    },
   });
   expect(report.before.search.daily).toHaveLength(28);
   expect(report.before.search.queries).toEqual([

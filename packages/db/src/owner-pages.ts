@@ -4,7 +4,7 @@ import {
   taskRoutes,
   type Selection,
 } from "./context-selection";
-import { and, eq, sql } from "drizzle-orm";
+import { and, desc, eq, ne, sql } from "drizzle-orm";
 import { matches } from "./provider-targets";
 import { articleRuns } from "./article-schema";
 import { inventories } from "./inventory-schema";
@@ -22,6 +22,9 @@ import {
   type EditText,
 } from "./owner-rewrite";
 import { sectionBlocks } from "./editorial-judge-sections";
+import { pageIssues, pageReviewResult, pageReviewTask } from "./editorial-page";
+import { synchronizeArticle } from "./editorial-check-links";
+import type { EditorialContext } from "./editorial-context";
 import { requestId } from "./research-provider";
 import type {
   CurrentUser,
@@ -334,7 +337,7 @@ export async function publishedOwnerPages(
 
 const checks = {
   meaning:
-    "Does the edit preserve the article's subject, qualifications and relevant context without contradictory claims or deceptive links?",
+    "Does the edit preserve the article's subject, qualifications and relevant context without contradictory claims or deceptive links? Reject changes that convert an unrelated page into a standalone comparison or audience page.",
   accuracy:
     "Are the title and description faithful to the article, with all new facts justified by the original document or explicit owner facts?",
   style:
@@ -408,6 +411,7 @@ function ownerGuard(
       )
     )
       throw new WorkspaceError(409, "CONTENT_CHANGED");
+    return site.url;
   };
 }
 
@@ -489,6 +493,103 @@ export async function rewriteOwnerPage(
   return applyOwnerRewrite(original, attempt.text);
 }
 
+async function publishedContext(
+  tx: Tx,
+  scope: ProviderScope,
+  site: string,
+  source: string,
+  url: string,
+  edit: EditText,
+  facts: string[],
+  key: string,
+): Promise<EditorialContext | undefined> {
+  const [run] = await tx
+    .select({
+      ideaId: articleRuns.ideaId,
+      input: articleRuns.input,
+      plan: articleRuns.plan,
+      draft: articleRuns.draft,
+      evidence: articleRuns.evidence,
+    })
+    .from(articleRuns)
+    .where(
+      and(
+        matches(scope, articleRuns),
+        eq(articleRuns.status, "completed"),
+        sql`${articleRuns.input}#>>'{profile,url}'=${site}
+      and ${articleRuns.context}#>>'{publication,source}'=${source}
+      and ${articleRuns.context}#>>'{publication,view,status}'='merged'
+      and ${articleRuns.context}#>>'{publication,live,status}' not in ('rolled-back','removed')
+      and rtrim(${articleRuns.context}#>>'{publication,live,url}', '/') = ${url.replace(/\/+$/, "")}`,
+      ),
+    )
+    .orderBy(desc(articleRuns.createdAt), desc(articleRuns.id))
+    .limit(1);
+  const format = run?.plan?.archetype;
+  if (!run) return;
+  const requested = run.input.template?.format ?? run.input.format;
+  if (
+    format !== "comparison" &&
+    format !== "audience" &&
+    requested !== "comparison" &&
+    requested !== "audience"
+  )
+    return;
+  if (!run.plan || !run.draft || !run.evidence)
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
+  const [scan] = await tx
+    .select({
+      pages: sql<
+        EditorialContext["input"]["pages"]
+      >`${inventories.snapshot}->'pages'`,
+    })
+    .from(inventories)
+    .where(and(matches(scope, inventories), eq(inventories.url, site)));
+  const ctx: EditorialContext = {
+    input: {
+      ...run.input,
+      target: url,
+      now: new Date().toISOString(),
+      pages: scan?.pages ?? run.input.pages,
+      ownerFacts: facts,
+    },
+    plan: { ...run.plan, title: edit.title, description: edit.description },
+    draft: { ...run.draft, markdown: edit.body },
+    evidence: {
+      ...run.evidence,
+      site: { ...run.evidence.site, ownerFacts: facts },
+    },
+    corpus:
+      format !== "audience"
+        ? []
+        : await tx
+            .select({
+              title: sql<string>`${articleRuns.plan}->>'title'`,
+              slug: sql<string>`${articleRuns.plan}->>'slug'`,
+              keyword: sql<string>`${articleRuns.input}->>'keyword'`,
+              markdown: sql<string>`${articleRuns.draft}->>'markdown'`,
+            })
+            .from(articleRuns)
+            .where(
+              and(
+                matches(scope, articleRuns),
+                ne(articleRuns.ideaId, run.ideaId),
+                eq(articleRuns.status, "completed"),
+                sql`${articleRuns.input}#>>'{profile,url}'=${site}
+        and ${articleRuns.plan} is not null
+        and (${articleRuns.editorial}->>'state') is distinct from 'discarded'`,
+              ),
+            )
+            .orderBy(desc(articleRuns.createdAt), desc(articleRuns.id))
+            .limit(20),
+    key,
+    cacheKey: key,
+    round: 0,
+  };
+  ctx.draft = synchronizeArticle(ctx);
+  return ctx;
+}
+
 export function ownerReviewer(
   database: Database,
   actor: CurrentUser,
@@ -521,20 +622,47 @@ export function ownerReviewer(
   );
   let support: EditorialSupport | undefined;
   async function review(original: EditText, edit: EditText) {
-    const { selection, prior } = await access("spend.read", async (tx) => {
-      await guard(tx);
-      return ownerContext(tx, scope, page, edit, "");
-    });
-    const evidence = editEvidence(
-      edit,
-      editorial?.ownerFacts ?? [],
-      selection,
-      prior,
-      editorial?.houseRules ?? "",
-      template,
+    const { selection, prior, evidence, ctx } = await access(
+      "spend.read",
+      async (tx) => {
+        const site = await guard(tx);
+        const { selection, prior } = await ownerContext(
+          tx,
+          scope,
+          page,
+          edit,
+          "",
+        );
+        const evidence = editEvidence(
+          edit,
+          editorial?.ownerFacts ?? [],
+          selection,
+          prior,
+          editorial?.houseRules ?? "",
+          template,
+        );
+        const ctx = await publishedContext(
+          tx,
+          scope,
+          site,
+          sourceIdentity({ repo, site }),
+          page.url,
+          edit,
+          evidence.facts,
+          id,
+        );
+        return { selection, prior, evidence, ctx };
+      },
     );
+    const issue = ctx && pageIssues(ctx).at(0);
+    if (issue) return issue.message;
+    const pageTask = ctx && pageReviewTask(ctx);
     const { questions, changed } = editChecks(original, edit);
-    const checks = { ...questions, ...evidence.questions };
+    const checks = {
+      ...questions,
+      ...evidence.questions,
+      ...pageTask?.questions,
+    };
     if (
       Object.keys(checks).length > 40 ||
       (evidence.facts.length && evidence.sections.length > 31)
@@ -546,6 +674,7 @@ export function ownerReviewer(
         kind: "judge",
         questions: checks,
         state: {
+          ...(typeof pageTask?.state === "object" && pageTask.state),
           original,
           edit,
           changed: changed.map(({ id, heading, start, end }) => ({
@@ -560,7 +689,8 @@ export function ownerReviewer(
       },
       requestId(
         id,
-        "editorial" + JSON.stringify([selection.facts.map((f) => f.id), prior]),
+        "editorial" +
+          JSON.stringify([selection.facts.map((f) => f.id), prior, pageTask]),
       ),
       async (tx) => {
         await guard(tx);
@@ -571,6 +701,9 @@ export function ownerReviewer(
       run.status === "completed" ? run.attempts.at(-1)?.answers : undefined;
     const problem =
       editFailure(questions, answers ?? null) ??
+      (ctx
+        ? pageReviewResult(ctx, answers ?? {}).issues.at(0)?.message
+        : undefined) ??
       evidence.evaluate(answers ?? {});
     if (!problem) support = evidence.support;
     return problem;
@@ -580,7 +713,9 @@ export function ownerReviewer(
       "patcher",
       task,
       requestId(id, key),
-      guard,
+      async (tx) => {
+        await guard(tx);
+      },
     );
     const result = run.attempts.at(-1)?.text;
     if (run.status !== "completed" || !result)

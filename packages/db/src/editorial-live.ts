@@ -219,7 +219,11 @@ export async function liveEvidence(
     }
     const key = sourceReadKey(ctx.cacheKey, url);
     const result = await runtime.read(key, url, ctx.input.market.language);
-    issues.push(...inspectSource(page, result, ctx.input.profile.domain));
+    const findings = inspectSource(page, result, ctx.input.profile.domain);
+    if (ctx.plan.archetype === "comparison" && page.passages.length)
+      for (const finding of findings)
+        if (finding.code === "source_unavailable") finding.severity = "block";
+    issues.push(...findings);
   }
   return issues;
 }

@@ -21,16 +21,19 @@ import type {
   WriterTask,
 } from "@repo/contracts";
 import {
+  publicationRevision,
   publicationState,
   requestPublication,
   type PublicationJob,
 } from "./publication-plan";
 import {
-  approved,
   reviewChanged,
   disabledEditReason,
   disabledImprovement,
   nativeView,
+  hasDestination,
+  nativeDestination,
+  sourceFor,
   requestNative,
   type NativeJob,
 } from "./native-plan";
@@ -132,6 +135,30 @@ const summary = {
   costMicros: sql<number>`(select coalesce(sum((r->>'costMicros')::bigint),0)::int from jsonb_each(${runs.memo}) m, jsonb_array_elements(m.value->'receipts') r)`,
 };
 type Verified = NonNullable<Awaited<ReturnType<typeof verifiedSite>>>;
+function destinationHelp(
+  site: Verified,
+  requester: string,
+  plan: ArticleRun["plan"],
+) {
+  const source = sourceFor(site, requester);
+  if (!source || !hasDestination(source.native))
+    return (
+      site.setup?.repositoryReview?.inspection?.proposal ||
+      "Confirm an editable page route and listing in the connected repository. Recheck the site layout before requesting a preview."
+    );
+  if (!plan) return null;
+  try {
+    nativeDestination(source.site, source.native, plan, plan.slug);
+    return null;
+  } catch (error) {
+    if (!(error instanceof WorkspaceError && error.code === "NATIVE_ROUTE"))
+      throw error;
+    return plan.targetUrl
+      ? "The connected repository cannot update this page at its current address. Confirm its route and listing in website setup."
+      : "The proposed page address or listing conflicts with the connected repository. Review the page slug and recheck the site layout.";
+  }
+}
+
 function currentSummary(site: Verified) {
   const { review, recheck } = currentReview(
     site.setup?.editorial?.ownerFacts ?? [],
@@ -148,7 +175,7 @@ function currentSummary(site: Verified) {
     reason: sql<string | null>`case when ${recheck} then coalesce(
       (select 'Business evidence changed in ' || string_agg(section, ', ') || '. Verify the draft again.'
         from jsonb_array_elements_text(${runs.editorial}#>'{revisions,-1,support,stale}') section),
-      'Owner facts changed or claim checks are incomplete. Verify the draft again.') else ${summary.reason} end`,
+      'Owner facts changed or article checks are incomplete. Verify the draft again.') else ${summary.reason} end`,
   };
 }
 function dates<
@@ -459,7 +486,9 @@ export function articleService(
         requester,
         job,
         publicationJob,
-        data.superseded || data.status !== "completed" ? null : approved(data),
+        data.superseded || data.status !== "completed"
+          ? null
+          : publicationRevision(data, publicationJob),
         role === "owner" && requester === actor.id,
         disabled ||
           reviewChanged(data.editorial, reviewedFacts, required(site)),
@@ -515,6 +544,14 @@ export function articleService(
         sitePage(live.url, required(site).url);
       const builtRoute =
         implementation?.status === "stale" ? null : implementation?.route;
+      const pageType = format ?? data.plan?.archetype;
+      const destinationProposal =
+        role === "owner" &&
+        !published &&
+        !builtRoute &&
+        (pageType === "audience" || pageType === "comparison")
+          ? destinationHelp(required(site), requester, data.plan)
+          : null;
       const route = published ? live.url : builtRoute;
       if (published && implementation?.status === "stale")
         implementation.reason =
@@ -551,6 +588,7 @@ export function articleService(
           publicationStatus: publication.publication?.status ?? null,
           preview,
           implementation,
+          destinationProposal,
           unread: data.unread ?? data.evidence?.unread ?? [],
         },
         !consent(required(site)),

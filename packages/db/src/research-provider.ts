@@ -94,11 +94,18 @@ export function researchProvider(
   }
   async function before(tx: Tx) {
     if (Date.now() - started > 45000) throw new ResearchPaused();
-    const { site, market, stored, profile } = await researchSite(tx, scope);
+    const { site, market, stored, profile, prefs } = await researchSite(
+      tx,
+      scope,
+    );
     const settings = stored?.research;
     if (
       site?.url !== input.profile.url ||
       !profile ||
+      input.profile.priority?.kind !== prefs?.priority?.kind ||
+      input.profile.priority?.text !== prefs?.priority?.text ||
+      JSON.stringify(input.profile.disabledTypes ?? []) !==
+        JSON.stringify(prefs?.disabledTypes ?? []) ||
       market.country !== input.market.country ||
       market.language !== input.market.language ||
       (run.request.scheduled && (!settings?.enabled || site?.content?.pause)) ||

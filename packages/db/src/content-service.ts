@@ -1,14 +1,17 @@
 import { topicEvidence } from "./topic-evidence";
 import { readOverview, type OverviewServices } from "./content-overview";
 import { resumeReinspection } from "./publication-reinspection";
-import { readImprovements } from "./improvements";
+import { readImprovements, existingPageUpdate } from "./improvements";
+import { editorial } from "./setup-rules";
+import { researchSite } from "./research-site";
 import { continueHeld } from "./content-continuation";
-import { ongoing } from "./article-input";
+import { articleFormat, ongoing } from "./article-input";
 import { articleRuns } from "./article-schema";
 import { keywordMarkets } from "./keyword-schema";
 import { auditEvents } from "./workspace-schema";
 import { randomUUID } from "node:crypto";
 import type {
+  PageFormat,
   Improvement,
   ContentCommand,
   ContentSuggestion,
@@ -27,8 +30,16 @@ import {
 } from "./content-schema";
 import { inventoryFor, titleFor, promoteReserve } from "./content-store";
 import { contentState, present, type ContentState } from "./content-view";
-import { matchesBlockedTopic, normalizeKeyword } from "./research-choices-math";
-import { overlap } from "./content-order";
+import {
+  keywordEligibility,
+  matchesBlockedTopic,
+  normalizeKeyword,
+  pageFormatOf,
+  pageTypeOf,
+  pageTypeRoom,
+  priorityMatch,
+} from "./research-choices-math";
+import { overlappingPage } from "./research-choices-history";
 import { researchService } from "./research-service";
 import { day } from "./keyword-rules";
 
@@ -144,10 +155,76 @@ function existing(
     throw new WorkspaceError(409, "TOPIC_BLOCKED");
   return state.displayed.find(
     (i) =>
-      i.keyword === keyword && i.status !== "rejected" && i.status !== "failed",
+      i.keyword === keyword &&
+      !["rejected", "failed", "published"].includes(i.status),
   );
 }
-function ownerChecks(state: ContentState, keyword: string) {
+function submittedTopic(
+  state: ContentState,
+  keyword: string,
+  chosen?: PageFormat,
+) {
+  const { input, site, settings } = state.research;
+  const prefs = site?.setup?.editorial;
+  const priority = prefs?.priority;
+  const inferred = pageFormatOf(keyword, priority);
+  const format = inferred === "comparison" ? inferred : (chosen ?? inferred);
+  const history = input?.history.pages ?? [];
+  const target =
+    format === "comparison" ||
+    format === "audience" ||
+    priorityMatch(keyword, priority)
+      ? overlappingPage(keyword, history)
+      : undefined;
+  const rows = state.displayed.filter(
+    (i) =>
+      !["rejected", "failed"].includes(i.status) &&
+      !(target && i.status === "published"),
+  );
+  const room = pageTypeRoom(input?.recent ?? rows);
+  const blocked = keywordEligibility(keyword, {
+    existingTexts: [
+      ...rows.flatMap((i) => [i.keyword, i.title]),
+      ...history.flatMap((p) => (p.title && p.url !== target ? [p.title] : [])),
+    ],
+    takenKeywords: new Set(rows.map((i) => i.keyword)),
+    pageTypeRoom: room,
+    blockedTopics: settings.blockedTopics ?? [],
+    disabledTypes: prefs?.disabledTypes,
+    priority,
+    format,
+  });
+  if (blocked) {
+    const kind = pageTypeOf(keyword);
+    if (kind === "self-promo")
+      throw new WorkspaceError(409, "TOPIC_SELF_RANKING");
+    if ([format, inferred].some((f) => f && prefs?.disabledTypes.includes(f)))
+      throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");
+    if ((kind === "listicle" || kind === "glossary") && room.listLike === 0)
+      throw new WorkspaceError(409, "TOPIC_FORMAT_LIMIT");
+    throw new WorkspaceError(409, "TOPIC_DUPLICATE");
+  }
+  if (
+    target &&
+    rows.some(
+      (i) =>
+        (i.verification?.target ?? i.verification?.improvement?.url) === target,
+    )
+  )
+    throw new WorkspaceError(409, "TOPIC_DUPLICATE");
+  return {
+    format,
+    target,
+    priority:
+      priority && priorityMatch(keyword, priority) ? priority : undefined,
+  };
+}
+
+function ownerChecks(
+  state: ContentState,
+  keyword: string,
+  format?: PageFormat,
+) {
   const { input } = state.research;
   if (
     !input ||
@@ -159,18 +236,8 @@ function ownerChecks(state: ContentState, keyword: string) {
     (i) => i.source === "owner" && +i.createdAt >= +state.now - day,
   );
   if (recent.length >= 20) throw new WorkspaceError(429, "TOPIC_LIMIT");
-  const pages = state.titles.concat(
-    state.displayed
-      .filter((i) =>
-        ["approved", "parked", "scheduled", "review", "published"].includes(
-          i.status,
-        ),
-      )
-      .flatMap((i) => [i.keyword, i.title]),
-  );
-  if (pages.some((t) => overlap(t, keyword, input.profile.language) >= 0.6))
-    throw new WorkspaceError(409, "TOPIC_DUPLICATE");
   return {
+    ...submittedTopic(state, keyword, format),
     owner: state.actor,
     authorization: input.authorization,
     request: randomUUID(),
@@ -263,6 +330,7 @@ export function contentService(
       const keyword = normalized(raw);
       const found = existing(state, id, keyword, "agent");
       if (found) return { id: found.id, status: found.status, duplicate: true };
+      const topic = submittedTopic(state, keyword);
       if (state.displayed.filter((i) => i.status === "pending").length >= 500)
         throw new WorkspaceError(429, "TOPIC_LIMIT");
       const [added] = await tx
@@ -274,6 +342,13 @@ export function contentService(
           site: state.config.site,
           keyword,
           source: "agent",
+          verification: {
+            ...topic,
+            owner: actor.id,
+            request: id,
+            authorization: state.research.input?.authorization ?? null,
+            reviewRequired: true,
+          },
           status: "pending",
         })
         .onConflictDoNothing()
@@ -333,6 +408,25 @@ export function contentService(
         config.check = null;
       };
       switch (command.action) {
+        case "priority": {
+          const { prefs } = await researchSite(tx, scope);
+          if (!prefs) unavailable();
+          const settings = editorial({ ...prefs, priority: command.priority });
+          await tx
+            .update(siteProfiles)
+            .set({
+              setup: { ...site.setup, editorial: settings },
+            })
+            .where(
+              and(matches(scope, siteProfiles), eq(siteProfiles.url, site.url)),
+            );
+          return log(
+            tx,
+            command.priority
+              ? "Updated the business priority"
+              : "Cleared the business priority",
+          );
+        }
         case "settings": {
           if (command.enabled) run();
           if (command.enabled && !config.enabled) config.enabledAt = at;
@@ -369,6 +463,22 @@ export function contentService(
           if (config.pause || config.check || state.active) changed();
           if ("ideaId" in command && command.ideaId !== state.next?.id)
             changed();
+          if (state.next) {
+            const selected = "format" in command ? command.format : undefined;
+            const keyword = state.next.keyword;
+            const format = articleFormat({
+              keyword,
+              selected,
+              verified:
+                state.next.verification?.format ??
+                pageFormatOf(keyword, site.setup?.editorial?.priority),
+            });
+            if (
+              site.setup?.editorial?.disabledTypes.includes(format) ||
+              (selected && selected !== format)
+            )
+              throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");
+          }
           run();
           config.check = {
             id: randomUUID(),
@@ -388,7 +498,7 @@ export function contentService(
           const found = existing(state, command.id, keyword, "owner");
           if (found?.id === command.id) return;
           if (found) throw new WorkspaceError(409, "TOPIC_DUPLICATE");
-          const verification = ownerChecks(state, keyword);
+          const verification = ownerChecks(state, keyword, command.format);
           const [added] = await tx
             .insert(ideas)
             .values({
@@ -430,7 +540,11 @@ export function contentService(
           changed();
         if (matchesBlockedTopic(row.keyword, settings.blockedTopics ?? []))
           throw new WorkspaceError(409, "TOPIC_BLOCKED");
-        const verification = ownerChecks(state, row.keyword);
+        const verification = ownerChecks(
+          state,
+          row.keyword,
+          row.verification?.format,
+        );
         await changeIdea(tx, state, row, {
           status: "checking",
           verification,
@@ -466,8 +580,28 @@ export function contentService(
       ) {
         if (matchesBlockedTopic(row.keyword, settings.blockedTopics ?? []))
           throw new WorkspaceError(409, "TOPIC_BLOCKED");
+        const target = row.verification?.target;
+        const update =
+          target &&
+          (await existingPageUpdate(
+            tx,
+            scope,
+            now,
+            row.id,
+            row.keyword,
+            target,
+          ));
+        if (target && (!update || update.blocked))
+          throw new WorkspaceError(409, "TOPIC_DESTINATION");
         await changeIdea(tx, state, row, {
           status: "approved",
+          ...(row.verification && {
+            verification: {
+              ...row.verification,
+              reviewRequired: false,
+              ...(update && { improvement: update, automatic: false }),
+            },
+          }),
           reason: null,
           position: null,
         });

@@ -11,6 +11,7 @@ import type {
 } from "@repo/contracts";
 import { ArticleModelError, type ArticleRuntime } from "./article-runtime";
 import { styleTask, styleResult } from "./editorial-template";
+import { pageReviewTask, pageReviewResult } from "./editorial-page";
 import { writingContext } from "./article-style";
 import { sharedTopics } from "./article-writer-plan";
 import { overlap } from "./content-order";
@@ -374,11 +375,21 @@ export async function editorialJudge(
   const { issues, claims, fixes, draft } = checked.value;
   const quality = rubricResult(ctx, task.questions, rubric.value);
   const checkedDraft = syncFaq(draft, draft.markdown);
+  const checkedContext = { ...ctx, draft: checkedDraft };
+  const page = pageReviewTask(checkedContext);
+  if (page) {
+    const result = pageReviewResult(
+      checkedContext,
+      await evaluate(ctx.cacheKey + "-page", page, runtime),
+    );
+    issues.push(...result.issues);
+    Object.assign(quality.scores, result.scores);
+  }
   if (ctx.input.template?.version) {
     const style = styleResult(
       await evaluate(
         ctx.cacheKey + "-style",
-        styleTask({ ...ctx, draft: checkedDraft }),
+        styleTask(checkedContext),
         runtime,
       ),
     );

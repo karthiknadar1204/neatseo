@@ -11,6 +11,7 @@ import { ownerBinding } from "../../../apps/api/src/native/owner-review";
 import { storePlanner, editChecks, editFailure } from "../src/owner-pages";
 import {
   articleArchetypes,
+  pageReviewCriteria,
   defaultAutomationModel,
   type ModelTask,
 } from "@repo/contracts";
@@ -398,6 +399,34 @@ test("approval requires the latest reviewed text, an unchanged report and the ex
   await expect(
     service.change({ ...cursor(approved), action: "approve" }),
   ).rejects.toMatchObject(conflict);
+});
+
+test("approval and the content queue require the full page review even for saved reports without a template", async () => {
+  for (const archetype of ["comparison", "audience"] as const) {
+    const { scope, service, content } = await project("Page " + archetype);
+    const row = await manuscript(scope, "online classes");
+    const approval = { ...cursor(row), action: "approve" as const };
+    const plan = { ...row.plan!, archetype };
+    const editorial = structuredClone(row.editorial!);
+    const scores = editorial.revisions[0]!.report!.scores;
+    for (const key of Object.keys(pageReviewCriteria[archetype])) {
+      await admin.db
+        .update(articleRuns)
+        .set({ plan, editorial })
+        .where(eq(articleRuns.id, row.id));
+      expect((await service.detail(row.id)).review).toBe("blocked");
+      expect((await content.dashboard()).schedule.cycle?.stage).toBe("blocked");
+      await expect(service.change(approval)).rejects.toMatchObject(conflict);
+      scores[key] = 0.98;
+    }
+    await admin.db
+      .update(articleRuns)
+      .set({ editorial })
+      .where(eq(articleRuns.id, row.id));
+    expect((await service.detail(row.id)).review).toBe("ready");
+    await service.change(approval);
+    expect((await service.detail(row.id)).review).toBe("approved");
+  }
 });
 
 test("editing or restoring an approved draft invalidates its approval and rejects stale decisions", async () => {
@@ -1507,6 +1536,110 @@ test("36 · Rollback requires the same repository and installation, preserves re
   await repeat.finish("done");
   expect((await detail()).publicationStatus).toBe("rolled-back");
   expect((await site.content.dashboard()).schedule.cycle.costMicros).toBe(230);
+  expect((await detail()).publicationActions).toEqual([]);
+});
+
+test("59F · Older merged comparisons allow verification and rollback, while edits and new publications still require the page checks", async () => {
+  const {
+    row,
+    scope,
+    service,
+    setup,
+    repo,
+    path,
+    request,
+    claim,
+    command,
+    detail,
+  } = await verifiedPatch(randomInt(1000000, 2 ** 32), true);
+  async function setFormat(archetype: ArticlePlan["archetype"]) {
+    await admin.db
+      .update(articleRuns)
+      .set({ plan: { ...row.plan!, archetype } })
+      .where(eq(articleRuns.id, row.id));
+  }
+  await setFormat("comparison");
+  expect((await detail()).publicationActions).not.toContain("publish");
+  await expect(service.change(request)).rejects.toMatchObject(conflict);
+  await setFormat(row.plan!.archetype);
+  await service.change(request);
+  const merge = await claim();
+  const mergeSha = randomBytes(20).toString("hex");
+  Object.assign(merge.build.view, {
+    status: "merged",
+    mergeSha,
+    headSha: randomBytes(20).toString("hex"),
+    number: 10,
+    url: "https://github.com/" + repo.fullName + "/pull/10",
+  });
+  await merge.finish("done");
+  await setFormat("comparison");
+  expect((await detail()).publicationActions).toEqual([
+    "rollback-pr",
+    "verify-live",
+  ]);
+  await service.change({ ...(await command()), action: "verify-live" });
+  const probe = await claim();
+  expect(probe.build.action).toBe("verify-live");
+  await probe.build.guard();
+  const live = probe.build.verification!.live;
+  live.status = "live";
+  live.reason = null;
+  live.canonical = live.url;
+  await probe.finish("done");
+  const page = { url: live.url, path };
+  const pending = {
+    ...page,
+    change: {
+      action: "edit" as const,
+      baseSha: repo.sha,
+      headSha: randomBytes(20).toString("hex"),
+      id: randomUUID(),
+      number: null,
+      started: new Date().toISOString(),
+      prior: null,
+    },
+  };
+  await setup.ownerPages(repo, { before: null, page: pending });
+  const original = {
+    title: row.plan!.title,
+    description: row.plan!.description,
+    body: row.draft!.markdown,
+  };
+  const reviewer = setup.ownerReview(
+    undefined,
+    repo,
+    pending,
+    (await setup.trackedPages())!.editorial,
+  );
+  expect(
+    await reviewer.review(original, {
+      ...original,
+      body: original.body + " A lower price is guaranteed.",
+    }),
+  ).toContain("two distinct verified pages");
+  await setFormat("audience");
+  const existing = await manuscript(scope, "weekend courses");
+  expect(
+    await reviewer.review(original, {
+      ...original,
+      body: existing.draft!.markdown,
+    }),
+  ).toContain("repeats");
+  await setFormat("comparison");
+  await setup.ownerPages(repo, { before: pending, page });
+  await service.change({ ...(await command()), action: "rollback-pr" });
+  const rollback = await claim();
+  expect(rollback.build.view.rollbackOf?.mergeSha).toBe(mergeSha);
+  await rollback.build.guard();
+  rollback.build.view.status = "closed";
+  await rollback.finish("done");
+  await admin.db
+    .update(articleRuns)
+    .set({
+      editorial: sql`jsonb_set(${articleRuns.editorial},'{revisions,0,report,scores,comparison_terms}','0.4'::jsonb)`,
+    })
+    .where(eq(articleRuns.id, row.id));
   expect((await detail()).publicationActions).toEqual([]);
 });
 

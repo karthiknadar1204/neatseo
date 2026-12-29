@@ -92,6 +92,10 @@ export async function runResearchJob(
       blocked.length ||
       actorId !== row.requesterId ||
       input.profile.url !== row.input.profile.url ||
+      input.profile.priority?.kind !== row.input.profile.priority?.kind ||
+      input.profile.priority?.text !== row.input.profile.priority?.text ||
+      JSON.stringify(input.profile.disabledTypes ?? []) !==
+        JSON.stringify(row.input.profile.disabledTypes ?? []) ||
       input.authorization !== row.input.authorization ||
       JSON.stringify(input.profile.blockedTopics) !==
         JSON.stringify(row.input.profile.blockedTopics) ||

@@ -17,9 +17,10 @@ import {
   siteService,
   workspaceService,
 } from "../src";
-import { enqueueArticle } from "../src/article-input";
+import { articleFormat, enqueueArticle } from "../src/article-input";
 import { contentState } from "../src/content-view";
 import {
+  articleRuns,
   challenges,
   contentIdeas,
   inventories,
@@ -30,7 +31,18 @@ import { articleRepository } from "./article-fixture";
 import { inventory, profile, url } from "./inventory-fixture";
 import { projectCredential } from "./project-credential";
 
-test("a queue check binds the selected format to one idea and keeps the approved version after a template edit", async () => {
+test("published comparisons and audience pages retain their checks on updates", () => {
+  for (const archetype of ["comparison", "audience"] as const)
+    expect(
+      articleFormat({
+        selected: "guide",
+        keyword: "practice between lessons",
+        known: { format: null, archetype },
+      }),
+    ).toBe(archetype);
+});
+
+test("the queue preserves verified page formats, pinned template versions and repository constraints", async () => {
   const config = readDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
   for (const database of [config.DATABASE_URL, DATABASE_URL_UNPOOLED])
@@ -118,7 +130,36 @@ test("a queue check binds the selected format to one idea and keeps the approved
     const template = starterTemplate("audience", "en");
     await templates.change({ action: "approve", template });
     const content = contentService(api, owner, scope, vault);
+    const service = articleService(api, owner, scope, vault);
     expect((await content.dashboard()).nextId).toBe(ideaId);
+    for (const format of ["comparison", "audience"] as const) {
+      await admin.db
+        .update(contentIdeas)
+        .set({
+          verification: {
+            format,
+            owner: owner.id,
+            authorization: null,
+            request: randomUUID(),
+          },
+        })
+        .where(eq(contentIdeas.id, ideaId));
+      await expect(
+        content.change({ action: "check", ideaId, format: "guide" }),
+      ).rejects.toMatchObject({ code: "TOPIC_FORMAT_DISABLED" });
+      await expect(
+        service.change({
+          action: "start",
+          ideaId,
+          format: "guide",
+          target: url,
+        }),
+      ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+    }
+    await admin.db
+      .update(contentIdeas)
+      .set({ verification: null })
+      .where(eq(contentIdeas.id, ideaId));
     const command = {
       action: "check",
       ideaId,
@@ -150,7 +191,6 @@ test("a queue check binds the selected format to one idea and keeps the approved
         );
       },
     );
-    const service = articleService(api, owner, scope, vault);
     const first = await service.detail(id);
     expect(first).toMatchObject({
       format: "audience",
@@ -171,6 +211,58 @@ test("a queue check binds the selected format to one idea and keeps the approved
     expect(next.currentTemplateVersion).toBe(2);
     expect(next.template).toEqual(first.template);
     expect(next.receipts).toBeEmpty();
+    expect(next.destinationProposal).toBeNull();
+    const slug = "practice-between-lessons";
+    await admin.db
+      .update(articleRuns)
+      .set({
+        plan: {
+          archetype: "audience",
+          mode: "edit",
+          targetUrl: new URL("/courses/" + slug, url).href,
+          slug,
+          title: "Practice between lessons",
+          description: "Use short breaks between meetings to practice.",
+          introduction: "Schedule each exercise around your meetings.",
+          reader: "Office workers",
+          angle: "Time between meetings",
+          intent: ["Plan practice"],
+          targetWords: 900,
+          sections: template.sections.map((heading) => ({
+            heading,
+            outcome: "Use short breaks",
+            format: "prose",
+            factIds: [],
+          })),
+          gain: {
+            type: "decision_rule",
+            where: template.sections[0]!,
+            backedBy: [],
+          },
+          layout: { summary: false, table: false, faq: false },
+          reviews: [],
+          faq: [],
+        },
+      })
+      .where(eq(articleRuns.id, id));
+    expect((await service.detail(id)).destinationProposal).toContain(
+      "current address",
+    );
+    const inspection = setup.repositoryReview.inspection!;
+    inspection.implementation!.articles.pattern = "/courses/{slug}";
+    await admin.db
+      .update(siteProfiles)
+      .set({ setup })
+      .where(eq(siteProfiles.projectId, projectId));
+    expect((await service.detail(id)).destinationProposal).toBeNull();
+    inspection.proposal = "Choose an editable route for language courses.";
+    await admin.db
+      .update(siteProfiles)
+      .set({ setup })
+      .where(eq(siteProfiles.projectId, projectId));
+    expect((await service.detail(id)).destinationProposal).toBe(
+      inspection.proposal,
+    );
   } finally {
     await admin.db
       .delete(authSchema.user)

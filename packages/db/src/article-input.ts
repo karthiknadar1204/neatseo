@@ -26,7 +26,8 @@ import { urlSegment } from "./article-writer-plan";
 import type { ArticleInput } from "./article-runtime";
 import type { ContentState } from "./content-view";
 import type { Idea } from "./content-schema";
-import { matchesBlockedTopic, pageTypeOf } from "./research-choices-math";
+import { matchesBlockedTopic, pageFormatOf } from "./research-choices-math";
+import { relevantPriority } from "./content-order";
 import { researchSite } from "./research-site";
 import { matches, type ProviderScope } from "./provider-targets";
 import { articleRuns as runs } from "./article-schema";
@@ -104,20 +105,30 @@ export function draftOutline(markdown: string) {
 
 export function articleFormat({
   selected,
+  verified,
   known,
   original,
   keyword,
 }: {
   selected?: PageFormat;
+  verified?: PageFormat;
   known?: { format: PageFormat | null; archetype: string };
   original?: Pick<CrawlPage, "purpose">;
   keyword: string;
 }): PageFormat {
-  if (selected) return selected;
-  if (known?.format) return known.format;
-  if (known?.archetype === "comparison") return "comparison";
-  if (original?.purpose === "landing") return "landing";
-  return pageTypeOf(keyword) === "versus" ? "comparison" : "guide";
+  const required = [
+    known?.format,
+    known?.archetype,
+    pageFormatOf(keyword),
+    verified,
+  ].find((type) => type === "comparison" || type === "audience");
+  return (
+    required ??
+    selected ??
+    verified ??
+    known?.format ??
+    (original?.purpose === "landing" ? "landing" : "guide")
+  );
 }
 
 export async function enqueueArticle(
@@ -212,23 +223,41 @@ export async function enqueueArticle(
     ? recent.find((row) => row.live && pageKey(row.live) === pageKey(target))
     : undefined;
   const checked = config.check?.page;
-  const chosen =
+  const explicit =
     requestedFormat ??
     submission?.format ??
     (checked?.ideaId === idea.id ? checked.format : undefined);
+  const goal = prefs.priority;
+  const priority =
+    goal &&
+    ((explicit === "audience" && goal.kind === "audience") ||
+      (explicit === "comparison" && goal.kind === "decision"))
+      ? goal
+      : relevantPriority(idea, goal);
+  const verified =
+    idea.verification?.format ?? pageFormatOf(idea.keyword, priority);
   const format = articleFormat({
-    selected: chosen,
+    selected: explicit,
+    verified,
     known: priorPage,
     original,
     keyword: idea.keyword,
   });
+  if (
+    prefs.disabledTypes.includes(format) ||
+    (idea.verification?.target && idea.verification.target !== target) ||
+    (explicit && explicit !== format) ||
+    ((verified === "audience" || verified === "comparison") &&
+      verified !== format)
+  )
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
   const template = pageConstraints(
     resolvePageTemplate(
       site?.setup,
       format,
       input.market.language,
       prefs.disabledBlocks,
-      !!chosen && !target,
+      !!(explicit || verified) && !target,
     ),
     original,
     settings.internalLinks,
@@ -309,7 +338,9 @@ export async function enqueueArticle(
     tx,
     scope,
     input.market,
-    [idea.keyword, idea.title, idea.cluster, idea.rationale].join(" "),
+    [idea.keyword, idea.title, idea.cluster, idea.rationale, priority?.text]
+      .filter(Boolean)
+      .join(" "),
     now,
     new Date(state.dates.get(idea.id) ?? now),
   );
@@ -352,6 +383,7 @@ export async function enqueueArticle(
       minFacts: strictMinimumFacts(),
       target,
       instructions: prefs.houseRules,
+      ...(priority && { priority }),
       format,
       ...(template && { template }),
       writing,

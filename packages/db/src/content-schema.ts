@@ -1,5 +1,6 @@
 import type {
   WriterSettings,
+  BusinessPriority,
   ContentItem,
   ContentStatus,
   PageFormat,
@@ -46,6 +47,10 @@ export type ContentSettings = {
   } | null;
 };
 export type Verification = {
+  format?: PageFormat;
+  priority?: BusinessPriority;
+  reviewRequired?: boolean;
+  target?: string;
   visibilityChecks?: string[];
   trend?: {
     subject: string;

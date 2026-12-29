@@ -152,6 +152,25 @@ export async function refreshForRanking(
     : undefined;
 }
 
+export async function existingPageUpdate(
+  tx: Tx,
+  scope: ProviderScope,
+  now: Date,
+  ideaId: string,
+  keyword: string,
+  url: string,
+) {
+  const report = await analyze(
+    tx,
+    scope,
+    now,
+    ideaId,
+    normalizeKeyword(keyword),
+    url,
+  );
+  return report.items.find((item) => item.url === url && item.matchedTopic);
+}
+
 export async function revalidateImprovement(
   tx: Tx,
   scope: ProviderScope,
@@ -163,6 +182,17 @@ export async function revalidateImprovement(
     !candidate.blocked &&
     candidate.id === plan.id &&
     isDeepStrictEqual(candidate, plan);
+  if (plan.matchedTopic) {
+    const update = await existingPageUpdate(
+      tx,
+      scope,
+      now,
+      ideaId,
+      plan.keyword,
+      plan.url,
+    );
+    return !!update && matchesPlan(update);
+  }
   const { items } = await analyze(tx, scope, now, ideaId, null);
   if (items.some(matchesPlan)) return true;
   if (plan.kind !== "refresh") return false;
@@ -182,6 +212,7 @@ async function analyze(
   now: Date,
   exclude: string | null,
   query: string | null,
+  destination?: string,
 ): Promise<ImprovementReport> {
   const { site, current, stored } = await researchSite(tx, scope);
   const snapshot = current?.snapshot;
@@ -362,6 +393,7 @@ async function analyze(
     | "links"
     | "keyword"
     | "contextCorrection"
+    | "matchedTopic"
     | "contextSections"
   >;
   function add(target: Article, related: Article[], suggestion: Suggestion) {
@@ -406,6 +438,22 @@ async function analyze(
         ),
       ]),
     });
+  }
+  if (destination && query) {
+    const page = list.find((a) => a.page.url === destination);
+    if (page)
+      add(page, [], {
+        kind: "refresh",
+        matchedTopic: true,
+        keyword: query,
+        reason:
+          "Update the existing page that addresses this buyer question. Keep its URL and linked sections.",
+        evidence: [page.title, query],
+        links: [],
+      });
+    if (!report.slots && report.items[0])
+      report.items[0].blocked = "Finish a queued update first.";
+    return report;
   }
   if (!query) {
     for (const { article } of entries) {

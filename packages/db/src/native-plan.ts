@@ -2,7 +2,7 @@ import { passedTemplateReview } from "./editorial-template";
 import { invalidSupport, proofChanged } from "./context-dependencies";
 import { randomUUID, createHash } from "node:crypto";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
-import { publicationLocked } from "@repo/contracts";
+import { passedPageReview, publicationLocked } from "@repo/contracts";
 import type {
   NativePreview,
   NativeImplementation,
@@ -236,7 +236,7 @@ export function nativeDestination(
     listing: new URL(listing, origin).pathname,
   };
 }
-export function approved(
+export function reviewedRevision(
   run: Pick<ArticleRun, "plan" | "editorial" | "draft"> &
     (
       | { input: Pick<ArticleRun["input"], "template"> }
@@ -261,6 +261,14 @@ export function approved(
     (!last.slug || last.slug === plan.slug) &&
     last.markdown === draft.markdown
     ? last.revision
+    : null;
+}
+export function approved(run: Parameters<typeof reviewedRevision>[0]) {
+  const report = run.editorial?.revisions.at(-1)?.report;
+  return run.plan &&
+    report &&
+    passedPageReview(run.plan.archetype, report.scores)
+    ? reviewedRevision(run)
     : null;
 }
 export function queueNative(

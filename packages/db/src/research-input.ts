@@ -11,7 +11,12 @@ import { pageKey } from "./search-history";
 import { searchContext } from "./search-dashboard";
 import { createHash } from "node:crypto";
 import { and, eq, desc, inArray, gte, lte, sql } from "drizzle-orm";
-import type { ResearchDashboard, ResearchSchedule } from "@repo/contracts";
+import {
+  keywordLocations,
+  type ResearchDashboard,
+  type ResearchSchedule,
+} from "@repo/contracts";
+import { prompts, revisions } from "./library-schema";
 import { executionPlan } from "./automation";
 import { searchDaily } from "./google-schema";
 import { day, type Market } from "./keyword-rules";
@@ -103,6 +108,36 @@ async function demand(tx: Tx, scope: ProviderScope, linkId: string, now: Date) {
     byDay.set(row.date, entry);
   }
   return [...byDay.values()];
+}
+
+async function buyerQuestions(tx: Tx, scope: ProviderScope, market: Market) {
+  const region = keywordLocations[market.country];
+  const rows = await tx
+    .select({ text: sql<string>`${revisions.data}->>'text'` })
+    .from(prompts)
+    .innerJoin(
+      revisions,
+      and(
+        matches(scope, revisions),
+        eq(prompts.id, revisions.promptId),
+        eq(prompts.revision, revisions.revision),
+      ),
+    )
+    .where(
+      and(
+        matches(scope, prompts),
+        eq(prompts.status, "approved"),
+        sql`lower(split_part(${revisions.data}->>'language','-',1))=${market.language}`,
+        inArray(sql`lower(${revisions.data}->>'market')`, [
+          market.country.toLowerCase(),
+          region.country,
+          region.label.toLowerCase(),
+        ]),
+      ),
+    )
+    .orderBy(desc(prompts.createdAt), prompts.id)
+    .limit(10);
+  return rows.map((r) => r.text);
 }
 
 async function indexedPublications(
@@ -436,6 +471,7 @@ export async function researchInput(
           {
             text: [
               prefs.company,
+              prefs.priority?.text,
               ...profile.offerings,
               profile.audience,
               ...profile.categories,
@@ -458,6 +494,9 @@ export async function researchInput(
           market,
           projectCreated: project.createdAt.toISOString(),
           profile: {
+            ...(prefs.priority && { priority: prefs.priority }),
+            disabledTypes: prefs.disabledTypes,
+            buyerQuestions: await buyerQuestions(tx, scope, market),
             name: prefs.company,
             domain,
             url: site.url,
@@ -491,7 +530,17 @@ export async function researchInput(
             topics: ideas
               .filter((i) => i.status !== "failed" && i.status !== "checking")
               .slice(0, 2000)
-              .map((i) => ({ keyword: i.keyword, title: i.title })),
+              .map((i) => ({
+                keyword: i.keyword,
+                title: i.title,
+                ...(i.status === "published" && { published: true }),
+                ...(i.status !== "published" &&
+                  i.status !== "rejected" && {
+                    target:
+                      i.verification?.target ??
+                      i.verification?.improvement?.url,
+                  }),
+              })),
             approved: [...established]
               .sort((a, b) => (b.volume ?? -1) - (a.volume ?? -1))
               .map((i) => i.keyword),

@@ -9,6 +9,7 @@ import type {
   ModelAttempt,
   ModelTask,
   PageFormat,
+  BusinessPriority,
   PinnedTemplate,
   WriterSettings,
   WriterTask,
@@ -20,6 +21,7 @@ import type {
 import type { Market } from "./keyword-rules";
 
 export type ArticleInput = {
+  priority?: BusinessPriority | null;
   format?: PageFormat;
   template?: PinnedTemplate;
   business?: import("./context-selection").Selection;

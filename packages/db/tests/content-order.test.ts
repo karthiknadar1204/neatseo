@@ -5,6 +5,7 @@ import {
   compareIdeas,
   demandScore,
   nearTitles,
+  orderQueue,
   nextPick,
   pickResult,
   pickTask,
@@ -16,7 +17,7 @@ import { eq } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import { authSchema, openDatabase, workspaceService } from "../src";
 import { contentIdeas, type Idea } from "../src/content-schema";
-import { promoteReserve, readIdeas } from "../src/content-store";
+import { availableIdea, promoteReserve, readIdeas } from "../src/content-store";
 import { tenant } from "../src/tenant";
 import { day } from "../src/keyword-rules";
 import type {
@@ -77,6 +78,44 @@ function idea(keyword: string, fields: Partial<Idea>): Idea {
     ...fields,
   };
 }
+
+test("59F · a priority moves matching ideas without changing measurements, manual order or review holds", () => {
+  const goal = { kind: "audience", text: "Shift workers" } as const;
+  const verification = {
+    request: randomUUID(),
+    owner: randomUUID(),
+    authorization: null,
+    priority: goal,
+  };
+  const pinned = idea("Study plans", { position: 1 });
+  const matched = idea("Flexible evening lessons", {
+    volume: 40,
+    difficulty: 12,
+    rank: 8,
+    verification,
+  });
+  const popular = idea("Grammar guide", {
+    volume: 600,
+    difficulty: 2,
+    rank: 1,
+  });
+  const held = idea("Lessons for shift workers", {
+    status: "pending",
+    verification: { ...verification, reviewRequired: true },
+  });
+  const rows = [popular, held, matched, pinned];
+  expect(orderQueue(rows, goal)).toEqual([pinned, matched, popular]);
+  expect(orderQueue(rows, null)).toEqual([pinned, popular, matched]);
+  expect(orderQueue(rows, { ...goal, text: "Weekend classes" })).toEqual([
+    pinned,
+    popular,
+    matched,
+  ]);
+  expect(matched).toMatchObject({ volume: 40, difficulty: 12, rank: 8 });
+  expect(availableIdea(held, [])).toBeFalse();
+  expect(reserveFor([held], 3)).toBeEmpty();
+  expect(held.difficulty).toBeNull();
+});
 
 test("explicit order precedes owner requests, then demand adjusted for difficulty and age", () => {
   const first = idea("verb tenses", { position: 1 });

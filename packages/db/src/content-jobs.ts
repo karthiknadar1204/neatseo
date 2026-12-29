@@ -7,6 +7,7 @@ import { and, eq, sql } from "drizzle-orm";
 import {
   candidateTask,
   type CurrentUser,
+  type PageFormat,
   type SetupRepository,
   type SetupGithubStatus,
 } from "@repo/contracts";
@@ -30,7 +31,13 @@ import {
   promote,
   saveContent,
 } from "./content-service";
-import { matchesBlockedTopic, readJudgment } from "./research-choices";
+import {
+  matchesBlockedTopic,
+  readJudgment,
+  rejectionReason,
+  priorityMatch,
+  overlappingPage,
+} from "./research-choices";
 import { day } from "./keyword-rules";
 import { nearTitles, pickResult, pickTask, rankedQuery } from "./content-order";
 import { contentIdeas, type Idea } from "./content-schema";
@@ -148,6 +155,7 @@ export async function redirectRankedIdea(tx: Tx, state: ContentState) {
     !first ||
     !input ||
     first.verification?.improvement ||
+    first.verification?.target ||
     first.verification?.trend ||
     matchesBlockedTopic(first.keyword, input.profile.blockedTopics)
   )
@@ -165,6 +173,7 @@ export async function redirectRankedIdea(tx: Tx, state: ContentState) {
   await changeIdea(tx, state, first, {
     reason: improvement.reason,
     verification: {
+      ...first.verification,
       owner: state.actor,
       request: randomUUID(),
       authorization: input.authorization,
@@ -400,6 +409,8 @@ export async function runContentJob(
       fit: number | null;
       volume: number | null;
       difficulty: number | null;
+      format?: PageFormat;
+      goalMatch?: boolean;
     } | null,
   ) {
     return access("spend.write", async (tx) => {
@@ -422,14 +433,61 @@ export async function runContentJob(
             : null;
       let message: string;
       if (isOwner) {
-        const status = failure ? "failed" : reason ? "rejected" : "approved";
+        const goal = r.site?.setup?.editorial?.priority;
+        const priority =
+          goal && (verdict?.goalMatch ?? priorityMatch(row.keyword, goal))
+            ? goal
+            : undefined;
+        const format =
+          verdict?.format === "comparison"
+            ? verdict.format
+            : (row.verification?.format ?? verdict?.format);
+        const target =
+          row.verification?.target ??
+          ((format === "comparison" || format === "audience" || priority) &&
+          r.input
+            ? overlappingPage(row.keyword, r.input.history.pages)
+            : undefined);
+        const reviewRequired =
+          !!target ||
+          !!(
+            verdict &&
+            (priority || format === "audience" || format === "comparison") &&
+            (verdict.volume === null || verdict.difficulty === null)
+          );
+        const status = failure
+          ? "failed"
+          : reason
+            ? "rejected"
+            : reviewRequired
+              ? "pending"
+              : "approved";
+        message =
+          failure ??
+          reason ??
+          (target
+            ? "Review the existing page before scheduling an update."
+            : reviewRequired
+              ? "Search data is incomplete. Review this topic before scheduling."
+              : "Approved owner topic");
         await changeIdea(tx, fresh, row, {
           status,
-          reason: failure ?? reason,
-          ...(valid && verdict),
-          verification: null,
+          reason: status === "approved" ? null : message,
+          ...(valid &&
+            verdict && {
+              fit: verdict.fit,
+              intent: verdict.intent,
+              volume: verdict.volume,
+              difficulty: verdict.difficulty,
+            }),
+          verification: {
+            ...row.verification!,
+            format,
+            priority,
+            target,
+            reviewRequired,
+          },
         });
-        message = failure ?? reason ?? "Approved owner topic";
       } else if (failure) {
         if (uncertain)
           config.pause = {
@@ -452,6 +510,12 @@ export async function runContentJob(
         )
           config.check = null;
       } else {
+        const selection = fresh.config.check?.page;
+        const format =
+          selection?.ideaId === row.id
+            ? selection.format
+            : row.verification?.format;
+        const goal = fresh.research.site?.setup?.editorial?.priority;
         await enqueueArticle(
           tx,
           fresh,
@@ -470,6 +534,12 @@ export async function runContentJob(
             ...(fresh.selectionReason && {
               selectionReason: fresh.selectionReason,
             }),
+            ...(format && { format }),
+            ...(goal &&
+              ((format === "audience" && goal.kind === "audience") ||
+                (format === "comparison" && goal.kind === "decision")) && {
+                priority: goal,
+              }),
           },
           intent: verdict!.intent,
           reason: null,
@@ -555,11 +625,15 @@ export async function runContentJob(
         difficulty: row.difficulty,
       });
     }
-    const { fit, intent } = readJudgment(answers, 0);
-    if (fit < 0.7)
-      return finishReview("Outside the website’s audience.", {
-        fit,
-        intent,
+    const verdict = readJudgment(answers, 0);
+    const reason =
+      rejectionReason(verdict) ||
+      (verdict.format && profile.disabledTypes?.includes(verdict.format)
+        ? "This page type is disabled in publishing preferences."
+        : null);
+    if (reason)
+      return finishReview(reason, {
+        ...verdict,
         volume: null,
         difficulty: null,
       });
@@ -574,7 +648,7 @@ export async function runContentJob(
       guard,
     });
     if (!metrics) return later();
-    return finishReview(null, { ...metrics, fit, intent });
+    return finishReview(null, { ...metrics, ...verdict });
   } catch (error) {
     if (
       error instanceof WorkspaceError &&

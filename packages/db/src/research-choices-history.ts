@@ -1,4 +1,11 @@
-import { normalizeKeyword, seedKey } from "./research-choices-math";
+import type { BusinessPriority } from "@repo/contracts";
+import {
+  covered,
+  normalizeKeyword,
+  seedKey,
+  sharedTerms,
+  topicTerms,
+} from "./research-choices-math";
 
 export type ResearchProfile = {
   name: string;
@@ -13,6 +20,9 @@ export type ResearchProfile = {
   market: string;
   language: string;
   blockedTopics: string[];
+  priority?: BusinessPriority;
+  disabledTypes?: string[];
+  buyerQuestions?: string[];
 };
 
 export type SearchDay = {
@@ -22,7 +32,12 @@ export type SearchDay = {
 
 export type ResearchHistory = {
   pages: { url: string; title: string | null; keywords: string[] }[];
-  topics: { keyword: string | null; title: string | null }[];
+  topics: {
+    keyword: string | null;
+    title: string | null;
+    published?: boolean;
+    target?: string;
+  }[];
   approved: string[];
   tracked: string[];
   rejected: { keyword: string; reason: string }[];
@@ -47,6 +62,41 @@ function pathTopic(url: string) {
     .trim();
   const size = slug.split(/\s+/).length;
   return size >= 2 && size <= 6 ? slug : null;
+}
+
+function titles(page: ResearchHistory["pages"][number]) {
+  return [
+    page.title,
+    pathTopic(page.url),
+    ...page.keywords.slice(0, 12),
+  ].filter(
+    (title): title is string =>
+      !!title && title.trim().length > 3 && title.length <= 200,
+  );
+}
+
+export function overlappingPage(
+  keyword: string,
+  pages: ResearchHistory["pages"],
+) {
+  const words = topicTerms(keyword);
+  let match: string | undefined;
+  let best = 0;
+  for (const page of pages.slice(0, 400)) {
+    if (!URL.parse(page.url)?.pathname.replaceAll("/", "")) continue;
+    for (const text of titles(page)) {
+      const found = topicTerms(text);
+      if (!covered(words, found)) continue;
+      const shared = sharedTerms(words, found);
+      const score = shared / (words.size + found.size - shared);
+      if (score > best) {
+        best = score;
+        match = page.url;
+      }
+      if (best === 1) return match;
+    }
+  }
+  return match;
 }
 
 export function existingTopics(history: ResearchHistory) {
@@ -118,9 +168,32 @@ function homeSubject(pages: ResearchHistory["pages"]) {
   return "";
 }
 
+export function topicPolicy(
+  profile: ResearchProfile,
+  history: ResearchHistory,
+) {
+  const active = existingTopics({
+    ...history,
+    pages: [],
+    topics: history.topics.filter((row) => !row.published),
+  });
+  const prior = existingTopics({
+    ...history,
+    topics: history.topics.filter((row) => row.published),
+  });
+  return {
+    blockedTopics: profile.blockedTopics,
+    disabledTypes: profile.disabledTypes,
+    priority: profile.priority,
+    takenKeywords: active.keywords,
+    existingTexts: active.texts,
+    coverage: prior.texts.map(topicTerms),
+  };
+}
+
 type TopicProfile = Pick<
   ResearchProfile,
-  "name" | "domain" | "categories" | "tags"
+  "name" | "domain" | "categories" | "tags" | "priority"
 >;
 
 function brandNames(profile: TopicProfile) {
@@ -137,7 +210,12 @@ function words(entries: string[], minimum: number) {
 
 export function topicWords(profile: TopicProfile) {
   return words(
-    [...brandNames(profile), ...profile.categories, ...profile.tags],
+    [
+      ...brandNames(profile),
+      ...profile.categories,
+      ...profile.tags,
+      profile.priority?.text ?? "",
+    ],
     4,
   );
 }
@@ -194,6 +272,7 @@ export function seedsFor(
         ...approved,
         ...profile.tags.filter(useful),
       ];
+  if (profile.priority) ordered.unshift(profile.priority.text);
   const unify = (word: string) => word.replaceAll(" ", "");
   const seen = new Set(
     names

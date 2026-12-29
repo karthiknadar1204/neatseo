@@ -30,7 +30,6 @@ export const researchPolicy = {
   },
 };
 export const reservedBatches = 3;
-export const batchSize = 10;
 export const stopMicros = 250_000;
 const dayMs = 86_400_000;
 const communityDomains = new Set([
@@ -192,7 +191,8 @@ export function rankCandidates(
       const cluster = clusters.get(candidate.keyword) ?? null;
       const serp = scores.get(candidate.keyword) ?? null;
       const worth =
-        1.5 * Math.log10(Math.max(10, candidate.volume)) + (serp?.score ?? 0);
+        1.5 * Math.log10(Math.max(10, candidate.volume ?? 0)) +
+        (serp?.score ?? 0);
       return { ...candidate, cluster, serp, worth };
     })
     .sort(

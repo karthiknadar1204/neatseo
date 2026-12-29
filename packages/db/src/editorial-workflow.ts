@@ -96,6 +96,7 @@ export async function reviewContext(
   const business = progress.business ?? input.business;
   const reviewInput = {
     ...input,
+    now: new Date().toISOString(),
     business,
     pages: current?.snapshot?.pages ?? input.pages,
     prior: inventory.map(({ title, keyword, slug }) => ({
