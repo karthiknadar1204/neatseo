@@ -1,3 +1,4 @@
+import { selectContext } from "./context-selection";
 import { catalogEntities, analysisService } from "./analysis";
 import {
   scheduleAccess,
@@ -7,6 +8,8 @@ import {
 } from "./schedules";
 import type { PlannedQuestion } from "./schedule-schema";
 import {
+  keywordCountry,
+  keywordLocations,
   checkDetail,
   canRunQuote,
   canRunManualQuote,
@@ -112,6 +115,25 @@ async function planQuestions(
   )
     throw new WorkspaceError(409, "QUOTE_CHANGED");
   const purpose = plan.purpose ?? "measurement";
+  const target = targets[0];
+  const country = keywordCountry.options.find(
+    (code) => keywordLocations[code].label === plan.markets[0],
+  );
+  const suggestionFacts =
+    purpose === "onboarding" && target && country
+      ? (
+          await selectContext(
+            tx,
+            scope,
+            {
+              text: required(prompts[0]).question,
+              at: new Date(),
+              market: { country, language: plan.language },
+            },
+            [{ supplier: target.supplier, model: target.model }],
+          )
+        ).facts.map((f) => f.id)
+      : [];
   return coverage.flatMap(({ targetId, market, cost, count, reason }) => {
     if (reason !== null) return [];
     const target = required(targets.find((t) => t.id === targetId));
@@ -121,6 +143,7 @@ async function planQuestions(
       input: {
         purpose,
         ...(plan.variation && { variation: plan.variation }),
+        ...(suggestionFacts.length && { suggestionFacts }),
         question,
         entities,
         market,

@@ -37,6 +37,8 @@ const scope = () => ({
 const date = (name: string) => timestamp(name, { withTimezone: true });
 
 export type FrozenInput = {
+  suggestionFacts?: string[];
+  publicStatements?: string[];
   route: ObservationRoute;
   repeat: number;
   promptId: string | null;

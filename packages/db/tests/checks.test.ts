@@ -2138,3 +2138,68 @@ test("a hard payment or access failure stops only the failed key in a grouped sc
   ).toHaveLength(2);
   expect((await spending.get()).usage.spentUnits).toBe(0);
 }, 30000);
+
+test("59B · onboarding uses approved public wording only, checks the lease again, and leaves public measurements unchanged", async () => {
+  const isolated = await setup();
+  const { w, p, plan, spending, checks } = isolated;
+  const catalog = await libraryService(api, owner, w, p).get();
+  const variation = {
+    productId: catalog.products[0]!.id,
+    topicId: catalog.topics[0]!.id,
+    buyerId: catalog.buyers[0]!.id,
+    count: 3,
+  };
+  const suggest = quoteInput.parse({
+    ...plan,
+    setId: undefined,
+    purpose: "onboarding",
+    variation,
+    inputTokens: 8192,
+    outputTokens: 3072,
+  });
+  const target = (await spending.targets()).find((t) => t.id === "nano")!;
+  const source = crypto.randomUUID(),
+    doc = crypto.randomUUID(),
+    fact = crypto.randomUUID();
+  const detail = {
+    route: { supplier: target.supplier, model: target.model },
+    publicText: "Accounting for founders includes reconciliations.",
+    market: "India",
+  };
+  await db`insert into context_sources (workspace_id,project_id,id,provider,owner_id,account_id,external_id,title,sealed,status,generation,failures)
+    values (${w},${p},${source},'notion',${owner.id},${source},${source},'Memo',${doc},'current',1,0)`;
+  await db`insert into context_documents(workspace_id,project_id,id,source_id,hash,title,url,passages,imported_at)
+    values(${w},${p},${doc},${source},${doc},'Memo','https://internal.invalid/private','[{"location":"Memo","kind":"fact","text":"Confidential evidence."}]',now())`;
+  await db`insert into context_facts(workspace_id,project_id,id,key,status,detail,proofs,uses,created_at,decided_at)
+    values(${w},${p},${fact},${fact},'approved',${JSON.stringify(detail)}::text::jsonb,${JSON.stringify([{ documentId: doc, index: 0 }])}::text::jsonb,'[]',now(),now())`;
+  async function start(q: QuoteInput) {
+    const quote = await spending.preview(q);
+    return (
+      await checks.start({
+        quoteId: quote.id,
+        setVersion: quote.setVersion,
+        requestKey: crypto.randomUUID(),
+      })
+    ).id;
+  }
+  const id = await start(suggest);
+  const job = (await runner.claim(id))!;
+  expect(job.input.publicStatements).toEqual([detail.publicText]);
+  const { directRequestBody } = await import("@repo/contracts");
+  const payload = JSON.stringify(directRequestBody(target.supplier, job.input));
+  expect(payload).toContain(detail.publicText);
+  expect(payload).not.toContain("internal.invalid");
+  expect(payload).not.toContain("Confidential");
+  expect(payload).not.toContain(fact);
+  const measure = (await runner.claim(await start(plan)))!;
+  const actual = JSON.stringify(
+    directRequestBody(target.supplier, measure.input),
+  );
+  expect(actual).toContain(question);
+  expect(actual).not.toContain(detail.publicText);
+  expect(actual).not.toContain(catalog.company);
+  const another = await start(suggest);
+  await db`update context_sources set status='partial' where id=${source}`;
+  const after = (await runner.claim(another))!;
+  expect(after.input.publicStatements).toBeUndefined();
+});

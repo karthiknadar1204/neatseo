@@ -13,6 +13,7 @@ import {
 type RequestInput = {
   purpose: "measurement" | "onboarding" | "assessment" | "website-profile";
   variation?: TopicVariation;
+  publicStatements?: string[];
   question: string;
   instructions: string;
   model: string;
@@ -329,6 +330,18 @@ export function directRequestBody(
   supplier: RouteSupplier,
   input: RequestInput,
 ) {
+  if (input.purpose === "onboarding" && input.publicStatements?.length)
+    return buildRequest(
+      supplier,
+      {
+        ...input,
+        question: JSON.stringify({
+          source: input.question,
+          publicStatements: input.publicStatements,
+        }),
+      },
+      false,
+    );
   return buildRequest(supplier, input, false);
 }
 
