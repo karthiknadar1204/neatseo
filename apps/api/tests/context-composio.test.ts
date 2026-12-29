@@ -4,6 +4,7 @@ import {
   contextProviders,
   contextScopesAllowed,
   disconnectContext,
+  hasDrive,
   readContext,
   startContextConnection,
 } from "../src/context-composio";
@@ -23,6 +24,40 @@ test("a managed connection needs the project key and each provider's own auth co
       COMPOSIO_NOTION_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID(),
     }),
   ).toEqual(["notion"]);
+});
+
+test("Drive tracking requires a separate configuration and an explicit read-only grant", () => {
+  const config = "ac_" + crypto.randomUUID();
+  const env = { COMPOSIO_GOOGLE_DOCS_AUTH_CONFIG_ID: config };
+  expect(hasDrive(env)).toBeFalse();
+  expect(
+    hasDrive({ ...env, COMPOSIO_GOOGLE_DRIVE_AUTH_CONFIG_ID: " " + config }),
+  ).toBeFalse();
+  expect(
+    hasDrive({
+      ...env,
+      COMPOSIO_GOOGLE_DRIVE_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID(),
+    }),
+  ).toBeTrue();
+  const docs = ["documents.readonly", "userinfo.email"];
+  const grant = {
+    scopes: [
+      ...docs,
+      "https://www.googleapis.com/auth/drive.metadata.readonly",
+    ],
+  };
+  expect(contextScopesAllowed("google-docs", grant)).toBeFalse();
+  expect(contextScopesAllowed("google-docs", grant, true)).toBeTrue();
+  expect(
+    contextScopesAllowed("google-docs", { scopes: docs }, true),
+  ).toBeFalse();
+  expect(
+    contextScopesAllowed(
+      "google-docs",
+      { scopes: [...grant.scopes, "drive.readonly"] },
+      true,
+    ),
+  ).toBeFalse();
 });
 
 test("only read-only document and public-channel grants can start a connection", () => {

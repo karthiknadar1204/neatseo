@@ -1,6 +1,6 @@
 import type { ContextRead } from "@repo/contracts";
 import { z } from "zod/mini";
-import type { Client, ReadOptions } from "./context-readers";
+import { ReadError, type Client, type ReadOptions } from "./context-readers";
 
 type Selection = { id: string; url: string };
 type Snapshot = Extract<ContextRead, { passages: unknown }>;
@@ -15,11 +15,18 @@ const identity = z.object({
 });
 const accepted = "PREVIEW_WITHOUT_SUGGESTIONS";
 const contents = z.array(z.unknown());
-const body = z.object({ content: contents });
+const noSuggestions = {
+  suggestedInsertionIds: z.optional(z.array(id).check(z.maxLength(0))),
+  suggestedDeletionIds: z.optional(z.array(id).check(z.maxLength(0))),
+};
+const body = z.object({ ...noSuggestions, content: contents });
 const segments = z.optional(z.record(id, body));
-const tab = z.object({
+const tabMetadata = z.object({
   tabId: id,
   title: z.string(),
+});
+const tab = z.object({
+  tabProperties: z.optional(tabMetadata),
   childTabs: z.optional(contents),
   documentTab: z.object({
     body,
@@ -34,12 +41,15 @@ const link = z.object({
   heading: z.optional(z.object({ tabId: id, id })),
   bookmark: z.optional(z.object({ tabId: id, id })),
 });
-const noSuggestions = {
-  suggestedInsertionIds: z.optional(z.array(id).check(z.maxLength(0))),
-  suggestedDeletionIds: z.optional(z.array(id).check(z.maxLength(0))),
-};
+const marker = z.optional(z.object(noSuggestions));
 const run = z.object({
   ...noSuggestions,
+  inlineObjectElement: marker,
+  footnoteReference: marker,
+  autoText: marker,
+  pageBreak: marker,
+  columnBreak: marker,
+  horizontalRule: marker,
   textRun: z.optional(
     z.object({
       ...noSuggestions,
@@ -130,8 +140,21 @@ function paragraphText(scope: Selection, p: z.infer<typeof paragraph>) {
       rich?.title ??
       item.dateElement?.dateElementProperties.displayText ??
       person?.name ??
-      person?.email ??
-      "";
+      person?.email;
+    if (content === undefined) {
+      if (
+        item.inlineObjectElement ||
+        item.footnoteReference ||
+        item.autoText ||
+        item.pageBreak ||
+        item.columnBreak ||
+        item.horizontalRule
+      ) {
+        text += " ";
+        continue;
+      }
+      throw new Error("Unknown paragraph element");
+    }
     text += content;
     const target = item.textRun?.textStyle?.link ?? (rich && { url: rich.uri });
     const url = target && destination(scope, target);
@@ -243,10 +266,11 @@ export function googleDocument(
   const seen = new Set<string>();
   function visit(value: unknown, parents: string[]) {
     const current = tab.parse(value);
-    const { tabId, documentTab, childTabs } = current;
+    const { documentTab, childTabs } = current;
+    const { tabId, title } = current.tabProperties ?? tabMetadata.parse(value);
     if (seen.has(tabId)) throw new Error("Duplicate document tab");
     seen.add(tabId);
-    const path = [...parents, current.title];
+    const path = [...parents, title];
     const anchor = new URL(scope.url);
     anchor.searchParams.set("tab", tabId);
     passages.push(
@@ -306,6 +330,13 @@ export function driveChangePage(raw: unknown, documentId: string) {
   throw new Error("Ambiguous Drive checkpoint");
 }
 
+export function driveCheckpointFailure(error: unknown, canRestart: boolean) {
+  if (!(error instanceof ReadError) || error.result.status !== "missing")
+    throw error;
+  if (canRestart) return null;
+  throw new ReadError({ status: "retry" });
+}
+
 async function trackChanges(get: Client, documentId: string, start: string) {
   const seen = new Set<string>();
   let cursor = start;
@@ -356,21 +387,12 @@ export async function readDocs(
   const user = identity.parse(
     await get("https://openidconnect.googleapis.com/v1/userinfo"),
   );
-  let cursor: string | null = null;
-  if (options.drive)
-    cursor =
-      options.cursor ??
-      z
-        .object({ startPageToken: token })
-        .parse(
-          await get(drive + "changes/startPageToken?supportsAllDrives=true"),
-        ).startPageToken;
   const query = new URLSearchParams({
     includeTabsContent: "true",
     suggestionsViewMode: accepted,
   });
   const read = async (): Promise<ContextRead> => {
-    const metadata = cursor
+    const metadata = options.drive
       ? selectedDriveFile(
           await get(
             drive +
@@ -400,9 +422,28 @@ export async function readDocs(
       modifiedAt: metadata?.modifiedAt ?? null,
     };
   };
-  const snapshot = await read();
-  if (!cursor || snapshot.status !== "ok") return snapshot;
-  const tracked = await trackChanges(get, scope.id, cursor);
-  const final = tracked.changed ? await read() : snapshot;
-  return final.status === "ok" ? { ...final, cursor: tracked.cursor } : final;
+  if (!options.drive) return read();
+  let checkpoint = options.cursor;
+  for (;;) {
+    const cursor =
+      checkpoint ??
+      z
+        .object({ startPageToken: token })
+        .parse(
+          await get(
+            drive + "changes/startPageToken?supportsAllDrives=true",
+          ).catch((error) => driveCheckpointFailure(error, false)),
+        ).startPageToken;
+    const snapshot = await read();
+    if (snapshot.status !== "ok") return snapshot;
+    const tracked = await trackChanges(get, scope.id, cursor).catch((error) =>
+      driveCheckpointFailure(error, !!checkpoint),
+    );
+    if (!tracked) {
+      checkpoint = null;
+      continue;
+    }
+    const final = tracked.changed ? await read() : snapshot;
+    return final.status === "ok" ? { ...final, cursor: tracked.cursor } : final;
+  }
 }

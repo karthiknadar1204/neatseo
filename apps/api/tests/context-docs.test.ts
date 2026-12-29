@@ -1,5 +1,6 @@
 import { expect, test } from "bun:test";
 import {
+  driveCheckpointFailure,
   driveChangePage,
   googleDocument,
   selectedDriveFile,
@@ -130,6 +131,27 @@ test("Incomplete or suggested content never silently replaces the selected docum
   }
 });
 
+test("Google tab properties preserve the same nested path and heading links as inline metadata", () => {
+  const nested = {
+    tabProperties: {
+      tabId: child.tabId,
+      title: child.title,
+      index: 0,
+      parentTabId: root.tabId,
+      nestingLevel: 1,
+    },
+    documentTab: child.documentTab,
+  };
+  const primary = {
+    tabProperties: { tabId: root.tabId, title: root.title, index: 0 },
+    documentTab: root.documentTab,
+    childTabs: [nested],
+  };
+  expect(googleDocument(selected, { ...document, tabs: [primary] })).toEqual(
+    googleDocument(selected, document),
+  );
+});
+
 test("Unselected Drive changes are ignored and only a complete page supplies a new checkpoint", () => {
   const unselected = { changes: [{ fileId: other }], nextPageToken: "second" };
   expect(driveChangePage(unselected, selected.id)).toEqual({
@@ -150,6 +172,56 @@ test("Unselected Drive changes are ignored and only a complete page supplies a n
     driveChangePage({ ...unselected, ...final }, selected.id),
   ).toThrow();
   expect(() => driveChangePage({ changes: [] }, selected.id)).toThrow();
+});
+
+test("An unavailable Drive checkpoint can restart once without marking the selected document as deleted", () => {
+  for (const status of [404, 410, 403, 429]) {
+    let failure: unknown;
+    try {
+      checkedContextPayload(status, {}, null);
+    } catch (error) {
+      failure = error;
+    }
+    if (status === 404 || status === 410) {
+      expect(driveCheckpointFailure(failure, true)).toBeNull();
+      expect(() => driveCheckpointFailure(failure, false)).toThrow("retry");
+    } else {
+      expect(() => driveCheckpointFailure(failure, true)).toThrow(
+        status === 403 ? "denied" : "retry",
+      );
+    }
+  }
+});
+
+test("Unknown inline text and suggested cells leave a nested tab incomplete", () => {
+  for (const element of [
+    { paragraph: { elements: [text("Available "), {}, text("today")] } },
+    {
+      table: {
+        tableRows: [
+          {
+            tableCells: [
+              {
+                content: [paragraph("New pricing")],
+                suggestedDeletionIds: ["change"],
+              },
+            ],
+          },
+        ],
+      },
+    },
+  ]) {
+    const nested = {
+      ...child,
+      documentTab: { body: { content: [element] } },
+    };
+    expect(
+      googleDocument(selected, {
+        ...document,
+        tabs: [{ ...root, childTabs: [nested] }],
+      }),
+    ).toMatchObject({ status: "partial", passages: [] });
+  }
 });
 
 test("Only a selected, accessible Google Doc passes the tracking check", () => {

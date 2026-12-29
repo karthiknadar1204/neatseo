@@ -31,7 +31,7 @@ const driveKey = "COMPOSIO_GOOGLE_DRIVE_AUTH_CONFIG_ID";
 export function hasDrive(env: Env) {
   return (
     identifier.test(env[driveKey]?.trim() ?? "") &&
-    env[driveKey] !== env[config["google-docs"].key]
+    env[driveKey]?.trim() !== env[config["google-docs"].key]?.trim()
   );
 }
 const unavailable = () => new Error("Context connection unavailable");
