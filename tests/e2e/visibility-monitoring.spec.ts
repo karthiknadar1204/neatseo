@@ -195,7 +195,14 @@ test("59C · a writing model alone cannot collect visibility samples", async ({
     await connectProvider(page.request, site.api, "openai", false);
     await page.getByRole("button", { name: "Plan a check" }).click();
     const drawer = page.getByRole("dialog");
-    await drawer.getByRole("button", { name: "Automate", exact: true }).click();
+    const preview = drawer
+      .getByRole("button", { name: /Set \d+ · \d+ question/ })
+      .first();
+    await preview.click();
+    await expect(preview).toHaveAttribute("aria-expanded", "true");
+    await expect(drawer.getByRole("listitem").first()).toBeVisible();
+    await preview.click();
+    await drawer.getByRole("button", { name: "Schedule", exact: true }).click();
     await expect(drawer).toContainText("Connect DataForSEO to collect answers");
     await expect(
       drawer.getByRole("link", { name: "Open connections" }),
@@ -230,7 +237,30 @@ test("59C · a saved exploratory question previews repeat costs and never starts
     await page.getByRole("button", { name: "Plan a check" }).click();
     const drawer = page.getByRole("dialog");
     await drawer.getByRole("button", { name: "New question set" }).click();
-    await select(page, "Question set", "Exploratory");
+    await select(page, "Question set", "Test ideas");
+    await select(page, "Market", "United States");
+    await expect(
+      drawer.getByRole("combobox", { name: "Market" }),
+    ).toContainText("United States");
+    await select(page, "Market", "India");
+    await select(page, "Language", "English");
+    await page.setViewportSize({ width: 390, height: 844 });
+    const footer = drawer.locator('[data-slot="sheet-footer"]');
+    await expect(footer).toBeInViewport({ ratio: 1 });
+    await fitsPhone(page);
+    expect(
+      await drawer.evaluate((el) => {
+        const bar = el
+          .querySelector('[data-slot="sheet-footer"]')!
+          .getBoundingClientRect();
+        const bounds = el.getBoundingClientRect();
+        return (
+          Math.abs(bar.width - bounds.width) < 3 &&
+          Math.abs(bar.bottom - bounds.bottom) < 2
+        );
+      }),
+    ).toBe(true);
+    await page.setViewportSize({ width: 1280, height: 900 });
     await drawer.getByRole("button", { name: "Write a question" }).click();
     const question = "How can a freelancer reconcile card expenses?";
     await drawer

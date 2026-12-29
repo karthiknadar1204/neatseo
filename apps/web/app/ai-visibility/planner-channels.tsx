@@ -123,6 +123,7 @@ function Channels({
   const [error, problem] = useState("");
   const mutation = useMutation();
   const lang = new Intl.Locale(set.questions[0]!.language).language;
+  const language = new Intl.DisplayNames("en", { type: "language" }).of(lang);
   const channels = availableChannels(access, settings, set, lang, keys);
   const options = channels.map((o) => ({
     ...o,
@@ -291,7 +292,7 @@ function Channels({
                 set.count +
                 (set.count === 1 ? " question" : " questions")
               : "Review set " + set.version}{" "}
-            · {lang.toUpperCase()}
+            · {language}
           </h3>
           <Button
             size="sm"
@@ -364,7 +365,7 @@ function Channels({
         <AccordionItem>
           <AccordionTrigger>
             Set {set.version} · {set.count}{" "}
-            {set.count === 1 ? "question" : "questions"} · {lang.toUpperCase()}
+            {set.count === 1 ? "question" : "questions"} · {language}
           </AccordionTrigger>
           <AccordionContent>
             <p>

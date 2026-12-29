@@ -7,6 +7,7 @@ import {
   ArrowLeft,
   CalendarClock,
   CircleCheck,
+  ChevronDown,
   ListChecks,
   Plus,
   Sparkles,
@@ -32,6 +33,7 @@ import { SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMutation } from "../dashboard/mutation";
 import { time } from "../dashboard/providers/format";
+import { trackLabels } from "./planner-fields";
 import { QuestionEditor } from "./planner-questions";
 import { Discovery, useProposal } from "./planner-discovery";
 import { ChannelPlan } from "./planner-channels";
@@ -60,11 +62,11 @@ const labels: Record<Panel, [string, string]> = {
   ],
   sets: [
     "Plan a check",
-    "Choose the questions to measure. You’ll see the cost before anything runs.",
+    "Choose a saved set or create one. Review channels and costs before you run a check.",
   ],
   questions: [
     "Buyer questions",
-    "Choose the wording buyers would use. Only the question and run settings go to the assistant.",
+    "Choose what to ask. You can edit the suggestions or write your own.",
   ],
   identity: [
     "Brand matching",
@@ -171,6 +173,7 @@ function Session({
   const [resultHref, setResultHref] = useState<string>();
   const [setup, setSetup] = useState<VisibilitySetup>();
   const [set, setSet] = useState<QuestionSet>();
+  const [preview, showPreview] = useState<QuestionSet>();
   const [problem, setProblem] = useState("");
   const [attempt, setAttempt] = useState(0);
   const mutation = useMutation();
@@ -198,7 +201,10 @@ function Session({
   }, [path, attempt]);
   const owner = can(role, "spend");
   function go(next: Panel) {
-    if (next === "sets") automate(false);
+    if (next === "sets") {
+      automate(false);
+      showPreview(undefined);
+    }
     mutation.clearError();
     setPanel(next);
   }
@@ -209,11 +215,15 @@ function Session({
   }
   function save(saved?: QuestionSet) {
     setSet(saved);
+    if (saved?.questions[0]?.track === "experiment") automate(false);
     go(saved && owner ? "plan" : "sets");
     refresh();
     onSaved();
   }
-  function choose(id: string, action: "plan" | "questions" | "automate") {
+  function choose(
+    id: string,
+    action: "plan" | "questions" | "automate" | "preview",
+  ) {
     mutation.run(async () => {
       const response = await fetch(path + "/prompt-sets/" + id, {
         cache: "no-store",
@@ -221,7 +231,9 @@ function Session({
       });
       if (!response.ok)
         throw new Error("Could not open this set. Refresh and try again.");
-      setSet(questionSet.parse(await response.json()));
+      const selected = questionSet.parse(await response.json());
+      if (action === "preview") return showPreview(selected);
+      setSet(selected);
       automate(action === "automate");
       go(action === "automate" ? "plan" : action);
     });
@@ -255,7 +267,17 @@ function Session({
             : labels[panel][1]}
         </SheetDescription>
       </DetailHeader>
-      <DetailBody key={panel} className="text-sm">
+      <DetailBody
+        key={panel}
+        className={
+          setup &&
+          (panel === "questions" ||
+            panel === "identity" ||
+            panel === "discover")
+            ? "flex flex-col gap-0 overflow-hidden p-0 text-sm sm:px-0"
+            : "text-sm"
+        }
+      >
         {panel === "submitted" && resultHref ? (
           <div className="grid justify-items-start gap-4">
             <CircleCheck className="size-7 text-primary" />
@@ -314,7 +336,13 @@ function Session({
         ) : panel === "sets" ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <Button variant="outline" onClick={() => go("identity")}>
+              <Button
+                variant="outline"
+                onClick={() => {
+                  setSet(undefined);
+                  go("identity");
+                }}
+              >
                 <UsersRound />
                 Brand & competitors
               </Button>
@@ -332,15 +360,11 @@ function Session({
               const rows = setup.sets.filter((item) => item.track === track);
               return (
                 <section key={track} className="grid gap-2">
-                  <h3 className="font-medium">
-                    {track === "monitoring"
-                      ? "Fixed baseline"
-                      : "Exploratory questions"}
-                  </h3>
+                  <h3 className="font-medium">{trackLabels[track]}</h3>
                   <p className="text-muted-foreground text-xs">
                     {track === "monitoring"
-                      ? "Repeat a saved version to compare the same questions over time."
-                      : "Try different wording or topics in a separate set."}
+                      ? "Ask the same questions again to see how answers change."
+                      : "Try new topics or wording. Results stay separate from your tracked questions."}
                   </p>
                   {!rows.length ? (
                     <p className="rounded-lg border border-dashed p-4 text-muted-foreground">
@@ -354,16 +378,34 @@ function Session({
                           className="flex flex-wrap items-center justify-between gap-3 p-4"
                         >
                           <div>
-                            <div className="flex items-center gap-2 font-medium">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              className="-ml-2 font-medium"
+                              aria-expanded={preview?.id === row.id}
+                              disabled={mutation.pending}
+                              onClick={() =>
+                                preview?.id === row.id
+                                  ? showPreview(undefined)
+                                  : choose(row.id, "preview")
+                              }
+                            >
+                              <ChevronDown
+                                className={
+                                  preview?.id === row.id ? "rotate-180" : ""
+                                }
+                              />{" "}
                               Set {row.version} · {row.count}{" "}
                               {row.count === 1 ? "question" : "questions"}{" "}
-                              {!i && <Badge variant="secondary">Latest</Badge>}
-                            </div>
-                            <span className="text-xs text-muted-foreground">
+                              {!i && rows.length > 1 && (
+                                <Badge variant="secondary">Latest</Badge>
+                              )}
+                            </Button>
+                            <span className="block pl-5 text-xs text-muted-foreground">
                               {row.actorName} · {time(row.createdAt)}
                             </span>
                           </div>
-                          <div className="flex gap-2">
+                          <div className="flex flex-wrap gap-2">
                             {!i && (
                               <Button
                                 size="sm"
@@ -371,7 +413,7 @@ function Session({
                                 disabled={mutation.pending}
                                 onClick={() => choose(row.id, "questions")}
                               >
-                                Edit copy
+                                Edit a copy
                               </Button>
                             )}
                             {owner && track === "monitoring" && (
@@ -381,7 +423,7 @@ function Session({
                                 disabled={mutation.pending}
                                 onClick={() => choose(row.id, "automate")}
                               >
-                                Automate
+                                Schedule
                               </Button>
                             )}
                             {owner && (
@@ -391,10 +433,17 @@ function Session({
                                 disabled={mutation.pending}
                                 onClick={() => choose(row.id, "plan")}
                               >
-                                Plan check
+                                Choose channels
                               </Button>
                             )}
                           </div>
+                          {preview?.id === row.id && (
+                            <ol className="grid w-full list-decimal gap-2 border-t pt-3 pl-5 text-sm">
+                              {preview.questions.map((q) => (
+                                <li key={q.id}>{q.text}</li>
+                              ))}
+                            </ol>
+                          )}
                         </div>
                       ))}
                     </div>

@@ -56,7 +56,7 @@ test("59C · one approval starts the recommended channels now and repeats weekly
         );
       const local = preview();
       await drawer
-        .getByRole("button", { name: "Automate", exact: true })
+        .getByRole("button", { name: "Schedule", exact: true })
         .click();
       const first = await local;
       expect(first.status()).toBe(201);

@@ -8,6 +8,7 @@ import {
   type VisibilityProposal,
   type VisibilitySetup,
 } from "@repo/contracts";
+import { DetailBody } from "@/components/ui/detail-sheet";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { useMutation } from "../dashboard/mutation";
@@ -141,7 +142,7 @@ export function Discovery({
   }
   if (pending || loading)
     return (
-      <div role="status" className="grid gap-4">
+      <DetailBody role="status" className="gap-4">
         <p className="flex items-center gap-2 font-medium">
           <LoaderCircle className="size-4 animate-spin" />
           {pending
@@ -153,7 +154,7 @@ export function Discovery({
         <p className="text-muted-foreground">
           You can close this panel and return to your plan.
         </p>
-      </div>
+      </DetailBody>
     );
   if (plan && (plan.suggestions.length || plan.candidates.length))
     return (
@@ -168,7 +169,7 @@ export function Discovery({
     );
   const refresh = !!setup.sets.length;
   return (
-    <div className="grid gap-6">
+    <DetailBody className="gap-6">
       <section className="grid gap-2">
         <h3 className="font-medium">
           {setup.catalog.company} · {setup.catalog.market}
@@ -180,7 +181,7 @@ export function Discovery({
         {refresh && (
           <p className="text-muted-foreground">
             Existing questions and schedules stay unchanged. To repeat an
-            existing set, choose Plan a check → Automate.
+            existing set, choose Plan a check → Schedule.
           </p>
         )}
       </section>
@@ -226,6 +227,6 @@ export function Discovery({
           only after you approve the checks.
         </p>
       </div>
-    </div>
+    </DetailBody>
   );
 }

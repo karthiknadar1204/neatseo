@@ -14,6 +14,7 @@ import { Button } from "@/components/ui/button";
 import { SectionNav } from "../dashboard/section-nav";
 import { useRefresh } from "../dashboard/refresh";
 import { Citations } from "./citations";
+import { trackLabels } from "./planner-fields";
 import { channelProvider } from "./channel";
 import { Planner } from "./planner";
 import { Choice } from "./planner-fields";
@@ -151,7 +152,7 @@ export function Visibility({
     new Set(dimensions.map((o) => o.track)),
     (value) => ({
       value,
-      label: value === "monitoring" ? "Fixed baseline" : "Exploratory",
+      label: trackLabels[value],
     }),
   );
   const last = samples[0];

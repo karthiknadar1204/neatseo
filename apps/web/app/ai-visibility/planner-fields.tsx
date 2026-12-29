@@ -7,16 +7,23 @@ import {
   SelectValue,
 } from "@/components/ui/select";
 
+export const trackLabels = {
+  monitoring: "Track over time",
+  experiment: "Test ideas",
+} as const;
+
 export function Choice({
   label,
   value,
   options,
   compact,
+  placeholder,
   change,
 }: {
   label: string;
-  value: string;
+  value: string | null;
   compact?: boolean;
+  placeholder?: string;
   options: { value: string; label: string; detail?: string }[];
   change: (v: string) => void;
 }) {
@@ -32,7 +39,7 @@ export function Choice({
         onValueChange={(v) => v && change(v)}
       >
         <SelectTrigger className="w-full text-foreground" aria-label={label}>
-          <SelectValue />
+          <SelectValue placeholder={placeholder} />
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
           {options.map((opt) => (
