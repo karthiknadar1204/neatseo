@@ -111,6 +111,8 @@ export function Results({
   measured: boolean;
 }) {
   const { before: a, after: b, comparable } = report;
+  const events =
+    a.analytics.conversions != null || b.analytics.conversions != null;
   const traffic = [
     ["Impressions", "search", (p) => p.search.impressions, "number"],
     ["Clicks", "search", (p) => p.search.clicks, "number"],
@@ -125,6 +127,12 @@ export function Results({
       "Organic sessions",
       "analytics",
       (p) => p.analytics.organicSessions,
+      "number",
+    ],
+    [
+      "GA4 key events",
+      "analytics",
+      (p) => p.analytics.conversions ?? null,
       "number",
     ],
     [
@@ -246,6 +254,11 @@ export function Results({
           </Table>
           <div className="grid gap-1 border-t p-4 text-xs leading-5 text-muted-foreground">
             <p>
+              {events
+                ? "Key events count conversions marked in GA4 for organic search visits to this page."
+                : "GA4 key events unavailable. No conversion data was reported for organic search visits to this page."}
+            </p>
+            <p>
               A dash means no eligible data or comparison. Changes use
               comparable periods only. Rates change in percentage points (pp).
               Lower positions are better.
@@ -258,6 +271,10 @@ export function Results({
           <p className="text-muted-foreground">
             Search reports and ranking checks will appear here as they arrive.
             Comparisons need two complete periods with matching data.
+          </p>
+          <p className="text-xs text-muted-foreground">
+            GA4 key events unavailable until conversion data is reported for
+            this page.
           </p>
         </div>
       )}

@@ -1,5 +1,7 @@
 import {
   contentCommand,
+  pageFormats,
+  type PageFormat,
   maxScheduledMerges,
   type ContentCommand,
   type DiscoveryCommand,
@@ -25,6 +27,7 @@ import { time } from "../providers/format";
 import { Choice } from "../search/keywords/market";
 import { Facts } from "../search/research/history";
 import { weekdays } from "./calendar";
+import { formatNames } from "./templates/labels";
 
 export type Controls = {
   pending: boolean;
@@ -45,6 +48,7 @@ export function Confirm<
   detail,
   command,
   children,
+  disabled,
   submit,
   error,
   pending,
@@ -55,6 +59,7 @@ export function Confirm<
   detail: string;
   command: C;
   children?: ReactNode;
+  disabled?: boolean;
 }) {
   return (
     <Modal title={title} pending={pending} close={close} confirmation>
@@ -66,7 +71,7 @@ export function Confirm<
           Cancel
         </Button>
         <Button
-          disabled={pending}
+          disabled={pending || disabled}
           variant={
             "action" in command &&
             ["cancel", "dismiss", "discard"].includes(command.action)
@@ -93,13 +98,53 @@ export function PauseAutomation(props: Controls) {
   );
 }
 
-export function Suggest({ close, pending, error, submit }: Controls) {
+export function FormatChoice({
+  format,
+  chooseFormat,
+  disabledTypes,
+}: {
+  format: PageFormat | "auto";
+  chooseFormat: (value: PageFormat | "auto") => void;
+  disabledTypes?: string[];
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="font-medium">Page format</span>
+      <Choice<PageFormat | "auto">
+        title="Page format"
+        value={format}
+        choose={chooseFormat}
+        options={[
+          { value: "auto", label: "Automatic" },
+          ...pageFormats.map((value) => {
+            const disabled = disabledTypes?.includes(value);
+            return {
+              value,
+              label: formatNames[value] + (disabled ? " (off)" : ""),
+              disabled,
+            };
+          }),
+        ]}
+      />
+    </div>
+  );
+}
+
+export function Suggest({
+  close,
+  pending,
+  error,
+  submit,
+  disabledTypes,
+}: Controls & { disabledTypes?: string[] }) {
   const [keyword, edit] = useState("");
+  const [format, chooseFormat] = useState<PageFormat | "auto">("auto");
   const [id] = useState(() => crypto.randomUUID());
   const command = contentCommand.safeParse({
     action: "suggest",
     id,
     keyword: keyword.trim(),
+    ...(format !== "auto" && { format }),
   });
   return (
     <Modal title="Suggest a topic" pending={pending} close={close}>
@@ -111,8 +156,8 @@ export function Suggest({ close, pending, error, submit }: Controls) {
         }}
       >
         <p>
-          Research already finds topics for your audience. Add a subject here if
-          you want it considered sooner.
+          Suggest a topic for the queue. Neatseo checks whether an existing page
+          already covers it.
         </p>
         <Label className="grid gap-2">
           Topic
@@ -125,13 +170,34 @@ export function Suggest({ close, pending, error, submit }: Controls) {
             maxLength={120}
           />
         </Label>
+        <FormatChoice
+          format={format}
+          chooseFormat={chooseFormat}
+          disabledTypes={disabledTypes}
+        />
+        {format === "comparison" && (
+          <p className="text-sm text-muted-foreground">
+            Name the options and the decision a buyer needs to make. Comparisons
+            need evidence for both sides.
+          </p>
+        )}
+        {format === "audience" && (
+          <p className="text-sm text-muted-foreground">
+            Describe who the page is for and what they need to do. Each audience
+            page needs a distinct task and supporting evidence.
+          </p>
+        )}
         <p className="text-sm text-muted-foreground">
-          Your connected providers may charge for checking audience fit and
-          keyword demand. A suitable topic can enter the queue even if search
-          volume is unknown.
+          Your providers may charge for checking audience fit and search demand.
+          Topics with unknown demand may need your approval.
         </p>
         {error && <p role="alert">{error}</p>}
-        <Button type="submit" disabled={pending || !command.success}>
+        <Button
+          type="submit"
+          disabled={
+            pending || !command.success || disabledTypes?.includes(format)
+          }
+        >
           {pending ? "Submitting…" : "Check topic"}
         </Button>
       </form>

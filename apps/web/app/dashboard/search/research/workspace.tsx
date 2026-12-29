@@ -25,6 +25,7 @@ import { Choice, marketName } from "../keywords/market";
 import { amount } from "../performance";
 import css from "../readings.module.css";
 import { Controls } from "./controls";
+import { PriorityBadge } from "../../content/priority";
 import { Outcome } from "./outcome";
 import { clearResearch, selectRun } from "./location";
 import { Evidence, statuses } from "./evidence";
@@ -89,7 +90,7 @@ function Candidates({ run }: { run: ResearchReport }) {
   const rows = candidates.filter(
     (c) =>
       (decision === "all" || c.status === decision) &&
-      [c.keyword, c.cluster, c.reason].some((text) =>
+      [c.keyword, c.cluster, c.reason, c.priority?.text].some((text) =>
         text?.toLowerCase().includes(needle),
       ),
   );
@@ -168,17 +169,26 @@ function Candidates({ run }: { run: ResearchReport }) {
                             c.status === "approved" ? "secondary" : "outline"
                           }
                         >
-                          {statuses[c.status]}
+                          {c.reviewRequired
+                            ? "Needs approval"
+                            : statuses[c.status]}
                         </Badge>
+                        {c.priority && <PriorityBadge />}
                         {c.source === "search" ? "Search Console" : c.cluster}
                       </span>
                     </span>
                     <ChevronRight className="text-muted-foreground" />
                   </Button>
                 </TableCell>
-                <TableCell data-label="Volume">{amount(c.volume)}</TableCell>
+                <TableCell data-label="Volume">
+                  {c.reviewRequired && c.volume === null
+                    ? "Unknown"
+                    : amount(c.volume)}
+                </TableCell>
                 <TableCell data-label="Difficulty">
-                  {amount(c.difficulty)}
+                  {c.reviewRequired && c.difficulty === null
+                    ? "Unknown"
+                    : amount(c.difficulty)}
                 </TableCell>
                 <TableCell data-label="Order">{amount(c[ranking])}</TableCell>
               </TableRow>

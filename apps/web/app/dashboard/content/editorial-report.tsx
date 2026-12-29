@@ -1,3 +1,4 @@
+import { pageReviewCriteria } from "@repo/contracts";
 import type {
   ArticleDetail,
   EditorialCommand,
@@ -21,6 +22,7 @@ import { Support } from "./article-reader";
 import { HistoryComparison } from "./revision-comparison";
 import {
   readyForApproval,
+  PageReview,
   StyleReview,
   styleNames,
 } from "./templates/style-review";
@@ -52,6 +54,8 @@ const reviewLabels: Record<string, string> = {
   template_outline: "Required sections",
   template_link: "Required link",
   ...styleNames,
+  ...pageReviewCriteria.comparison,
+  ...pageReviewCriteria.audience,
   unjudged: "Incomplete review",
   ...Object.fromEntries(
     Object.entries(blockNames).map(([key, name]) => ["template_" + key, name]),
@@ -416,6 +420,7 @@ export function Checks({
   const current = data.editorial?.revisions.at(-1);
   return (
     <div className="grid min-w-0 gap-6">
+      <PageReview data={data} />
       <StyleReview data={data} />
       {current?.report ? (
         <Report

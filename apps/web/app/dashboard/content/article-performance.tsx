@@ -77,6 +77,7 @@ function Report({
     (p) =>
       p.search.impressions !== null ||
       p.analytics.organicSessions !== null ||
+      p.analytics.conversions != null ||
       p.ranking.checks > 0,
   );
   return (

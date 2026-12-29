@@ -1,4 +1,4 @@
-import { pageFormats, pictureAccount, type PageFormat } from "@repo/contracts";
+import { pictureAccount, type PageFormat } from "@repo/contracts";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type {
@@ -24,7 +24,7 @@ import {
 import { Label } from "@/components/ui/label";
 import { Modal } from "../modal";
 import { Choice } from "../search/keywords/market";
-import { Confirm, type Controls } from "./controls";
+import { Confirm, FormatChoice, type Controls } from "./controls";
 import { formatNames } from "./templates/labels";
 
 export type ArticleActions = {
@@ -411,39 +411,21 @@ function Target({
 export function active(a: ArticleSummary) {
   return !["parked", "cancelled", "completed"].includes(a.status);
 }
-function FormatChoice({
-  format,
-  chooseFormat,
-}: {
-  format: PageFormat | "auto";
-  chooseFormat: (value: PageFormat | "auto") => void;
-}) {
-  return (
-    <div className="flex flex-wrap items-center justify-between gap-2">
-      <span className="font-medium">Page format</span>
-      <Choice<PageFormat | "auto">
-        title="Page format"
-        value={format}
-        choose={chooseFormat}
-        options={[
-          { value: "auto", label: "Automatic" },
-          ...pageFormats.map((value) => ({ value, label: formatNames[value] })),
-        ]}
-      />
-    </div>
-  );
-}
 
 export function CheckNext({
   item,
+  disabledTypes,
   ...controls
-}: Controls & { item: ContentItem }) {
+}: Controls & { item: ContentItem; disabledTypes?: string[] }) {
   const [next] = useState(item);
-  const [format, chooseFormat] = useState<PageFormat | "auto">("auto");
+  const [format, chooseFormat] = useState<PageFormat | "auto">(
+    next.format ?? "auto",
+  );
   return (
     <Confirm
       {...controls}
       title="Check next idea"
+      disabled={disabledTypes?.includes(format)}
       command={
         format === "auto"
           ? { action: "check" }
@@ -452,7 +434,16 @@ export function CheckNext({
       detail="If the next idea qualifies, this check automatically researches search results and creates a draft. DataForSEO and AI charges may apply. Weekly limits and quiet days still apply."
     >
       <p className="font-medium">{next.title}</p>
-      <FormatChoice format={format} chooseFormat={chooseFormat} />
+      {next.destination && (
+        <p className="text-sm wrap-anywhere">
+          Update existing page · {next.destination}
+        </p>
+      )}
+      <FormatChoice
+        format={format}
+        chooseFormat={chooseFormat}
+        disabledTypes={disabledTypes}
+      />
     </Confirm>
   );
 }
@@ -460,6 +451,7 @@ export function CheckNext({
 export function ArticleStart({
   item,
   dashboard,
+  disabledTypes,
   show,
   pending,
   error,
@@ -467,10 +459,13 @@ export function ArticleStart({
 }: ArticleActions & {
   item: ContentItem;
   dashboard: ArticleDashboard;
+  disabledTypes?: string[];
   show: (id: string) => void;
 }) {
-  const [url, setUrl] = useState<string | null>(null);
-  const [format, chooseFormat] = useState<PageFormat | "auto">("auto");
+  const [url, setUrl] = useState<string | null>(item.destination ?? null);
+  const [format, chooseFormat] = useState<PageFormat | "auto">(
+    item.format ?? "auto",
+  );
   const [confirm, ask] = useState(false);
   const { articles, pages, editable, settings } = dashboard;
   const last = articles.find((a) => a.ideaId === item.id);
@@ -541,9 +536,15 @@ export function ArticleStart({
                 Leave the page empty for a new article.
               </p>
             ))}
-          <FormatChoice format={format} chooseFormat={chooseFormat} />
+          <FormatChoice
+            format={format}
+            chooseFormat={chooseFormat}
+            disabledTypes={disabledTypes}
+          />
           <Button
-            disabled={pending || (edit && !choice)}
+            disabled={
+              pending || (edit && !choice) || disabledTypes?.includes(format)
+            }
             onClick={() => ask(true)}
           >
             <FilePenLine />

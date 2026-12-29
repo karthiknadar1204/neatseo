@@ -45,6 +45,7 @@ export function marketLabel(p: SetupPreferences) {
   );
 }
 const labels: Record<string, string> = {
+  audience: "Audience page",
   faq: "FAQ",
   tldr: "Summary",
   comparison_table: "Comparison table",

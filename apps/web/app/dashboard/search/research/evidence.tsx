@@ -4,6 +4,8 @@ import { Modal } from "../../modal";
 import { amount, rate } from "../performance";
 import { SourceLink } from "../keywords/shared";
 import { Facts } from "./history";
+import { PriorityBadge, PriorityLabel } from "../../content/priority";
+import { formatNames } from "../../content/templates/labels";
 
 export const statuses = {
   approved: "Approved",
@@ -43,6 +45,7 @@ export function Evidence({
             {statuses[c.status]}
           </Badge>
           {c.source === "search" ? "Search Console" : "Keyword discovery"}
+          {c.format && <Badge variant="outline">{formatNames[c.format]}</Badge>}
           {c.cluster && (
             <Badge
               variant="outline"
@@ -52,12 +55,41 @@ export function Evidence({
             </Badge>
           )}
         </div>
+        {c.priority && (
+          <div className="flex flex-wrap items-center gap-2">
+            <PriorityBadge />
+            <PriorityLabel priority={c.priority} />
+          </div>
+        )}
         <p>{c.reason}</p>
+        {c.target && (
+          <p className="text-sm wrap-anywhere">
+            Update existing page ·{" "}
+            <SourceLink url={c.target}>{c.target}</SourceLink>
+          </p>
+        )}
+        {c.reviewRequired && (
+          <p className="text-sm text-chart-4">
+            This topic needs approval before it can enter the queue.
+          </p>
+        )}
       </div>
       <Facts
         rows={[
-          ["Monthly searches", amount(c.volume), measurement],
-          ["Difficulty", amount(c.difficulty), measurement],
+          [
+            "Monthly searches",
+            c.reviewRequired && c.volume === null
+              ? "Unknown"
+              : amount(c.volume),
+            measurement,
+          ],
+          [
+            "Difficulty",
+            c.reviewRequired && c.difficulty === null
+              ? "Unknown"
+              : amount(c.difficulty),
+            measurement,
+          ],
           ["Intent", c.intent, assessment],
           ...(c.source === "search"
             ? ([

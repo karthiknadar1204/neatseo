@@ -31,7 +31,7 @@ export function Choice<T extends string | number>({
   choose,
 }: {
   title: string;
-  options: { value: T; label: string }[];
+  options: { value: T; label: string; disabled?: boolean }[];
   value: T;
   choose: (value: T) => void;
 }) {
@@ -48,7 +48,11 @@ export function Choice<T extends string | number>({
       </SelectTrigger>
       <SelectContent alignItemWithTrigger={false}>
         {options.map((item) => (
-          <SelectItem key={item.value} value={item.value}>
+          <SelectItem
+            key={item.value}
+            value={item.value}
+            disabled={item.disabled}
+          >
             {item.label}
           </SelectItem>
         ))}

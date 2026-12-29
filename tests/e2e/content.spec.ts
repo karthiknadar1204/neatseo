@@ -109,6 +109,148 @@ test("31 · An empty inventory links to research, rejects invalid settings and p
   });
 });
 
+test("59F · Business priorities persist separately from demand and the owner can return to automatic selection", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    const [first] = fixture("content-data", workspaceId, projectId);
+    await page.goto(settings.replace("&view=google", "&view=content"));
+    const drawer = page.getByRole("dialog");
+    const priority = drawer.getByRole("textbox", { name: "Business priority" });
+    await button(page, "Set priority").click();
+    await drawer.getByRole("combobox", { name: "Priority type" }).click();
+    await page.getByRole("option", { name: "Buyer decision" }).click();
+    await priority.fill("ab");
+    await expect(button(drawer, "Save priority")).toBeDisabled();
+    const text = "Monthly bank reconciliation";
+    await priority.fill(text);
+    await button(drawer, "Save priority").click();
+    await expect(drawer).toHaveCount(0);
+    await page.reload();
+    await expect(page.getByText(text, { exact: false }).first()).toBeVisible();
+    const topic = button(queue(page), first.title);
+    await expect(topic).toContainText("Business priority");
+    await expect(topic).toContainText("280");
+    await topic.click();
+    await expect(drawer).toContainText("buyer decision");
+    await expect(
+      drawer.getByRole("definition").filter({ hasText: /^280$/ }).first(),
+    ).toBeVisible();
+    await button(drawer, "Close").click();
+    const response = await page.request.get(api + "/content");
+    await expect(response).toBeOK();
+    expect(await response.json()).toMatchObject({
+      priority: { kind: "decision", text },
+    });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await fitsPhone(page);
+    await button(page, "Edit priority").click();
+    await expect(priority).toHaveValue(text);
+    await fitsPhone(page);
+    await button(drawer, "Clear priority").click();
+    await expect(button(page, "Set priority")).toBeVisible();
+    await expect(topic).not.toContainText("Business priority");
+    await button(page, "Suggest topic").click();
+    const format = drawer.getByRole("combobox", { name: "Page format" });
+    await format.click();
+    await page.getByRole("option", { name: "Audience page" }).click();
+    await expect(drawer).toContainText("distinct task");
+    await format.click();
+    await page.getByRole("option", { name: "Comparison" }).click();
+    await expect(drawer).toContainText("evidence for both sides");
+    await fitsPhone(page);
+  });
+});
+
+test("59F · Opportunities filter by page type and add a pending suggestion to the queue", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId, api } = project(user.id);
+    const [, , suggestion] = fixture("content-data", workspaceId, projectId);
+    const priority = await page.request.post(api + "/content", {
+      headers,
+      data: {
+        action: "priority",
+        priority: { kind: "audience", text: "Employee" },
+      },
+    });
+    await expect(priority).toBeOK();
+    await page.goto(settings.replace("&view=google", "&view=content"));
+    const nav = page.getByRole("navigation", { name: "Queue views" });
+    await nav.getByRole("link", { name: "Opportunities" }).click();
+    await expect(page).toHaveURL(/section=opportunities/);
+    const topics = page.getByRole("list", { name: "Opportunities" });
+    const rows = topics.getByRole("listitem");
+    const select = page.getByRole("combobox", { name: "Filter by page type" });
+    await expect(rows).toHaveCount(3);
+    await select.click();
+    await page.getByRole("option", { name: "Guides" }).click();
+    await expect(rows).toHaveCount(2);
+    await select.click();
+    await page.getByRole("option", { name: "Comparisons" }).click();
+    await expect(page.getByText("No topics of this type")).toBeVisible();
+    await button(page, "Show all types").click();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await select.click();
+    await page.getByRole("option", { name: "Audience pages" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(topics).toContainText(suggestion.title);
+    await expect(topics).toContainText("Search demand unknown");
+    await expect(topics).toContainText("New page");
+    await expect(topics).toContainText("Evidence");
+    await expect(
+      topics.getByRole("link", { name: "Open outline" }),
+    ).toHaveCount(0);
+    await fitsPhone(page);
+    await button(topics, "View details").click();
+    const drawer = page.getByRole("dialog");
+    await expect(drawer).toContainText(suggestion.title);
+    await button(drawer, "Close").click();
+    await button(topics, "Add to queue").click();
+    await expect(topics).toContainText("In queue");
+    await nav.getByRole("link", { name: "Upcoming" }).click();
+    await expect(button(queue(page), suggestion.title)).toBeVisible();
+    await page.reload();
+    await expect(button(queue(page), suggestion.title)).toBeVisible();
+  });
+});
+
+test("59F · Opportunities open an existing article outline without starting a new draft", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { settings, workspaceId, projectId } = project(user.id);
+    const [article] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "articles",
+      user.id,
+    );
+    await page.goto(
+      settings.replace("&view=google", "&view=content&section=opportunities"),
+    );
+    const outline = page.getByRole("link", { name: "Open outline" });
+    await expect(outline).toHaveAttribute(
+      "href",
+      new RegExp("/articles/" + article.id + "\\?.*tab=plan"),
+    );
+    await outline.click();
+    await expect(page.getByRole("tab", { name: "Plan" })).toHaveAttribute(
+      "aria-selected",
+      "true",
+    );
+    await expect(
+      page.getByText("Accounts payable teams", { exact: true }),
+    ).toBeVisible();
+  });
+});
+
 test("31 · The queue preserves priority, approvals, parked topics, pauses and activity across desktop and mobile", async ({
   page,
   context,
@@ -300,6 +442,7 @@ test("31 · A project viewer can inspect topics but cannot change content automa
           0,
         );
         await expect(button(viewer, "Pause")).toHaveCount(0);
+        await expect(button(viewer, "Set priority")).toHaveCount(0);
         await button(queue(viewer), first.title).click();
         await expect(viewer.getByRole("dialog")).toBeVisible();
         await expect(
@@ -1127,7 +1270,10 @@ test("34 · Review preferences preserve waiting articles and require two enabled
     const types = drawer
       .getByRole("group", { name: /Article types/i })
       .getByRole("checkbox");
-    await expect(types).toHaveCount(5);
+    await expect(types).toHaveCount(6);
+    await expect(
+      drawer.getByRole("checkbox", { name: "Audience page" }),
+    ).toBeChecked();
     for (const item of (await types.all()).slice(1)) await item.uncheck();
     const save = button(drawer, "Save editorial preferences");
     await save.click();
@@ -1161,7 +1307,8 @@ test("34 · Review preferences preserve waiting articles and require two enabled
       houseRules: "Write in short paragraphs.",
     });
     expect(snapshot.preferences.disabledBlocks).toContain("comparison_table");
-    expect(snapshot.preferences.disabledTypes).toHaveLength(3);
+    expect(snapshot.preferences.disabledTypes).toHaveLength(4);
+    expect(snapshot.preferences.disabledTypes).toContain("audience");
     await button(page, "Editorial preferences").click();
     await expect(name).toHaveValue("Jordan Lee");
     await name.clear();
@@ -1596,6 +1743,7 @@ test("38 · Verified articles show publication history, comparable data and a li
       "Connect Search Console to see when this page first appears",
     );
     await expect(outcomes).toContainText("Before publication");
+    await expect(outcomes).toContainText("GA4 key events unavailable");
     await expect(outcomes).toContainText("After publication");
     await expect(outcomes).toContainText("Original opportunity");
     await expect(

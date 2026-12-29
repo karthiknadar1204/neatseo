@@ -1,6 +1,7 @@
 import {
+  pageReviewCriteria,
+  passedPageReview,
   styleDecision,
-  templateCriteria,
   templateStyleReview,
   type ArticleDetail,
 } from "@repo/contracts";
@@ -22,13 +23,66 @@ const outcomes = {
 
 export function readyForApproval(data: ArticleDetail) {
   if (data.review !== "ready") return false;
-  if (!data.template?.version) return true;
   const report = data.editorial?.revisions.at(-1)?.report;
+  if (data.plan && !passedPageReview(data.plan.archetype, report?.scores ?? {}))
+    return false;
+  if (!data.template?.version) return true;
   return (
     !!report &&
     !report.issues.some((issue) => issue.severity === "block") &&
     !report.claims.some((claim) => claim.verdict === "unjudged") &&
     templateStyleReview(report.scores) === "passed"
+  );
+}
+
+function Judgments({
+  criteria,
+  scores,
+}: {
+  criteria: Record<string, string>;
+  scores: Record<string, number>;
+}) {
+  return (
+    <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
+      {Object.entries(criteria).map(([key, label]) => {
+        const outcome = styleDecision(scores[key]);
+        return (
+          <div
+            key={key}
+            className="flex flex-wrap justify-between gap-2 border-t pt-2 text-[13px]"
+          >
+            <dt>{label}</dt>
+            <dd
+              className={
+                outcome === "passed" ? "text-primary" : "text-destructive"
+              }
+            >
+              {outcomes[outcome]}
+            </dd>
+          </div>
+        );
+      })}
+    </dl>
+  );
+}
+
+export function PageReview({ data }: { data: ArticleDetail }) {
+  const type = data.plan?.archetype;
+  if (type !== "comparison" && type !== "audience") return null;
+  const criteria = pageReviewCriteria[type];
+  const scores = data.editorial?.revisions.at(-1)?.report?.scores;
+  if (
+    !scores ||
+    (data.review === "approved" &&
+      !Object.keys(criteria).some((key) => key in scores))
+  )
+    return null;
+  const title = formatNames[type] + " checks";
+  return (
+    <section aria-label={title} className="grid gap-3 rounded-xl border p-4">
+      <h2>{title}</h2>
+      <Judgments criteria={criteria} scores={scores} />
+    </section>
   );
 }
 
@@ -56,28 +110,7 @@ export function StyleReview({ data }: { data: ArticleDetail }) {
       <p className="text-[13px] text-muted-foreground">
         {formatNames[template.format]} · {versionName(template)}
       </p>
-      {report && (
-        <dl className="grid gap-x-6 gap-y-2 sm:grid-cols-2">
-          {templateCriteria.map((key) => {
-            const outcome = styleDecision(report.scores[key]);
-            return (
-              <div
-                key={key}
-                className="flex flex-wrap justify-between gap-2 border-t pt-2 text-[13px]"
-              >
-                <dt>{styleNames[key]}</dt>
-                <dd
-                  className={
-                    outcome === "passed" ? "text-primary" : "text-destructive"
-                  }
-                >
-                  {outcomes[outcome]}
-                </dd>
-              </div>
-            );
-          })}
-        </dl>
-      )}
+      {report && <Judgments criteria={styleNames} scores={report.scores} />}
       {!running && !passed && (
         <p className="text-[13px] text-muted-foreground">
           {result === "failed"

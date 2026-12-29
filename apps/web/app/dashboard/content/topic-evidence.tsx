@@ -9,6 +9,7 @@ import { SourceLink } from "../search/keywords/shared";
 import { amount, dateLabel, rate } from "../search/performance";
 import { Facts, type Fact } from "../search/research/history";
 import { Reference } from "./reference";
+import { formatNames } from "./templates/labels";
 
 type Props = {
   item: ContentItem;
@@ -20,6 +21,7 @@ function angle(item: ContentItem, evidence: TopicEvidence) {
   const { planAngle, trend, opportunity } = evidence;
   if (planAngle || trend) return planAngle || trend?.angle;
   if (item.improvement) return item.improvement.reason;
+  if (item.format) return formatNames[item.format] + " · " + item.title;
   if (item.title.toLowerCase() !== item.keyword.toLowerCase())
     return item.title;
   const format = opportunity?.competition?.outdated

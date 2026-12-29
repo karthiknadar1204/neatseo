@@ -21,6 +21,7 @@ import {
   Plus,
   RefreshCw,
   Settings2,
+  Target,
 } from "lucide-react";
 import dynamic from "next/dynamic";
 import Link from "next/link";
@@ -48,6 +49,8 @@ import { Calendar } from "./calendar";
 import { CycleHistory, CycleStatus } from "./cycle";
 import { Automation, Confirm, PauseAutomation, Suggest } from "./controls";
 import { Idea, IdeaRow, queueSummary, statuses } from "./idea";
+import { Opportunities } from "./opportunities";
+import { PriorityEditor, PriorityLabel } from "./priority";
 import { updating } from "./publication-status";
 
 const Articles = dynamic(() => import("./articles").then((m) => m.Articles), {
@@ -75,7 +78,15 @@ const errors = {
     "Check the connected repository and GitHub write permissions before enabling publishing.",
   TOPIC_DUPLICATE:
     "A similar topic is already in the inventory or on your website.",
+  TOPIC_DESTINATION:
+    "The existing page can no longer be updated. Scan your website again and check the page in your GitHub repository.",
   TOPIC_BLOCKED: "This topic is excluded from research.",
+  TOPIC_SELF_RANKING:
+    "Compare the options on specific criteria. Avoid declaring your own product the winner in advance.",
+  TOPIC_FORMAT_LIMIT:
+    "The queue already has enough lists or glossary pages. Try a different type of topic.",
+  TOPIC_FORMAT_DISABLED:
+    "This format is unavailable for the topic. Check the article types in Publishing settings. Comparisons need the comparison format.",
   TOPIC_LIMIT:
     "The topic suggestion limit has been reached. Try again tomorrow.",
   CONTENT_NOT_READY:
@@ -84,13 +95,21 @@ const errors = {
   INVALID_INPUT: "Check the details and try again.",
 };
 type Panel =
-  "automation" | "suggest" | "check" | "pause" | "resume" | "writing";
+  | "automation"
+  | "suggest"
+  | "check"
+  | "pause"
+  | "resume"
+  | "writing"
+  | "priority";
 type Props = { path: string; base: string; project: Project };
 
 function contentTab(pathname: string, section: string | null) {
   if (pathname === "/articles") return "articles";
   if (pathname === "/queue")
-    return section === "calendar" || section === "improvements"
+    return section === "calendar" ||
+      section === "opportunities" ||
+      section === "improvements"
       ? section
       : "queue";
   return section === "activity" ? "activity" : "overview";
@@ -102,6 +121,7 @@ const headings = {
   articles: "Articles",
   queue: "Queue",
   calendar: "Queue",
+  opportunities: "Queue",
   improvements: "Queue",
 } as const;
 
@@ -142,7 +162,7 @@ function Board({
   const { items, schedule, counts, canManage } = data;
   const router = useRouter();
   const params = useSearchParams();
-  const queue = tab === "queue" || tab === "calendar" || tab === "improvements";
+  const queue = usePathname() === "/queue";
   const heading = headings[tab];
   const topic = params.get("idea");
   const [panel, open] = useState<Panel | null>(null);
@@ -180,6 +200,9 @@ function Board({
     canManage;
   const next = items.find((item) => item.id === data.nextId);
   const approved = items.filter((item) => item.status === "approved");
+  const decisions = items.filter(
+    (item) => item.status === "pending" && item.needsDecision,
+  );
   const research = schedule.replenishment;
   const researchHref = projectHref(base, "/queue", { section: "research" });
   const filtered = filter !== "upcoming";
@@ -265,11 +288,37 @@ function Board({
         notify("Automation settings saved.");
       } else if (command.action === "order") {
         notify("Queue order updated.");
+      } else if (command.action === "priority") {
+        notify(
+          command.priority
+            ? "Business priority saved."
+            : "Priority cleared. Research will choose topics automatically.",
+        );
       } else notify("Queue updated.");
     });
   }
   const controls = { pending, error, submit, close: () => display(null) };
 
+  const priorityBar = (data.priority || canManage) && (
+    <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-muted/20 px-4 py-2.5">
+      <Target className="size-4 text-primary" />
+      <div className="grid min-w-40 flex-1 gap-0.5">
+        <span className="text-sm font-medium">Business priority</span>
+        {data.priority ? (
+          <PriorityLabel priority={data.priority} />
+        ) : (
+          <span className="text-xs text-muted-foreground">
+            Automatic · Let research choose topics or set a focus.
+          </span>
+        )}
+      </div>
+      {canManage && (
+        <Button variant="outline" size="sm" onClick={() => display("priority")}>
+          {data.priority ? "Edit priority" : "Set priority"}
+        </Button>
+      )}
+    </div>
+  );
   const waiting = items.filter(
     (item) => item.status === "checking" || item.status === "failed",
   );
@@ -328,9 +377,11 @@ function Board({
             <p className="text-sm text-muted-foreground">
               {tab === "improvements"
                 ? "Find pages to refresh, recover lost traffic and connect related articles."
-                : tab === "calendar"
-                  ? "Explore planned writing dates and open slots."
-                  : "Topics in writing order. Start dates adjust as the schedule changes."}
+                : tab === "opportunities"
+                  ? "Review the buyer’s goal, evidence and destination before adding a topic to the queue."
+                  : tab === "calendar"
+                    ? "Explore planned writing dates and open slots."
+                    : "Topics in writing order. Start dates adjust as the schedule changes."}
             </p>
           )}
           {tab === "articles" && (
@@ -566,6 +617,17 @@ function Board({
           inspect={inspect}
         />
       )}
+      {tab === "opportunities" && priorityBar}
+      {tab === "opportunities" && (
+        <Opportunities
+          data={data}
+          writing={writing}
+          base={base}
+          inspect={inspect}
+          pending={pending}
+          submit={submit}
+        />
+      )}
       {tab === "queue" && (
         <div className="grid min-w-0 gap-4">
           <Calendar data={data} inspect={inspect} month={false} />
@@ -612,6 +674,7 @@ function Board({
               </Button>
             )}
           </div>
+          {priorityBar}
           <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
             <Choice
               title="Filter topics"
@@ -633,6 +696,24 @@ function Board({
               )}
             </div>
           </div>
+          {!!decisions.length && filter === "upcoming" && (
+            <Button
+              className="h-auto w-fit max-w-full whitespace-normal text-left text-chart-4"
+              variant="outline"
+              size="sm"
+              onClick={() => {
+                follow(null);
+                choose("pending");
+                notify("");
+              }}
+            >
+              {decisions.length === 1
+                ? "1 topic needs approval"
+                : decisions.length + " topics need approval"}{" "}
+              · View reserve
+              <ChevronRight />
+            </Button>
+          )}
           {!!waiting.length && filter === "upcoming" && (
             <div className="flex flex-wrap gap-2">
               {waiting.map((item) => (
@@ -688,14 +769,14 @@ function Board({
                 {filter === "upcoming"
                   ? schedule.paused
                     ? "Resume automation when you want new topics to start."
-                    : counts.pending
+                    : counts.pending || decisions.length
                       ? "Review the reserve to choose a topic to approve."
                       : schedule.cycle.activeResearch
                         ? "Research is running. Eligible topics will appear here automatically."
                         : "Research uses your site and search data to find new topics."
                   : "Change the filter to see the rest of your inventory."}
               </p>
-              {filtered || counts.pending ? (
+              {filtered || counts.pending || decisions.length ? (
                 <Button
                   variant="outline"
                   size="sm"
@@ -784,7 +865,12 @@ function Board({
           />
         </div>
       )}
-      {panel === "suggest" && <Suggest {...controls} />}
+      {panel === "suggest" && (
+        <Suggest {...controls} disabledTypes={data.disabledTypes} />
+      )}
+      {canManage && panel === "priority" && (
+        <PriorityEditor {...controls} priority={data.priority} />
+      )}
       {panel === "automation" && (
         <Automation
           {...controls}
@@ -793,7 +879,13 @@ function Board({
           save={actions.submit}
         />
       )}
-      {panel === "check" && next && <CheckNext {...controls} item={next} />}
+      {panel === "check" && next && (
+        <CheckNext
+          {...controls}
+          item={next}
+          disabledTypes={data.disabledTypes}
+        />
+      )}
       {panel === "pause" && <PauseAutomation {...controls} />}
       {panel === "resume" && (
         <Confirm
@@ -837,6 +929,7 @@ function Board({
               <ArticleStart
                 item={selected}
                 dashboard={writing}
+                disabledTypes={data.disabledTypes}
                 show={show}
                 {...actions}
               />
@@ -999,7 +1092,9 @@ function ContentWorkspace({ path, base, project }: Props) {
   if (!data && !stale && data !== null)
     return (
       <Placeholder
-        shape={tab === "improvements" ? "queue" : tab}
+        shape={
+          tab === "improvements" || tab === "opportunities" ? "queue" : tab
+        }
         heading
         label={"Loading " + heading}
       />

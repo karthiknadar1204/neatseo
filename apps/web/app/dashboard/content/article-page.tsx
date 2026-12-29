@@ -38,6 +38,7 @@ import {
   AccordionContent,
 } from "@/components/ui/accordion";
 import { Button, buttonVariants } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
@@ -315,7 +316,11 @@ function Review({
   const inProgress = building(implementation);
   const approved = data.review === "approved" && !data.superseded;
   const ready = readyForApproval(data);
-  const showPreview = approved || !!implementation || !!data.publication;
+  const showPreview =
+    approved ||
+    !!implementation ||
+    !!data.publication ||
+    !!data.destinationProposal;
   const verifying = data.stage === "verify";
   const parkedReview =
     status === "parked" && verifying && data.review === "blocked";
@@ -342,7 +347,7 @@ function Review({
     !data.superseded &&
     data.review !== "discarded";
   const build =
-    approved && canChange
+    approved && canChange && !data.destinationProposal
       ? () => confirm({ action: "implement", id, updatedAt: data.updatedAt })
       : null;
   const visible = sections.filter(({ key }) =>
@@ -753,13 +758,38 @@ function Review({
               <>
                 <PublicationProgress article={data} />
                 {github}
-                <WebsitePreview
-                  key={implementation?.id}
-                  preview={implementation}
-                  previousRequest={!!data.publication}
-                  base={path + "/" + id + "/implementation"}
-                  build={build}
-                />
+                {data.destinationProposal && (
+                  <Card
+                    className="grid min-w-0 gap-2 p-4"
+                    aria-label="Publishing destination"
+                  >
+                    <h2 className="text-base font-medium">
+                      Proposed publishing setup
+                    </h2>
+                    <p className="text-sm text-muted-foreground wrap-anywhere">
+                      {data.destinationProposal}
+                    </p>
+                    <Link
+                      className={buttonVariants({
+                        variant: "outline",
+                        size: "sm",
+                        className: "mt-1 w-fit",
+                      })}
+                      href={projectHref(base, "/settings/github")}
+                    >
+                      GitHub settings <ArrowUpRight />
+                    </Link>
+                  </Card>
+                )}
+                {(implementation || !data.destinationProposal) && (
+                  <WebsitePreview
+                    key={implementation?.id}
+                    preview={implementation}
+                    previousRequest={!!data.publication}
+                    base={path + "/" + id + "/implementation"}
+                    build={build}
+                  />
+                )}
               </>
             )}
           </TabsContent>

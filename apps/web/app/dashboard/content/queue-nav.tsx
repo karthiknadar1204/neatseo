@@ -6,6 +6,7 @@ import { SectionNav } from "../section-nav";
 
 const sections = [
   ["", "Upcoming"],
+  ["opportunities", "Opportunities"],
   ["calendar", "Calendar"],
   ["research", "Research"],
   ["improvements", "Improvements"],
@@ -15,9 +16,7 @@ export function QueueNav({ base }: { base: string }) {
   const section = useSearchParams().get("section") ?? "";
   const active = researchSection(section)
     ? "research"
-    : section === "calendar" || section === "improvements"
-      ? section
-      : "";
+    : (sections.find(([key]) => key === section)?.[0] ?? "");
   return (
     <SectionNav
       label="Queue views"

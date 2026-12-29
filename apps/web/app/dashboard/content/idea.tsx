@@ -19,6 +19,8 @@ import { amount, dateLabel, rate } from "../search/performance";
 import { Facts, type Fact } from "../search/research/history";
 import { Confirm, type Controls } from "./controls";
 import { improvements, ImprovementPlan } from "./improvement-plan";
+import { PriorityBadge } from "./priority";
+import { formatNames } from "./templates/labels";
 
 export const statuses = {
   approved: "Approved",
@@ -79,6 +81,11 @@ export function IdeaRow({
 }) {
   const band = difficultyBand(schedule.domainRating, item.difficulty);
   const start = startLabel(item, schedule);
+  const page = item.improvement
+    ? improvements[item.improvement.kind]
+    : item.destination
+      ? "Update existing page"
+      : item.source !== "discovery" && sources[item.source];
   return (
     <li>
       <Button
@@ -98,6 +105,7 @@ export function IdeaRow({
         <span className="grid min-w-0 gap-1 wrap-anywhere">
           <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[15px] leading-snug">
             {item.title}
+            {item.priorityReason && <PriorityBadge />}
             {next && (
               <Badge
                 variant="outline"
@@ -106,20 +114,25 @@ export function IdeaRow({
                 Up next
               </Badge>
             )}
-            {item.status !== "approved" && (
-              <Badge variant="secondary">{statuses[item.status]}</Badge>
+            {item.needsDecision ? (
+              <Badge
+                variant="outline"
+                className="border-chart-4/30 text-chart-4"
+              >
+                Needs approval
+              </Badge>
+            ) : (
+              item.status !== "approved" && (
+                <Badge variant="secondary">{statuses[item.status]}</Badge>
+              )
             )}
           </span>
-          {item.improvement ? (
+          {(item.format || page) && (
             <span className="text-xs font-normal text-muted-foreground">
-              {improvements[item.improvement.kind]}
+              {[item.format && formatNames[item.format], page]
+                .filter(Boolean)
+                .join(" · ")}
             </span>
-          ) : (
-            item.source !== "discovery" && (
-              <span className="text-xs font-normal text-muted-foreground">
-                {sources[item.source]}
-              </span>
-            )
           )}
           {item.blocked && (
             <span className="text-xs font-normal text-chart-4">
@@ -139,7 +152,7 @@ export function IdeaRow({
             {item.volume === null ? (
               <>
                 <span className="lg:sr-only">Volume unknown</span>
-                <span className="hidden lg:inline">—</span>
+                <span className="hidden lg:inline">Unknown</span>
               </>
             ) : (
               <>
@@ -152,7 +165,7 @@ export function IdeaRow({
             {band === "unknown" ? (
               <>
                 <span className="lg:sr-only">Difficulty unknown</span>
-                <span className="hidden lg:inline">—</span>
+                <span className="hidden lg:inline">Unknown</span>
               </>
             ) : (
               <>
@@ -213,6 +226,23 @@ function Selection({
   item: ContentItem;
   approved: ContentItem[];
 }) {
+  if (item.needsDecision)
+    return (
+      <div className="grid gap-1 rounded-lg border border-chart-4/30 bg-chart-4/5 p-3 text-sm">
+        <h4 className="font-medium">Approval needed</h4>
+        <p>
+          {item.volume === null
+            ? "Search demand is unknown. "
+            : item.difficulty === null && "Difficulty is unknown. "}
+          {item.destination
+            ? "Approval queues an update to the existing page above."
+            : "An owner can approve this topic to add it to the queue or dismiss it to skip it."}
+        </p>
+        {item.rationale && (
+          <p className="text-muted-foreground">{item.rationale}</p>
+        )}
+      </div>
+    );
   const competing = approved
     .filter(
       (row) =>
@@ -296,10 +326,18 @@ function topicMetrics(item: ContentItem): Fact[] {
       ? "Search Console reports impressions and clicks. This value needs a separate keyword measurement."
       : "No measurement is available for this keyword in the selected market.";
   return [
-    ["Monthly searches", amount(item.volume), measurement],
+    [
+      "Monthly searches",
+      item.needsDecision && item.volume === null
+        ? "Unknown"
+        : amount(item.volume),
+      measurement,
+    ],
     [
       "Difficulty",
-      amount(item.difficulty),
+      item.needsDecision && item.difficulty === null
+        ? "Unknown"
+        : amount(item.difficulty),
       measurement + " Priority uses 50 until a score is available.",
     ],
     [
@@ -323,7 +361,10 @@ function topicMetrics(item: ContentItem): Fact[] {
       item.cluster,
       "Keyword research groups related searches. This topic was not assigned to a group.",
     ],
-    ["Priority score", amount(item.score)],
+    [
+      "Search priority score",
+      item.volume === null ? "Unknown" : amount(item.score),
+    ],
     [
       "Research rank",
       amount(item.rank),
@@ -363,6 +404,7 @@ export function Idea({
 }: Props) {
   const [confirm, ask] = useState<keyof typeof confirmations | null>(null);
   const { id, status } = item;
+  const destination = item.improvement?.url ?? item.destination;
   const index = approved.findIndex((row) => row.id === id);
   const band = difficultyBand(schedule.domainRating, item.difficulty);
   const reposition = (to: number) => {
@@ -376,6 +418,9 @@ export function Idea({
       <section className="grid gap-2">
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Badge variant="secondary">{statuses[status]}</Badge>
+          {item.format && (
+            <Badge variant="outline">{formatNames[item.format]}</Badge>
+          )}
           {item.visibilityChecks
             ? "AI visibility"
             : item.improvement
@@ -387,10 +432,11 @@ export function Idea({
           item.keyword.toLowerCase() !== item.title.toLowerCase() && (
             <p className="text-sm text-muted-foreground">{item.keyword}</p>
           )}
-        {item.improvement && (
-          <Reference url={item.improvement.url}>
-            {item.improvement.url}
-          </Reference>
+        {destination && (
+          <p className="text-sm wrap-anywhere">
+            Update existing page ·{" "}
+            <Reference url={destination}>{destination}</Reference>
+          </p>
         )}
         {item.reason && item.reason !== item.rationale && (
           <p className="text-sm text-muted-foreground">{item.reason}</p>
@@ -399,11 +445,18 @@ export function Idea({
       </section>
       <section className="grid min-w-0 gap-3 border-t pt-4">
         <h3>{status === "approved" ? "Why this topic" : "Topic details"}</h3>
-        {item.selectionReason && (
-          <p className="text-sm leading-relaxed wrap-anywhere">
-            {item.selectionReason}
-          </p>
+        {item.priorityReason && (
+          <div className="grid gap-1.5 text-sm wrap-anywhere">
+            <PriorityBadge />
+            <p>{item.priorityReason}</p>
+          </div>
         )}
+        {item.selectionReason &&
+          item.selectionReason !== item.priorityReason && (
+            <p className="text-sm leading-relaxed wrap-anywhere">
+              {item.selectionReason}
+            </p>
+          )}
         {!item.improvement && <Selection item={item} approved={approved} />}
         {item.visibilityChecks && (
           <div className="flex gap-4">
@@ -452,10 +505,15 @@ export function Idea({
                 : "Difficulty is relative to this site’s domain rating of " +
                   amount(schedule.domainRating) +
                   ". ")}
-            Priority uses monthly searches ÷ (1 + difficulty ÷ 20).{" "}
-            {item.difficulty === null && "Missing difficulty counts as 50. "}
-            {item.volume === null && "Missing volume scores zero. "}Research
-            rank is the order within one research run.
+            {item.volume === null
+              ? "Search demand is unknown. "
+              : "Search priority uses monthly searches ÷ (1 + difficulty ÷ 20). "}
+            {item.volume !== null &&
+              item.difficulty === null &&
+              "Missing difficulty counts as 50. "}
+            {item.priorityReason &&
+              "Business priority can change queue order without changing search data. "}
+            Research rank is the order within one research run.
           </p>
         )}
       </section>
@@ -506,8 +564,11 @@ export function Idea({
               </Button>
             )}
             {status === "pending" && (
-              <Button onClick={() => submit({ action: "approve", id })}>
-                Approve topic
+              <Button
+                disabled={!!item.blocked}
+                onClick={() => submit({ action: "approve", id })}
+              >
+                {destination ? "Approve page update" : "Approve topic"}
               </Button>
             )}
             {status === "failed" && (

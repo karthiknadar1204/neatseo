@@ -5,6 +5,7 @@ import { sql } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   qualification,
+  articleTypes,
   defaultAutomationModel,
   setupRepository,
   type RepositoryPreview,
@@ -374,7 +375,7 @@ test("editorial controls normalize supported values, preserve concurrent changes
     { ownerFacts: [maxFact + "x"] },
     { ownerFacts: Array<string>(9).fill(maxFact) },
     { houseRules: "a".repeat(2001) },
-    { disabledTypes: ["tutorial", "opinion", "comparison", "reference"] },
+    { disabledTypes: articleTypes.filter((type) => type !== "data-study") },
     { launchDate: "2024-02-31" },
   ]) {
     await expect(

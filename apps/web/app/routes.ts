@@ -59,7 +59,11 @@ export function bookmark(path: string, params: URLSearchParams) {
           : section === "overview" || section === "activity"
             ? "/dashboard"
             : "/queue";
-      if (!["calendar", "improvements", "activity"].includes(section ?? ""))
+      if (
+        !["calendar", "opportunities", "improvements", "activity"].includes(
+          section ?? "",
+        )
+      )
         params.delete("section");
     }
   } else if (view === "search") {

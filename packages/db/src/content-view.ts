@@ -361,7 +361,7 @@ export async function present(
         0,
       ),
       available: queue.length - checks.size,
-      pending: items.filter((item) => item.status === "pending").length,
+      pending: readiness.inventory - readiness.approved,
       target: readiness.target,
       total: readiness.inventory,
       backlog: readiness.backlog,
