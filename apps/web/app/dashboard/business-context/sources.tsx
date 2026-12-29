@@ -19,9 +19,11 @@ import { useEffect, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Label } from "@/components/ui/label";
 import { Modal } from "../modal";
 import { useMutation } from "../mutation";
-import { Connect, permissions } from "./connect";
+import { Connect, ReadIssues, permissions } from "./connect";
 import {
   Empty,
   OriginIcon,
@@ -175,6 +177,24 @@ function SourceControls({
   );
 }
 
+function scopeLabel(source: ContextSource) {
+  switch (source.provider) {
+    case "google-docs":
+      return source.drive ? "Drive change tracking" : "Daily document check";
+    case "notion":
+      return source.descendants
+        ? "Includes child pages and database entries"
+        : "Selected page only";
+    case "slack":
+      if (!source.url) return null;
+      return /\/p\d+/.test(source.url)
+        ? "Thread and replies"
+        : "Public channel history";
+    default:
+      return null;
+  }
+}
+
 function Source({
   source,
   actions,
@@ -200,7 +220,11 @@ function Source({
             <OriginLink url={source.url}>{source.title}</OriginLink>
           </h3>
           <p className="text-xs text-muted-foreground">
-            {[providerNames[source.provider], source.account]
+            {[
+              providerNames[source.provider],
+              source.account,
+              scopeLabel(source),
+            ]
               .filter(Boolean)
               .join(" · ")}
           </p>
@@ -242,7 +266,9 @@ function Source({
           {source.nextAt && (
             <div>
               <dt className="text-muted-foreground">
-                {source.status === "retry" ? "Next retry" : "Next check"}
+                {source.status === "retry" || source.status === "partial"
+                  ? "Next retry"
+                  : "Next check"}
               </dt>
               <dd>{stamp(source.nextAt)}</dd>
             </div>
@@ -256,11 +282,16 @@ function Source({
           />
         )}
       </div>
-      {source.error && (
-        <p className="flex items-start gap-2 text-[13px] text-chart-4 @lg:pl-7">
+      {(source.error || !!source.issues?.length) && (
+        <div className="flex items-start gap-2 text-[13px] text-chart-4 @lg:pl-7">
           <CircleAlert className="mt-0.5 size-4 shrink-0" />
-          {source.error}
-        </p>
+          <div className="grid min-w-0 gap-1">
+            {source.error && <p>{source.error}</p>}
+            <ReadIssues
+              issues={source.issues?.filter((issue) => issue !== source.error)}
+            />
+          </div>
+        </div>
       )}
     </article>
   );
@@ -282,11 +313,18 @@ export function Sources({
   const target = params.get("location");
   const pending = data.pending;
   const [connecting, setConnecting] = useState<ContextProvider | null>(null);
+  const [trackChanges, setTrackChanges] = useState(false);
   const auth = useMutation();
   const ready = (provider: ContextProvider) =>
     data.canConnect && data.providers?.includes(provider);
-  function authorize(provider: ContextProvider) {
-    if (!ready(provider) || auth.pending || actions.pending) return;
+  function authorize(provider: ContextProvider, drive: boolean) {
+    if (
+      !ready(provider) ||
+      auth.pending ||
+      actions.pending ||
+      (pending && pending !== provider)
+    )
+      return;
     if (pending === provider)
       return navigate(
         { connect: provider, connectionFailed: "", cancelled: "" },
@@ -297,7 +335,9 @@ export function Sources({
       const response = await send(
         actions.path + "/authorize/" + provider,
         "POST",
-        {},
+        provider === "google-docs" && data.driveAvailable && drive
+          ? { drive: true }
+          : {},
         {
           CONTEXT_UNAVAILABLE:
             "This connection is unavailable. Check the provider configuration and retry.",
@@ -392,11 +432,36 @@ export function Sources({
                   </span>
                   {providerNames[provider]}
                 </h3>
-                <p className="mb-2 flex-1 text-[13px] text-muted-foreground">
+                <p className="flex-1 text-[13px] leading-relaxed text-muted-foreground">
                   {permissions[provider].description}
                 </p>
+                {provider === "google-docs" &&
+                  data.driveAvailable &&
+                  ready(provider) &&
+                  !pending && (
+                    <div className="grid gap-1.5 rounded-md bg-muted/40 p-2.5">
+                      <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
+                        <Checkbox
+                          checked={trackChanges}
+                          aria-label="Track Drive changes"
+                          onCheckedChange={setTrackChanges}
+                          disabled={auth.pending || actions.pending}
+                          aria-describedby="drive-scope"
+                        />
+                        Track Drive changes
+                      </Label>
+                      <p
+                        id="drive-scope"
+                        className="text-xs leading-relaxed text-muted-foreground"
+                      >
+                        Requires separate read access to Drive file metadata.
+                        Only selected Docs are imported.
+                      </p>
+                    </div>
+                  )}
                 <Button
                   size="sm"
+                  className="mt-2"
                   variant="outline"
                   aria-label={"Connect " + providerNames[provider]}
                   disabled={
@@ -405,7 +470,7 @@ export function Sources({
                     actions.pending ||
                     !!(pending && pending !== provider)
                   }
-                  onClick={() => authorize(provider)}
+                  onClick={() => authorize(provider, trackChanges)}
                 >
                   {!ready(provider) ? (
                     "Setup required"
@@ -451,6 +516,7 @@ export function Sources({
               project={project}
               account={account}
               provider={pending}
+              drive={!!data.drive}
               actions={actions}
               reconnect={external.flatMap((s) =>
                 s.provider === pending && s.status === "reconnect" && s.url
@@ -472,8 +538,9 @@ export function Sources({
                 key={s.id}
                 actions={actions}
                 authorize={
-                  ready(contextProvider.parse(s.provider))
-                    ? authorize
+                  ready(contextProvider.parse(s.provider)) &&
+                  (!pending || pending === s.provider)
+                    ? (provider) => authorize(provider, false)
                     : undefined
                 }
               />

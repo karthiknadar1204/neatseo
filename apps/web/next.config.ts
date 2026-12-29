@@ -5,6 +5,7 @@ const { API_ORIGIN } = readWebConfig(process.env);
 
 const config: NextConfig = {
   devIndicators: false,
+  experimental: { proxyTimeout: 115_000 },
   logging: {
     incomingRequests: {
       ignore: [

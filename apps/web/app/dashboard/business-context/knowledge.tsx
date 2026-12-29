@@ -18,6 +18,7 @@ import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useRef } from "react";
 import { articleHref } from "@/app/routes";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import {
@@ -109,6 +110,21 @@ function uniqueOptions(values: (string | null)[]) {
   );
 }
 
+const stageNames = {
+  proposal: "Proposal",
+  plan: "Planned",
+  beta: "Beta access",
+  release: "Public release",
+  discussion: "Discussion",
+} satisfies Record<NonNullable<ContextEvidence["stage"]>, string>;
+
+function sourceDetail(item: ContextEvidence) {
+  if (item.structure) return item.structure.replaceAll("_", " ");
+  if (item.provider === "notion") return "Comment";
+  if (item.provider === "slack") return "Message";
+  return item.location;
+}
+
 function FactRows({
   facts,
   review,
@@ -121,6 +137,11 @@ function FactRows({
       {facts.map((f) => {
         const origins = [
           ...new Set(f.evidence.map((e) => providerNames[e.provider])),
+        ];
+        const stages = [
+          ...new Set(
+            f.evidence.flatMap((e) => (e.stage ? [stageNames[e.stage]] : [])),
+          ),
         ];
         return (
           <Button
@@ -138,6 +159,7 @@ function FactRows({
                   f.product,
                   f.market,
                   f.language,
+                  ...stages,
                 ]
                   .filter(Boolean)
                   .join(" · ")}
@@ -188,6 +210,10 @@ export function Knowledge({ data }: { data: BusinessContext }) {
           e.title,
           e.text,
           e.author,
+          sourceDetail(e),
+          ...(e.headingPath ?? []),
+          ...(e.links ?? []).map((link) => link.text),
+          e.stage && stageNames[e.stage],
           providerNames[e.provider],
         ]),
       ].some((v) => v?.toLowerCase().includes(query))
@@ -307,20 +333,44 @@ function Evidence({ items }: { items: ContextEvidence[] }) {
           key={e.id}
           className="grid min-w-0 gap-2 rounded-lg bg-muted/50 p-4"
         >
-          <div>
-            <div className="text-xs text-muted-foreground">
-              {providerNames[e.provider]} · {e.location}
+          <div className="min-w-0">
+            <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
+              <span title={e.location}>
+                {providerNames[e.provider]} · {sourceDetail(e)}
+              </span>
+              {e.stage && (
+                <Badge variant="outline">{stageNames[e.stage]}</Badge>
+              )}
             </div>
             <h3 className="mt-1">
               <OriginLink url={e.url}>{e.title}</OriginLink>
             </h3>
+            {!!e.headingPath?.length && (
+              <p className="mt-1 text-xs leading-relaxed text-muted-foreground">
+                {e.headingPath.join(" › ")}
+              </p>
+            )}
           </div>
           <blockquote className="border-l-2 border-primary/60 pl-3 leading-relaxed whitespace-pre-wrap">
             {e.text}
           </blockquote>
+          {!!e.links?.length && (
+            <ul
+              className="grid gap-1 text-xs text-primary"
+              aria-label="Links in this passage"
+            >
+              {e.links.map((link, i) => (
+                <li key={i}>
+                  <OriginLink url={link.url}>
+                    {link.text || link.url}
+                  </OriginLink>
+                </li>
+              ))}
+            </ul>
+          )}
           <p className="text-xs leading-relaxed text-muted-foreground">
             {[
-              e.author,
+              e.provider !== "slack" && e.provider !== "notion" && e.author,
               e.modifiedAt && "Updated " + stamp(e.modifiedAt),
               "Imported " + stamp(e.importedAt),
             ]
@@ -434,6 +484,12 @@ export function EvidenceDrawer({
               {isFeedback(f) && (
                 <p className="text-muted-foreground">
                   This comment is read-only. Open the original page to respond.
+                </p>
+              )}
+              {f.evidence.some((item) => item.stage) && (
+                <p className="text-muted-foreground">
+                  Slack labels describe the message. Check the full thread for
+                  limits on availability before approving a claim.
                 </p>
               )}
               {f.kind === "example" && (

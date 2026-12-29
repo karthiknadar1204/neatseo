@@ -138,7 +138,7 @@ export function BusinessContextPage({
         CONTEXT_CHANGED:
           "This selection changed. Reload the context and review the latest version.",
         CONTEXT_PREVIEW_EXPIRED:
-          "This preview expired. Preview the selection again.",
+          "This connection expired. Cancel and connect again.",
         CONTEXT_UNAVAILABLE:
           "This source is unavailable. Check its access and try again.",
       });

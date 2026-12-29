@@ -3,11 +3,13 @@ import type {
   ContextPreviewRequest,
   ContextProvider,
 } from "@repo/contracts";
-import { ArrowLeft, LockKeyhole, ScanEye } from "lucide-react";
+import { ArrowLeft, CircleAlert, LockKeyhole, ScanEye } from "lucide-react";
 import { useState, type FormEvent } from "react";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
+import { Skeleton } from "@/components/ui/skeleton";
 import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "../modal";
 import { useMutation } from "../mutation";
@@ -15,24 +17,62 @@ import { type ContextActions, providerNames } from "./shared";
 
 export const permissions = {
   slack: {
-    location: "Thread",
-    description: "Selected public channel threads",
+    location: "Channel or thread",
+    description: "Read a public channel or a single thread with its replies.",
     access:
-      "Copy each thread link from a public channel this connection can read. Direct messages and private channels are excluded.",
+      "A channel link includes its accessible history and replies. To read just one discussion, paste its thread link. Private channels and direct messages are excluded.",
   },
   notion: {
-    location: "Page",
-    description: "Read page content and comments",
+    location: "Page or database",
+    description: "Read shared pages and keep comments separate as feedback.",
     access:
-      "Enable Read content and Read comments for the pages you share. Comments appear as feedback. Neatseo cannot post replies or edit pages.",
+      "Share the selected pages with Read content and Read comments enabled. Open comments and replies appear in Knowledge under Feedback. Neatseo cannot edit pages or post replies.",
   },
   "google-docs": {
     location: "Document",
-    description: "Individual documents from Drive",
+    description: "Read accepted text in selected documents across all tabs.",
     access:
-      "Paste links to documents this account can read. This connection is separate from Google sign-in and Analytics.",
+      "Paste Google Docs links only. Neatseo reads all tabs, excluding comments and pending suggestions. This permission is separate from Google sign-in and Analytics.",
   },
 };
+
+export function ReadIssues({
+  issues,
+  retryAfter,
+}: {
+  issues?: string[];
+  retryAfter?: number;
+}) {
+  const [expanded, setExpanded] = useState(false);
+  if (!issues?.length && !retryAfter) return null;
+  return (
+    <div className="grid gap-1 text-xs leading-relaxed text-muted-foreground">
+      {(expanded ? issues : issues?.slice(0, 3))?.map((issue, i) => (
+        <p key={i}>{issue}</p>
+      ))}
+      {issues && issues.length > 3 && (
+        <Button
+          type="button"
+          size="sm"
+          variant="link"
+          className="justify-self-start px-0"
+          aria-expanded={expanded}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded
+            ? "Show fewer issues"
+            : "Show all " + issues.length + " issues"}
+        </Button>
+      )}
+      {!!retryAfter && (
+        <p>
+          Wait at least {retryAfter} {retryAfter === 1 ? "second" : "seconds"}{" "}
+          before retrying.
+        </p>
+      )}
+    </div>
+  );
+}
 
 const errors = {
   invalid: "Check the link and try again.",
@@ -46,6 +86,7 @@ export function Connect({
   project,
   account,
   provider,
+  drive,
   reconnect,
   actions,
   close,
@@ -53,6 +94,7 @@ export function Connect({
   project: string;
   account: string;
   provider: ContextProvider;
+  drive: boolean;
   reconnect: { url: string; title: string }[];
   actions: ContextActions;
   close: () => void;
@@ -61,9 +103,14 @@ export function Connect({
   const [selected, setSelected] = useState<string[]>([]);
   const [validation, setValidation] = useState("");
   const [locations, setLocations] = useState("");
+  const [descendants, setDescendants] = useState(false);
+  const scope =
+    provider === "notion" && descendants ? { descendants: true } : {};
   const check = useMutation();
   const { location, access } = permissions[provider];
   const pending = check.pending || actions.pending;
+  const available =
+    preview?.items.filter((item) => item.status === "ok").length ?? 0;
   const items =
     preview?.items.flatMap((item) =>
       item.status === "ok" && selected.includes(item.url)
@@ -88,10 +135,12 @@ export function Connect({
       return setValidation("Enter between one and ten links, one per line.");
     if (urls.some((url) => url.length > 2048 || !/^https:\/\/\S+$/i.test(url)))
       return setValidation("Enter a separate HTTPS link on each line.");
-    const request: ContextPreviewRequest = { provider, urls };
+    const request: ContextPreviewRequest = { provider, urls, ...scope };
     check.run(async (send) => {
       const response = await send(actions.path + "/preview", "POST", request, {
         CONTEXT_UNAVAILABLE: "This provider is unavailable. Try again later.",
+        CONTEXT_PREVIEW_EXPIRED:
+          "The connection expired. Cancel and connect again.",
       });
       const result: ContextPreview = await response.json();
       setSelected([]);
@@ -109,10 +158,10 @@ export function Connect({
       close={cancel}
       title={"Connect " + providerNames[provider]}
     >
-      <div className="grid gap-5 text-sm">
+      <div className="grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere">
         <dl className="grid min-w-0 gap-3 rounded-lg bg-muted/50 p-3 sm:grid-cols-2">
           <div>
-            <dt className="text-xs text-muted-foreground">Signed in as</dt>
+            <dt className="text-xs text-muted-foreground">Neatseo account</dt>
             <dd>{account}</dd>
           </div>
           <div>
@@ -122,21 +171,47 @@ export function Connect({
             <dd>{project}</dd>
           </div>
         </dl>
+        {provider === "google-docs" && (
+          <p className="text-xs text-muted-foreground">
+            {drive
+              ? "Drive change tracking is on. Neatseo checks changes against your selected document IDs."
+              : "Neatseo checks each selected document daily without Drive change tracking."}
+          </p>
+        )}
         {preview ? (
           <>
             <div>
-              <h2>Choose what to import</h2>
+              <h2>
+                {available
+                  ? "Choose what to import"
+                  : "No links ready to import"}
+              </h2>
               <p className="mt-1 text-muted-foreground">
-                Only checked locations will be saved. Confirm the account and
-                sample for each one.
+                {available
+                  ? "Confirm the account and sample for each link. Only checked locations will be saved."
+                  : "Check the issues below, then edit your selection to try again."}
               </p>
+              <p
+                className="mt-2 text-xs text-muted-foreground"
+                aria-live="polite"
+              >
+                {selected.length} selected · {available} available ·{" "}
+                {preview.items.length - available} unavailable
+              </p>
+              {provider === "notion" && (
+                <Badge variant="secondary" className="mt-2">
+                  {descendants
+                    ? "Includes child pages and database entries"
+                    : "Selected pages only"}
+                </Badge>
+              )}
             </div>
             <div className="grid gap-3">
               {preview.items.map((item, i) =>
                 item.status === "ok" ? (
                   <label
                     key={item.url + i}
-                    className="flex cursor-pointer items-start gap-3 rounded-lg border p-4 has-data-checked:border-primary"
+                    className="flex min-w-0 cursor-pointer items-start gap-3 rounded-lg border p-4 transition-colors has-data-checked:border-primary has-data-checked:bg-primary/5"
                   >
                     <Checkbox
                       aria-label={"Import " + item.title}
@@ -159,17 +234,37 @@ export function Connect({
                       <span className="block text-xs text-muted-foreground">
                         {item.url}
                       </span>
+                      <span className="mt-2 flex flex-wrap gap-1.5 text-xs">
+                        <Badge variant="secondary">
+                          {item.count}{" "}
+                          {item.count === 1 ? "passage" : "passages"}
+                        </Badge>
+                        {item.feedback > 0 && (
+                          <Badge variant="outline">
+                            Includes {item.feedback}{" "}
+                            {item.feedback === 1 ? "comment" : "comments"}
+                          </Badge>
+                        )}
+                      </span>
                       <span className="mt-2 block whitespace-pre-wrap">
                         {item.sample || "No text in the preview."}
                       </span>
                     </span>
                   </label>
                 ) : (
-                  <div key={item.url + i} className="rounded-lg border p-4">
-                    <p className="text-chart-4">{errors[item.status]}</p>
-                    <p className="mt-1 text-xs text-muted-foreground">
-                      {item.url}
+                  <div
+                    key={item.url + i}
+                    className="grid min-w-0 gap-2 rounded-lg border p-4"
+                  >
+                    <p className="flex items-start gap-2 text-chart-4">
+                      <CircleAlert className="mt-0.5 size-4 shrink-0" />
+                      {errors[item.status]}
                     </p>
+                    <p className="text-xs text-muted-foreground">{item.url}</p>
+                    <ReadIssues
+                      issues={item.issues}
+                      retryAfter={item.retryAfter}
+                    />
                   </div>
                 ),
               )}
@@ -221,20 +316,50 @@ export function Connect({
                 aria-describedby="source-limit"
               />
               <p id="source-limit" className="text-xs text-muted-foreground">
-                Up to 10 links. Preview reads these locations without saving
-                their content. Composio usage applies to previews and daily
-                syncs.
+                Up to 10 links. Composio usage applies to previews and syncs.
               </p>
             </div>
+            {provider === "notion" && (
+              <div className="grid gap-2 rounded-lg border p-3">
+                <Label className="cursor-pointer items-start gap-2.5 leading-snug">
+                  <Checkbox
+                    checked={descendants}
+                    aria-label="Include child pages and database entries"
+                    className="mt-0.5"
+                    disabled={pending}
+                    aria-describedby="descendants-scope"
+                    onCheckedChange={setDescendants}
+                  />
+                  Include child pages and database entries
+                </Label>
+                <p
+                  id="descendants-scope"
+                  className="pl-6 text-xs leading-relaxed text-muted-foreground"
+                >
+                  This applies to every link above, including accessible pages
+                  added later. Leave it off for individual pages. Database links
+                  require this option.
+                </p>
+              </div>
+            )}
+            {check.pending && (
+              <div className="grid gap-2 rounded-lg border p-3" role="status">
+                <p className="text-xs text-muted-foreground">
+                  Checking access and reading the selected links…
+                </p>
+                <Skeleton className="h-4 w-3/5" />
+                <Skeleton className="h-3 w-full" />
+                <Skeleton className="h-3 w-4/5" />
+              </div>
+            )}
           </form>
         )}
         <div className="flex items-start gap-2 rounded-lg bg-primary/5 p-3 text-[13px] leading-relaxed">
           <LockKeyhole className="mt-0.5 size-4 shrink-0 text-primary" />
           <p>
-            After confirmation, Neatseo saves the selected text, author, dates
-            and source links for sync. Composio manages account access. Only the
-            owner can view private material. Nothing goes to an AI model or a
-            public page.
+            Only the project owner can see private sources. Confirming saves
+            selected text, links and available author and date information.
+            Composio manages read access. No AI calls or publishing.
           </p>
         </div>
         {error && (
@@ -242,7 +367,7 @@ export function Connect({
             {error}
           </p>
         )}
-        <div className="flex flex-wrap items-center justify-end gap-2">
+        <div className="sticky bottom-0 flex flex-wrap items-center justify-end gap-2 border-t bg-card py-3">
           {preview && (
             <Button
               variant="ghost"
@@ -264,7 +389,10 @@ export function Connect({
             <Button
               disabled={pending || !items.length}
               onClick={() =>
-                actions.submit({ action: "connect", provider, items }, close)
+                actions.submit(
+                  { action: "connect", provider, items, ...scope },
+                  close,
+                )
               }
             >
               {pending ? "Importing…" : "Confirm import"}
