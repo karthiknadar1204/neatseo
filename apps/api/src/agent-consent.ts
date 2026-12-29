@@ -1,0 +1,97 @@
+import {
+  agentStore,
+  workspaceService,
+  WorkspaceError,
+  type Database,
+} from "@repo/db";
+import { type CurrentUser } from "@repo/contracts";
+import { Hono } from "hono";
+import { bodyLimit } from "hono/body-limit";
+import { z } from "zod";
+import { agentScopes } from "./agent-oauth";
+import type { Identity } from "./google-routes";
+import { json } from "./validation";
+
+const project = z.strictObject({ workspaceId: z.uuid(), projectId: z.uuid() });
+const decision = z.strictObject({
+  request: z.uuid(),
+  allow: z.boolean(),
+  workspaceId: z.uuid().nullable(),
+  projectId: z.uuid().nullable(),
+  scopes: z.array(z.enum(agentScopes)).max(agentScopes.length),
+});
+async function ownedProjects(database: Database, actor: CurrentUser) {
+  const service = workspaceService(database, actor);
+  const owned = (await service.listWorkspaces()).filter(
+    (w) => w.role === "owner",
+  );
+  return (
+    await Promise.all(
+      owned.map(async (w) =>
+        (await service.listProjects(w.id)).map((p) => ({
+          workspaceId: w.id,
+          workspaceName: w.name,
+          projectId: p.id,
+          projectName: p.company || p.name,
+        })),
+      ),
+    )
+  ).flat();
+}
+export function agentConsent(database: Database) {
+  const routes = new Hono<{ Variables: Identity }>();
+  const store = agentStore(database);
+  routes.use(
+    bodyLimit({
+      maxSize: 4096,
+      onError: (c) => c.json({ code: "PAYLOAD_TOO_LARGE" }, 413),
+    }),
+  );
+  routes.onError((error, c) => {
+    if (error instanceof WorkspaceError)
+      return c.json({ code: error.code }, error.status);
+    if (error instanceof z.ZodError)
+      return c.json({ code: "INVALID_INPUT" }, 400);
+    throw error;
+  });
+  routes.get("/", async (c) =>
+    c.json(await store.settings(c.var.actor, project.parse(c.req.query()))),
+  );
+  routes.get("/history", async (c) => {
+    const { before, ...scope } = project
+      .extend({ before: z.uuid() })
+      .parse(c.req.query());
+    return c.json(
+      await store.history(c.var.actor, scope, { before, limit: 30 }),
+    );
+  });
+  routes.post("/revoke", json(project.extend({ id: z.uuid() })), async (c) => {
+    const data = c.req.valid("json");
+    return c.json(await store.revoke(c.var.actor, data, data.id));
+  });
+  routes.get("/consent", async (c) => {
+    const id = z.uuid().parse(c.req.query("request"));
+    const actor = c.var.actor;
+    const pending = await store.consent(id);
+    if (!pending) throw new WorkspaceError(404, "NOT_FOUND");
+    const { resource, scopes, redirectUri } = pending.request;
+    return c.json({
+      kind: "access",
+      clientName: pending.clientName,
+      resource,
+      scopes,
+      redirectUri,
+      projects: await ownedProjects(database, actor),
+    });
+  });
+  routes.post("/consent", json(decision), async (c) => {
+    const actor = c.var.actor;
+    const { request, workspaceId, projectId, scopes, allow } =
+      c.req.valid("json");
+    const selection = allow
+      ? { ...project.parse({ workspaceId, projectId }), scopes }
+      : null;
+    return c.json(await store.decide(actor, request, selection));
+  });
+  return routes;
+}
