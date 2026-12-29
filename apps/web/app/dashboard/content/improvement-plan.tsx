@@ -19,16 +19,30 @@ export function ImprovementPlan({ item }: { item: Improvement }) {
   return (
     <div className="grid min-w-0 gap-5 text-sm wrap-anywhere">
       <section className="grid justify-items-start gap-2">
-        <Badge variant="secondary">{improvements[item.kind]}</Badge>
+        <Badge variant="secondary">
+          {item.contextCorrection
+            ? "Check business facts"
+            : improvements[item.kind]}
+        </Badge>
         <p>{item.reason}</p>
         <Reference url={item.url}>{item.url}</Reference>
         {item.keyword && (
           <p className="text-muted-foreground">Search term · {item.keyword}</p>
         )}
       </section>
+      {!!item.contextSections?.length && (
+        <section className="grid gap-2 rounded-lg border bg-muted/30 p-4">
+          <h3>Affected sections</h3>
+          <ul className="grid list-disc gap-1.5 pl-4">
+            {item.contextSections.map((section) => (
+              <li key={section}>{section}</li>
+            ))}
+          </ul>
+        </section>
+      )}
       {item.evidence.length > 0 && (
         <section className="grid gap-2 border-t pt-4">
-          <h3>Evidence</h3>
+          <h3>{item.contextCorrection ? "Source changes" : "Evidence"}</h3>
           <ul className="grid list-disc gap-1.5 pl-4 text-muted-foreground">
             {item.evidence.map((line, index) => (
               <li key={index}>{line}</li>

@@ -85,7 +85,15 @@ export async function contentState(
       const reason =
         plan && row.verification?.automatic && !config.improvements
           ? "Automatic edits to existing pages are turned off."
-          : plan && !(await revalidateImprovement(tx, scope, now, row.id, plan))
+          : plan &&
+              !(await revalidateImprovement(
+                tx,
+                scope,
+                now,
+                row.id,
+                plan,
+                row.verification?.citation,
+              ))
             ? "The page or its evidence changed. Reassess the update."
             : preflight(row, input.profile, { ...input.history, pages });
       if (reason) checks.set(row.id, reason);

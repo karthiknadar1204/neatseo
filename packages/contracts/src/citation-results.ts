@@ -37,6 +37,10 @@ export type CitationRelease = {
   at: string;
   created: boolean;
   rolledBack: boolean;
+  changedUrls?: string[];
+  previousCommit?: string;
+  revision?: number;
+  rollback?: { at: string; commit: string | null };
 };
 
 export type CitationObservation = CitationAnswer & {

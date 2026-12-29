@@ -4,6 +4,8 @@ import { questionKind } from "./library";
 import type { Metrics, ReportRecord, Trend } from "./reports";
 import { resourceId } from "./workspaces";
 import type { SourceReport } from "./source-report";
+import type { CitationDiagnosis } from "./citation-diagnosis";
+import type { CitationResults, CitationRelease } from "./citation-results";
 
 export const visibilityQuery = z.strictObject({
   days: z.optional(z.enum(["7", "30", "90"])),
@@ -17,7 +19,8 @@ export type VisibilityQuery = z.infer<typeof visibilityQuery>;
 export const visibilityDecision = z.strictObject({
   query: visibilityQuery,
   id: resourceId,
-  action: z.enum(["queue", "dismiss"]),
+  action: z.enum(["queue", "dismiss", "monitor", "analyze"]),
+  version: z.optional(resourceId),
 });
 export type VisibilityDecision = z.infer<typeof visibilityDecision>;
 export type VisibilitySample = Pick<
@@ -57,7 +60,37 @@ export type VisibilitySample = Pick<
   competitors: { name: string; occurrences: number }[];
   pages: { url: string; domain: string; owner: string | null }[];
 };
+export type CitationBrief = {
+  id: string;
+  version: string;
+  question: string;
+  checks: string[];
+  diagnosis: CitationDiagnosis;
+};
 export type VisibilityGap = {
+  version: string;
+  signals: ("mention" | "citation" | "wrong-page")[];
+  competitors: string[];
+  samples: VisibilitySample[];
+  diagnosis?: CitationDiagnosis;
+  results?: CitationResults;
+  release?: CitationRelease & { commit: string | null };
+  articleId?: string;
+  ideaId?: string;
+  pullRequestUrl?: string;
+  publishing?: "manual" | "request" | "merge";
+  stage:
+    | "waiting"
+    | "analyzing"
+    | "review"
+    | "monitoring"
+    | "dismissed"
+    | "approved"
+    | "published"
+    | "stale";
+  blocked: string | null;
+  eligibleAt: string | null;
+  estimate: string | null;
   id: string;
   question: string;
   action: "New article" | "Page update" | "Internal link" | "No action";

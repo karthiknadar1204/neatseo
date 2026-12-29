@@ -133,7 +133,7 @@ function Board({
   write,
   data,
   base,
-  path,
+  path: projectPath,
   pending,
   error,
   clear,
@@ -160,6 +160,7 @@ function Board({
   refresh: () => void;
 }) {
   const { items, schedule, counts, canManage } = data;
+  const path = projectPath + "/content";
   const router = useRouter();
   const params = useSearchParams();
   const queue = usePathname() === "/queue";
@@ -830,8 +831,9 @@ function Board({
       )}
       {tab === "improvements" && (
         <Improvements
-          key={version}
-          path={path + "/improvements"}
+          key={version + ":" + params.get("target")}
+          path={projectPath}
+          base={base}
           canManage={canManage}
           automatic={schedule.enabled && !schedule.paused}
           publishing={writing?.publishing?.mode}
@@ -958,18 +960,19 @@ export function Content({
       <ArticlePage
         key={article}
         id={article}
-        path={path + "/articles"}
+        path={path + "/content/articles"}
         base={base}
         editable={owner}
         errors={errors}
       />
     );
   if (pathname === "/articles" && section === "templates")
-    return <Templates path={path + "/templates"} base={base} />;
+    return <Templates path={path + "/content/templates"} base={base} />;
   return <ContentWorkspace path={path} base={base} project={project} />;
 }
 
-function ContentWorkspace({ path, base, project }: Props) {
+function ContentWorkspace({ path: projectPath, base, project }: Props) {
+  const path = projectPath + "/content";
   const tab = contentTab(usePathname(), useSearchParams().get("section"));
   const heading = headings[tab].toLowerCase();
   const [data, setData] = useState<ContentDashboard | null>();
@@ -1134,7 +1137,7 @@ function ContentWorkspace({ path, base, project }: Props) {
               refresh();
             })
           }
-          path={path}
+          path={projectPath}
           base={base}
           data={data}
           refresh={refresh}

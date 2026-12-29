@@ -1,7 +1,12 @@
 import { randomUUID } from "node:crypto";
+import { readCitationPage } from "worker/article-evidence-fetch";
+import { renderEvidence } from "./site-preview";
 import { resourceId } from "@repo/contracts";
 import {
   discoverVisibility,
+  citationProjects,
+  prepareCitations,
+  runCitationStep,
   dueQuestionDiscovery,
   WorkspaceError,
   type Database,
@@ -76,5 +81,65 @@ export function visibilityWorkflows(
       });
     },
   );
-  return [scan, refresh];
+  const citation = "neatseo/visibility.citation";
+  const review = client.createFunction(
+    {
+      id: "citation-opportunities",
+      triggers: [
+        { cron: "* * * * *" },
+        { event: "neatseo/visibility.analyzed" },
+      ],
+      concurrency: 1,
+      retries: 2,
+    },
+    async ({ step }) => {
+      const due = await step.run("settled-answers", async () =>
+        (await citationProjects(database, null)).map((r) => r.projectId),
+      );
+      if (due.length)
+        await step.sendEvent(
+          "scan-projects",
+          due.map((projectId) => ({ name: citation, data: { projectId } })),
+        );
+    },
+  );
+  const compare = client.createFunction(
+    {
+      id: "compare-cited-pages",
+      triggers: [{ event: citation }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ event, step }) => {
+      const projectId = resourceId.parse(event.data.projectId);
+      const work = await step.run("match-runs", async () => {
+        const [owner] = await citationProjects(database, projectId);
+        if (!owner) return null;
+        return {
+          owner,
+          versions: await prepareCitations(database, owner, vault),
+        };
+      });
+      if (!work) return;
+      const read = (url: string, language: string) =>
+        readCitationPage(url, language, renderEvidence);
+      for (const version of work.versions) {
+        const ready = await step.run("read-" + version, () =>
+          runCitationStep(database, work.owner, vault, version, "read", read),
+        );
+        if (ready)
+          await step.run("compare-" + version, () =>
+            runCitationStep(
+              database,
+              work.owner,
+              vault,
+              version,
+              "compare",
+              read,
+            ),
+          );
+      }
+    },
+  );
+  return [scan, refresh, review, compare];
 }

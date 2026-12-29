@@ -223,6 +223,7 @@ export function reportService(
   actor: CurrentUser,
   workspaceId: string,
   projectId: string,
+  vault?: string,
 ) {
   const library = libraryService(database, actor, workspaceId, projectId);
   const scope: ProviderScope = { workspaceId, projectId };
@@ -280,15 +281,9 @@ export function reportService(
     );
   }
   function decide(input: VisibilityDecision) {
-    return access("spend", async (tx, profile) => {
-      const { gaps } = await visibilityData(
-        tx,
-        scope,
-        profile.timeZone,
-        input.query,
-      );
-      return decideVisibility(tx, scope, actor, gaps, input);
-    });
+    return access("spend", (tx) =>
+      decideVisibility(tx, scope, actor, input, vault),
+    );
   }
   function get(id: string) {
     return access("reports.read", (tx) => saved(tx, id));

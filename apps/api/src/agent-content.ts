@@ -20,6 +20,7 @@ import {
   githubArticleCommand,
   researchSchedule,
   queueImprovement,
+  visibilityDecision,
   contentCommand,
   discoveryCommand,
 } from "@repo/contracts";
@@ -30,6 +31,7 @@ import {
   submitArticle,
   setupService,
   contentService,
+  reportService,
   researchService,
   WorkspaceError,
 } from "@repo/db";
@@ -308,13 +310,76 @@ export const contentOperations = [
     },
   ),
   operation(
+    "get_citation_gaps",
+    "Read repeated buyer questions, cited passages, proposed edits and release results. Supply id to inspect one gap.",
+    z.strictObject({ ...page.shape, id: z.uuid().optional() }),
+    "read",
+    async (c, args) => {
+      const { gaps } = await content(c).improvements();
+      if (args.id) {
+        const gap = gaps.find((g) => g.id === args.id);
+        if (!gap) throw new WorkspaceError(404, "NOT_FOUND");
+        return gap;
+      }
+      return slice(
+        gaps.map(
+          ({
+            id,
+            version,
+            question,
+            stage,
+            action,
+            url,
+            reason,
+            blocked,
+            estimate,
+            ideaId,
+            articleId,
+          }) => ({
+            id,
+            version,
+            question,
+            stage,
+            action,
+            url,
+            reason,
+            blocked,
+            estimate,
+            ideaId,
+            articleId,
+          }),
+        ),
+        args,
+      );
+    },
+  ),
+  mutation(
+    "decide_citation_gap",
+    "Confirm a specific version from get_citation_gaps. Analyze may use model credits. Queue approves only the proposed action under existing writing and release permissions. Dismiss or monitor never starts writing.",
+    z.strictObject({
+      id: z.uuid(),
+      version: z.uuid(),
+      action: z.enum(visibilityDecision.shape.action.options),
+      confirm: z.literal(true),
+    }),
+    "automation",
+    (c, { id, version, action }) =>
+      reportService(
+        c.database,
+        c.actor,
+        c.workspaceId,
+        c.projectId,
+        c.vaultKey,
+      ).decide({ id, version, action, query: {} }),
+  ),
+  operation(
     "get_improvements",
     "Read evidence and eligibility for updates to existing pages. Use the current id and fingerprint with queue_improvement.",
     page,
     "read",
     async (c, args) => {
-      const { items, ...summary } = await content(c).improvements();
-      return { ...summary, ...slice(items, args) };
+      const { items, gaps, ...summary } = await content(c).improvements();
+      return { ...summary, citationGaps: gaps.length, ...slice(items, args) };
     },
   ),
   mutation(

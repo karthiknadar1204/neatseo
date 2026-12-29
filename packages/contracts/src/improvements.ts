@@ -1,4 +1,7 @@
 export type Improvement = {
+  linkOnly?: boolean;
+  focused?: boolean;
+  originalDigest?: string;
   matchedTopic?: boolean;
   id: string;
   contextCorrection?: boolean;
@@ -17,6 +20,7 @@ export type Improvement = {
 };
 
 export type ImprovementReport = {
+  gaps?: import("./ai-visibility").VisibilityGap[];
   scannedAt: string | null;
   pages: number;
   articles: number;

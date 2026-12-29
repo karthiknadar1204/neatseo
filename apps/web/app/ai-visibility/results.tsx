@@ -1,12 +1,9 @@
 import {
-  projectHref,
   type Metric,
   type VisibilityData,
-  type VisibilityQuery,
   type VisibilitySample,
 } from "@repo/contracts";
 import { ChevronRight } from "lucide-react";
-import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -19,7 +16,6 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
-import { useMutation } from "../dashboard/mutation";
 import { VisibilityChart } from "./visibility-chart";
 import { channelLabel } from "./channel";
 import { time } from "../dashboard/providers/format";
@@ -462,111 +458,6 @@ export function AnswerHistory({
           Show more answers
         </Button>
       )}
-    </section>
-  );
-}
-export function Decisions({
-  data,
-  path,
-  base,
-  query,
-  owner,
-  inspect,
-  reload,
-}: Props &
-  Inspect & {
-    path: string;
-    base: string;
-    query: VisibilityQuery;
-    owner: boolean;
-    reload: () => void;
-  }) {
-  const { run, error, pending } = useMutation();
-  const sources = new Map(
-    [...data.samples, ...(data.gapSamples ?? [])].map((s) => [s.checkId, s]),
-  );
-  const proposals = data.gaps.filter((g) => g.status !== "rejected");
-  if (!proposals.length) return null;
-  function decide(id: string, action: "queue" | "dismiss") {
-    run(async (send) => {
-      await send(path + "/reports/visibility/decisions", "POST", {
-        id,
-        action,
-        query,
-      });
-      reload();
-    });
-  }
-  return (
-    <section className="grid gap-3 text-sm">
-      <h2 className="text-base font-medium">Repeated gaps</h2>
-      <p className="text-muted-foreground">
-        Across channels. Each gap appeared in two separate runs on the same
-        channel.
-      </p>
-      {proposals.map((g) => (
-        <Card key={g.id} className="gap-3 p-4">
-          <h3 className="font-medium">
-            {g.action} · {g.question}
-            <span className="mt-1 block text-xs text-muted-foreground">
-              {sources.get(g.checks[0]!)?.assistant}
-            </span>
-          </h3>
-          <p className="text-muted-foreground">{g.reason}</p>
-          {g.url && (
-            <a
-              className="break-all underline"
-              href={g.url}
-              target="_blank"
-              rel="noreferrer"
-            >
-              {g.url}
-            </a>
-          )}
-          <div className="flex flex-wrap gap-2">
-            {g.checks.map((id, i) => (
-              <Button
-                key={id}
-                variant="outline"
-                size="sm"
-                onClick={() => inspect(sources.get(id)!)}
-              >
-                Answer {i + 1}
-              </Button>
-            ))}
-            {g.status ? (
-              <Link
-                className="self-center underline"
-                href={projectHref(base, "/queue")}
-              >
-                Queue · {g.status}
-              </Link>
-            ) : (
-              owner &&
-              g.action !== "No action" && (
-                <>
-                  <Button
-                    size="sm"
-                    disabled={pending}
-                    onClick={() => decide(g.id, "queue")}
-                  >
-                    Queue for review
-                  </Button>
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    disabled={pending}
-                    onClick={() => decide(g.id, "dismiss")}
-                  >
-                    Dismiss
-                  </Button>
-                </>
-              )
-            )}
-          </div>
-        </Card>
-      ))}
-      {error && <p role="alert">{error}</p>}
     </section>
   );
 }

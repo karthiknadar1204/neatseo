@@ -2,6 +2,7 @@ import { topicEvidence } from "./topic-evidence";
 import { readOverview, type OverviewServices } from "./content-overview";
 import { resumeReinspection } from "./publication-reinspection";
 import { readImprovements, existingPageUpdate } from "./improvements";
+import { visibilityGaps } from "./visibility-gaps";
 import { editorial } from "./setup-rules";
 import { researchSite } from "./research-site";
 import { continueHeld } from "./content-continuation";
@@ -359,7 +360,10 @@ export function contentService(
     });
   }
   const improvements = () =>
-    access("reports.read", (tx) => readImprovements(tx, scope, new Date()));
+    access("reports.read", async (tx) => ({
+      ...(await readImprovements(tx, scope, new Date())),
+      gaps: await visibilityGaps(tx, scope),
+    }));
   async function queueImprovement({
     id,
     fingerprint,

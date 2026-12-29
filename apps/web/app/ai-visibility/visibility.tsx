@@ -20,7 +20,8 @@ import { Planner } from "./planner";
 import { Choice } from "./planner-fields";
 import { SearchEvidence } from "./search-evidence";
 import { Evidence } from "./evidence";
-import { Summary, ChannelList, Results, Decisions } from "./results";
+import { Summary, ChannelList, Results } from "./results";
+import { CitationGaps } from "./citation-gaps";
 
 function channelOption(option: VisibilityData["options"][number]) {
   return {
@@ -87,7 +88,10 @@ export function Visibility({
     : (defaultGroup?.source ?? "selected");
   const samples = data.sourceSamples ?? data.samples;
   const active = data.channels.reduce((n, r) => n + r.pending, 0);
-  useRefresh(active > 0, 6000);
+  useRefresh(
+    active > 0 || data.gaps.some((g) => g.stage === "analyzing"),
+    6000,
+  );
   const reload = () => start(() => router.refresh());
   const { days = "30" } = query;
   const url = (params: VisibilityQuery, section: string) => {
@@ -329,13 +333,13 @@ export function Visibility({
         <>
           {current === "Overview" && <Summary data={data} />}
           {current === "Overview" && (
-            <Decisions
-              data={data}
+            <CitationGaps
+              key={JSON.stringify(query)}
+              gaps={data.gaps}
               path={path}
               base={base}
               query={{ ...selected, days }}
               owner={can(role, "spend")}
-              inspect={inspect}
               reload={reload}
             />
           )}

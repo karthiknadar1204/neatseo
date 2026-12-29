@@ -4,6 +4,12 @@ import { drizzle } from "drizzle-orm/node-postgres";
 import { connectRuntime, type Endpoint } from "./connection";
 import { apiBuilds } from "./schema";
 export * as authSchema from "./auth-schema";
+export { revalidateCitation } from "./citation-evidence";
+export {
+  citationProjects,
+  prepareCitations,
+  runCitationStep,
+} from "./citation-jobs";
 export { temporaryDatabaseError } from "./checkpoint";
 
 async function measure<T>(operation: string, query: PromiseLike<T>) {
@@ -214,7 +220,14 @@ export {
   type PublicationBuild,
 } from "./publication-jobs";
 export { discoveryService } from "./discovery-service";
-export {runDiscoveryJob,dueDiscoveryProjects} from "./discovery-jobs";
-export {businessContext,claimContext,dueContext,finishContext,resumeContext,signalContext} from "./business-context";
+export { runDiscoveryJob, dueDiscoveryProjects } from "./discovery-jobs";
+export {
+  businessContext,
+  claimContext,
+  dueContext,
+  finishContext,
+  resumeContext,
+  signalContext,
+} from "./business-context";
 export * from "./context-analysis";
 export { warmContextEncoder } from "./context-encoder";

@@ -29,12 +29,12 @@ function period(timeZone: string, days: number) {
   };
 }
 
-export async function visibilityData(
+export async function visibilityObservations(
   tx: Tx,
   scope: ProviderScope,
   timeZone: string,
   query: VisibilityQuery,
-): Promise<VisibilityData> {
+) {
   const window = period(timeZone, Number(query.days ?? 30));
   const samples = new Map<string, VisibilitySample>();
   const evidence = new Map<string, Parameters<typeof retainedSources>[0]>();
@@ -153,6 +153,21 @@ export async function visibilityData(
     query.sources ? window.from : undefined,
   );
   const all = sets.flatMap((d) => d.records).reverse();
+  return { window, samples, evidence, all };
+}
+
+export async function visibilityData(
+  tx: Tx,
+  scope: ProviderScope,
+  timeZone: string,
+  query: VisibilityQuery,
+): Promise<VisibilityData> {
+  const { window, samples, evidence, all } = await visibilityObservations(
+    tx,
+    scope,
+    timeZone,
+    query,
+  );
   const choices = new Map<string, VisibilityData["options"][number]>();
   for (const {
     target,

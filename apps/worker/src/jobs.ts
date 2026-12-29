@@ -195,7 +195,10 @@ export function createJobs(
         return checks.recover(job.id, job.lease, receipt);
       });
       if (saved)
-        await step.sendEvent("resume", { name: jobsRequested, data: {} });
+        await step.sendEvent("resume", [
+          { name: jobsRequested, data: {} },
+          { name: "neatseo/visibility.analyzed", data: {} },
+        ]);
     },
   );
   const check = client.createFunction(

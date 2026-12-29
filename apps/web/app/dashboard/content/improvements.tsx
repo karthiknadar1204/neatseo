@@ -10,6 +10,7 @@ import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
 import { Placeholder } from "@/app/dashboard/placeholders";
+import { CitationGaps } from "@/app/ai-visibility/citation-gaps";
 import { Modal } from "../modal";
 import { time } from "../providers/format";
 import { Confirm } from "./controls";
@@ -17,6 +18,7 @@ import { ImprovementPlan, improvements } from "./improvement-plan";
 
 type Props = {
   path: string;
+  base: string;
   canManage: boolean;
   automatic: boolean;
   publishing: PublishingSettings["mode"] | undefined;
@@ -29,6 +31,7 @@ type Props = {
 
 export default function Improvements({
   path,
+  base,
   canManage,
   automatic,
   publishing,
@@ -42,23 +45,37 @@ export default function Improvements({
   const [report, setReport] = useState<ImprovementReport | null>();
   const [selected, select] = useState<Improvement | null>(null);
   const [confirm, ask] = useState(false);
+  const [revision, update] = useState(0);
+  const reload = () => update((v) => v + 1);
   useEffect(() => {
     const controller = new AbortController();
     const { signal } = controller;
-    fetch(path, { signal, cache: "no-store", redirect: "error" })
+    fetch(path + "/content/improvements", {
+      signal,
+      cache: "no-store",
+      redirect: "error",
+    })
       .then(async (result) => {
         const data: ImprovementReport | null = result.ok
           ? await result.json()
           : null;
         if (signal.aborted) return;
         setReport(data);
-        select(data?.items.find((i) => i.url === target) ?? null);
+        if (!revision)
+          select(data?.items.find((i) => i.url === target) ?? null);
       })
       .catch(() => {
         if (!signal.aborted) setReport(null);
       });
     return () => controller.abort();
-  }, [path, target]);
+  }, [path, target, revision]);
+  useEffect(() => {
+    if (!report?.gaps?.some((g) => g.stage === "analyzing")) return;
+    const timer = setInterval(() => {
+      if (!document.hidden) update((v) => v + 1);
+    }, 6000);
+    return () => clearInterval(timer);
+  }, [report]);
   if (report === undefined)
     return <Placeholder shape="rows" label="Loading improvements" />;
   if (!report)
@@ -100,6 +117,16 @@ export default function Improvements({
           {scannedAt && " · Scanned " + time(scannedAt)}
         </p>
       </header>
+      {report.gaps && (
+        <CitationGaps
+          base={base}
+          path={path}
+          query={{}}
+          gaps={report.gaps}
+          owner={canManage}
+          reload={reload}
+        />
+      )}
       {target && !items.some((i) => i.url === target) && (
         <p
           role="status"
@@ -115,6 +142,9 @@ export default function Improvements({
             <li key={line}>{line}</li>
           ))}
         </ul>
+      )}
+      {!!report.gaps?.length && items.length > 0 && (
+        <h2 className="mt-3 text-base font-medium">Other page improvements</h2>
       )}
       {items.length ? (
         <Card className="min-w-0 py-0">
@@ -136,7 +166,9 @@ export default function Improvements({
                     <span className="flex flex-wrap items-center gap-2 text-[15px]">
                       {item.title}
                       <Badge variant="secondary">
-                        {improvements[item.kind]}
+                        {item.contextCorrection
+                          ? "Check business facts"
+                          : improvements[item.kind]}
                       </Badge>
                     </span>
                     {item.kind === "differentiate" &&
@@ -149,7 +181,9 @@ export default function Improvements({
                         </span>
                       )}
                     <span className="text-[13px] font-normal text-muted-foreground">
-                      {item.evidence[0] ?? item.reason}
+                      {item.contextCorrection
+                        ? item.reason
+                        : (item.evidence[0] ?? item.reason)}
                     </span>
                     {item.blocked && (
                       <span className="text-xs font-normal text-chart-4">
@@ -163,7 +197,7 @@ export default function Improvements({
             ))}
           </ol>
         </Card>
-      ) : (
+      ) : report.gaps?.length ? null : (
         <Card className="items-center gap-2 px-5 py-9 text-center">
           <h3>No improvements suggested</h3>
           <p className="max-w-md text-muted-foreground">

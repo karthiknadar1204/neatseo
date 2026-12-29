@@ -266,7 +266,7 @@ export async function WorkspacePage({
           article={article}
           project={selected}
           owner={workspace.role === "owner"}
-          path={path + "/content"}
+          path={path}
           base={base + "&project=" + selected.id}
         />
       );

@@ -3,6 +3,7 @@ import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import {
   contentKeyword,
+  type CitationBrief,
   type Improvement,
   type ImprovementReport,
 } from "@repo/contracts";
@@ -18,7 +19,7 @@ import {
 } from "./improvement-links";
 import { improvementSearch } from "./improvement-search";
 import { articleSearchTerm } from "./keyword-rules";
-import { binding, sourceFor } from "./native-plan";
+import { binding, sourceFor, canAddLinks } from "./native-plan";
 import type { ProviderScope } from "./provider-targets";
 import { matchesBlockedTopic, normalizeKeyword } from "./research-choices-math";
 import { researchSite } from "./research-site";
@@ -159,6 +160,7 @@ export async function existingPageUpdate(
   ideaId: string,
   keyword: string,
   url: string,
+  citation?: CitationBrief,
 ) {
   const report = await analyze(
     tx,
@@ -167,6 +169,7 @@ export async function existingPageUpdate(
     ideaId,
     normalizeKeyword(keyword),
     url,
+    citation,
   );
   return report.items.find((item) => item.url === url && item.matchedTopic);
 }
@@ -177,6 +180,7 @@ export async function revalidateImprovement(
   now: Date,
   ideaId: string,
   plan: Improvement,
+  citation?: CitationBrief,
 ): Promise<boolean> {
   const matchesPlan = (candidate: Improvement) =>
     !candidate.blocked &&
@@ -190,6 +194,7 @@ export async function revalidateImprovement(
       ideaId,
       plan.keyword,
       plan.url,
+      citation,
     );
     return !!update && matchesPlan(update);
   }
@@ -213,6 +218,7 @@ async function analyze(
   exclude: string | null,
   query: string | null,
   destination?: string,
+  citation?: CitationBrief,
 ): Promise<ImprovementReport> {
   const { site, current, stored } = await researchSite(tx, scope);
   const snapshot = current?.snapshot;
@@ -395,6 +401,8 @@ async function analyze(
     | "contextCorrection"
     | "matchedTopic"
     | "contextSections"
+    | "focused"
+    | "linkOnly"
   >;
   function add(target: Article, related: Article[], suggestion: Suggestion) {
     const affected = [target, ...related];
@@ -440,7 +448,44 @@ async function analyze(
     });
   }
   if (destination && query) {
-    const page = list.find((a) => a.page.url === destination);
+    const page = list.find((a) => pageKey(a.page.url) === pageKey(destination));
+    if (page && citation) {
+      const d = citation.diagnosis;
+      const link = d.links[0];
+      const source =
+        link && list.find((a) => pageKey(a.page.url) === pageKey(link.from));
+      if (d.url !== destination || !d.change || !d.omission) return report;
+      if (
+        d.outcome === "link" &&
+        (!canAddLinks(site) ||
+          !link ||
+          !source ||
+          source === page ||
+          link.from !== source.page.url ||
+          link.to !== page.page.url ||
+          !link.anchor ||
+          source.links.has(pageKey(page.page.url)) ||
+          d.links.length !== 1)
+      )
+        return report;
+      if (
+        d.outcome !== "link" &&
+        (d.outcome !== "update" || !d.section || d.links.length)
+      )
+        return report;
+      add(page, source ? [source] : [], {
+        kind: link ? "link" : "refresh",
+        matchedTopic: true,
+        ...(link ? { linkOnly: true } : { focused: true }),
+        keyword: query,
+        reason: d.change,
+        evidence: [citation.question, d.omission, ...d.proof],
+        links: d.links,
+      });
+      if (!report.slots && report.items[0])
+        report.items[0].blocked = "Finish a queued update first.";
+      return report;
+    }
     if (page)
       add(page, [], {
         kind: "refresh",

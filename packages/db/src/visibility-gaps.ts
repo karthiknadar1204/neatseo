@@ -1,207 +1,346 @@
-import { createHash } from "node:crypto";
 import {
   canonicalPage,
-  comparisonSettings,
+  type CitationBrief,
   type CurrentUser,
   type ReportRecord,
   type VisibilityDecision,
   type VisibilityGap,
   type VisibilitySample,
 } from "@repo/contracts";
+import { and, desc, inArray, sql } from "drizzle-orm";
+import { articleRuns } from "./article-schema";
+import { citationPairs } from "./citation-pairs";
+import { citationResults } from "./citation-results";
+import { analysisGrant, queueAnalysis, recentReviews } from "./citation-jobs";
+import {
+  combineReviews,
+  conflict,
+  publicGap,
+  readReviews,
+  reviewFor,
+  saveReview,
+  type Review,
+} from "./citation-store";
+import { currentCitationFacts } from "./citation-evidence";
 import { contentIdeas } from "./content-schema";
 import { readIdeas } from "./content-store";
-import { note } from "./content-service";
-import type { ProviderScope } from "./provider-targets";
+import { note, saveContent } from "./content-service";
+import { contentState } from "./content-view";
+import { existingPageUpdate } from "./improvements";
+import { articleSearchTerm } from "./keyword-rules";
+import { consent } from "./publication-policy";
+import { matches, type ProviderScope } from "./provider-targets";
+import { requestId } from "./research-provider";
 import { researchSite } from "./research-site";
-import {
-  matchesBlockedTopic,
-  normalizeKeyword,
-  similar,
-  terms,
-} from "./research-choices-math";
-import { WorkspaceError, type Tx } from "./tenant";
+import { matchesBlockedTopic, similar, terms } from "./research-choices-math";
+import { required, WorkspaceError, type Tx } from "./tenant";
 
-type Pair = {
-  key: string;
-  name: string;
-  kind: "mention" | "citation";
-  rows: VisibilitySample[];
-};
-
-function repeated(
-  rows: ReportRecord[],
-  samples: Map<string, VisibilitySample>,
-) {
-  const comparisons = new Map<string, Map<string, VisibilitySample[]>>();
-  for (const r of rows) {
-    if (r.track !== "monitoring" || !r.answered) continue;
-    const sample = samples.get(r.checkId)!;
-    const key = JSON.stringify([r.promptId, comparisonSettings(r)]);
-    const runs = comparisons.get(key) ?? new Map<string, VisibilitySample[]>();
-    const group = runs.get(sample.run) ?? [];
-    group.push(sample);
-    runs.set(sample.run, group);
-    comparisons.set(key, runs);
-  }
-  const found: Pair[] = [];
-  for (const [key, runs] of comparisons) {
-    const [first, second] = [...runs.values()];
-    if (!first || !second) continue;
-    const relevant = [first, second];
-    const all = relevant.flat();
-    if (all.some((s) => s.ambiguous)) continue;
-    for (const { name } of all[0]!.competitors) {
-      const kind = all.every(
-        (s) =>
-          !s.mentions &&
-          s.competitors.some((c) => c.name === name && c.occurrences),
-      )
-        ? "mention"
-        : all.every(
-              (s) =>
-                s.citations &&
-                !s.owned &&
-                s.pages.some((p) => p.owner === name),
-            )
-          ? "citation"
-          : null;
-      if (!kind) continue;
-      found.push({ key, name, kind, rows: relevant.map((run) => run[0]!) });
-      break;
-    }
-  }
-  return found;
+function brief(row: Review): CitationBrief {
+  const { id, version, question, checks } = row;
+  return { id, version, question, checks, diagnosis: required(row.diagnosis) };
 }
-
-function gapKey(scope: ProviderScope, key: string) {
-  const hex = createHash("sha256")
-    .update(JSON.stringify([scope.workspaceId, scope.projectId, key]))
-    .digest("hex");
-  return [
-    hex.slice(0, 8),
-    hex.slice(8, 12),
-    "8" + hex.slice(13, 16),
-    "a" + hex.slice(17, 20),
-    hex.slice(20, 32),
-  ].join("-");
+const keyword = (r: Review) =>
+  articleSearchTerm(r.question.replace(/[?!.]+$/u, ""));
+function sameChange(a: Review, b: Review) {
+  const left = a.diagnosis,
+    right = b.diagnosis;
+  return (
+    left &&
+    right &&
+    left.outcome === right.outcome &&
+    left.url === right.url &&
+    left.section === right.section &&
+    JSON.stringify(left.links) === JSON.stringify(right.links) &&
+    (left.omission === right.omission ||
+      similar(terms(a.question), terms(b.question)))
+  );
 }
-const keywordFor = (question: string) =>
-  normalizeKeyword(question.replace(/[?!.]+$/u, ""))
-    .slice(0, 120)
-    .trim();
+async function planFor(tx: Tx, scope: ProviderScope, row: Review) {
+  const d = required(row.diagnosis);
+  if (d.outcome === "create") return { plan: undefined, blocked: null };
+  const plan =
+    d.url && ["update", "link"].includes(d.outcome)
+      ? await existingPageUpdate(
+          tx,
+          scope,
+          new Date(),
+          row.version,
+          keyword(row),
+          d.url,
+          brief(row),
+        )
+      : undefined;
+  return {
+    plan,
+    blocked: plan
+      ? plan.blocked
+      : "The approved URL, editable section or link is unavailable. Check the site scan and editing permissions.",
+  };
+}
 
 export async function visibilityGaps(
   tx: Tx,
   scope: ProviderScope,
-  current: ReportRecord[],
-  samples: Map<string, VisibilitySample>,
+  current?: ReportRecord[],
+  samples?: Map<string, VisibilitySample>,
 ): Promise<VisibilityGap[]> {
-  const pairs = repeated(current, samples);
-  if (!pairs.length) return [];
-  const { site, current: inventory, stored } = await researchSite(tx, scope);
+  const { site, stored } = await researchSite(tx, scope);
   if (!site) return [];
-  const ideas = await readIdeas(tx, scope, site.url);
-  const pages = inventory?.snapshot?.pages ?? [];
-  return pairs.map(({ key, name, kind, rows }): VisibilityGap => {
-    const sample = rows[0]!;
-    const { question, targetUrl } = sample;
-    const id = gapKey(scope, key);
-    const status = ideas.find((i) => i.id === id)?.status ?? null;
-    const keyword = keywordFor(question);
-    const words = terms(keyword);
-    const overlap =
-      pages.find(
-        (page) =>
-          targetUrl && canonicalPage(page.url) === canonicalPage(targetUrl),
-      ) ??
-      pages.find((page) =>
-        [page.title, ...page.headings].some(
-          (t) => t && similar(words, terms(t)),
+  const saved = await readReviews(tx, scope, site.url);
+  const fresh =
+    current && samples
+      ? citationPairs(current, samples).map((p) =>
+          reviewFor(scope, site.url, p),
+        )
+      : await recentReviews(tx, scope, site);
+  const relevant = current
+    ? saved.filter((s) =>
+        current.some(
+          (r) =>
+            r.market === s.baseline.market &&
+            r.track === "monitoring" &&
+            r.kind === s.samples[0]?.kind,
         ),
+      )
+    : saved;
+  const rows = combineReviews(relevant, fresh);
+  if (!rows.length) return [];
+  const ids = rows.flatMap((r) => (r.ideaId ? [r.ideaId] : []));
+  const runs = ids.length
+    ? await tx
+        .select({
+          id: articleRuns.id,
+          ideaId: articleRuns.ideaId,
+          pr: sql<
+            string | null
+          >`${articleRuns.context}#>>'{publication,view,url}'`,
+        })
+        .from(articleRuns)
+        .where(
+          and(matches(scope, articleRuns), inArray(articleRuns.ideaId, ids)),
+        )
+        .orderBy(desc(articleRuns.createdAt))
+    : [];
+  const ideas = await readIdeas(tx, scope, site.url);
+  const policy = consent(site);
+  const price = await tx.execute<{ estimate: string | null }>(sql`
+    select round(avg(value)/1000000,4)::text as estimate from (
+    select (select sum((r->>'costMicros')::numeric) from jsonb_each(memo) m,
+    jsonb_array_elements(m.value->'receipts') r) as value from article_runs
+    where workspace_id=${scope.workspaceId} and project_id=${scope.projectId} and status='completed'
+    and input#>>'{profile,url}'=${site.url} order by created_at desc limit 10) costs where value>0`);
+  const average = price.rows[0]?.estimate;
+  const result: VisibilityGap[] = [];
+  for (const record of rows) {
+    const gap = publicGap(record);
+    const run = runs.find((r) => r.ideaId === record.ideaId);
+    if (run) gap.articleId = run.id;
+    if (run?.pr) gap.pullRequestUrl = run.pr;
+    const idea = ideas.find((i) => i.id === record.ideaId);
+    gap.publishing =
+      policy?.mode === "merge" &&
+      policy.merges?.length &&
+      !policy.merges.some((m) => m.ideaId === idea?.id && !m.spent)
+        ? "request"
+        : (policy?.mode ?? "manual");
+    gap.status = idea?.status ?? gap.status;
+    if (record.release) {
+      const cohort = saved
+        .filter((r) => r.ideaId === record.ideaId)
+        .map((r) => r.baseline);
+      gap.results = await citationResults(
+        tx,
+        scope,
+        record.baseline,
+        record.release,
+        cohort,
       );
-    const duplicate = ideas.some(
-      (i) =>
-        i.id !== id &&
-        !["failed", "published", "rejected"].includes(i.status) &&
-        similar(words, terms(i.keyword)),
-    );
-    const url = overlap?.url ?? null;
-    const skip =
-      duplicate ||
-      !pages.length ||
-      keyword.length < 3 ||
-      matchesBlockedTopic(keyword, stored?.research?.blockedTopics ?? []) ||
-      (!overlap && (!!targetUrl || inventory?.snapshot?.truncated));
-    const action = skip
-      ? "No action"
-      : !overlap
-        ? "New article"
-        : kind === "citation"
-          ? "Internal link"
-          : "Page update";
-    const change = skip
-      ? duplicate
-        ? "A similar topic is already queued."
-        : "Check the page inventory and topic restrictions first."
-      : !url
-        ? "Review a new answer to this question."
-        : kind === "citation"
-          ? "Review links to the existing answer from related pages."
-          : "Check whether the existing page answers the question directly.";
-    const reason = `Two separate runs ${kind === "mention" ? "named" : "cited"} ${name} without ${sample.company}. ${change} Verify claims independently.`;
-    return {
-      id,
-      question,
-      url,
-      action,
-      reason,
-      status,
-      checks: rows.map((r) => r.checkId),
-    };
-  });
+    }
+    if (
+      record.diagnosis &&
+      !(await currentCitationFacts(tx, scope, record.diagnosis.contextVersions))
+    ) {
+      delete gap.diagnosis;
+      gap.action = "No action";
+      gap.reason =
+        "The supporting facts have changed or are no longer available.";
+      if (!gap.ideaId) gap.stage = "stale";
+    }
+    if (gap.stage === "review" && gap.action !== "No action") {
+      gap.estimate =
+        gap.action === "Internal link"
+          ? "No article generation. Preview checks may use your configured model."
+          : average
+            ? "Estimated writing cost $" +
+              average +
+              " based on recent drafts. Actual provider usage varies."
+            : "No recent drafts to estimate costs. Writing and preview checks can use provider credits.";
+      const duplicate = ideas.find(
+        (i) =>
+          !["failed", "published", "rejected"].includes(i.status) &&
+          similar(terms(keyword(record)), terms(i.keyword)),
+      );
+      gap.blocked = site.content?.pause
+        ? "Resume automation before approving a change."
+        : duplicate
+          ? "A similar topic is already queued."
+          : matchesBlockedTopic(
+                keyword(record),
+                stored?.research?.blockedTopics ?? [],
+              )
+            ? "This topic is excluded."
+            : (await planFor(tx, scope, record)).blocked;
+      gap.eligibleAt = site.content?.earliest ?? null;
+    }
+    if (gap.stage === "approved" && idea?.reason) gap.blocked = idea.reason;
+    result.push(gap);
+  }
+  return result;
 }
 
 export async function decideVisibility(
   tx: Tx,
   scope: ProviderScope,
   actor: CurrentUser,
-  gaps: VisibilityGap[],
   input: VisibilityDecision,
+  vault: string | undefined,
 ) {
-  const gap = gaps.find((g) => g.id === input.id);
-  if (!gap || gap.action === "No action")
-    throw new WorkspaceError(409, "REQUEST_CONFLICT");
-  if (gap.status) return { id: gap.id, status: gap.status };
-  const { site } = await researchSite(tx, scope);
+  const { site, stored } = await researchSite(tx, scope);
   if (!site) throw new WorkspaceError(409, "SITE_VERIFICATION_REQUIRED");
-  const status = input.action === "queue" ? "pending" : "rejected";
-  const [created] = await tx
+  const saved = await readReviews(tx, scope, site.url);
+  const fresh = await recentReviews(tx, scope, site);
+  const row = combineReviews(saved, fresh).find((r) => r.id === input.id);
+  if (!row || row.version !== input.version)
+    throw new WorkspaceError(409, "STALE_REVISION");
+  if (row.ideaId || row.stage === "dismissed")
+    return { id: row.ideaId ?? row.id, status: row.status };
+  const action = input.action;
+  if (action === "analyze") {
+    if (row.stage === "analyzing") return { id: row.id, status: row.stage };
+    if (
+      !["waiting", "stale"].includes(row.stage) ||
+      row.blocked ||
+      !fresh.some((r) => r.version === row.version)
+    )
+      conflict();
+    const permit = await analysisGrant(tx, scope, site, actor.id, false, vault);
+    if (!permit) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+    await saveReview(tx, scope, queueAnalysis(row, permit, false));
+    return { id: row.id, status: "analyzing" };
+  }
+  if (action !== "queue") {
+    const dismiss = action === "dismiss";
+    const status = dismiss ? "rejected" : "monitoring";
+    if (row.status !== status) {
+      await saveReview(tx, scope, {
+        ...row,
+        stage: dismiss ? "dismissed" : "monitoring",
+        status,
+        evidence: undefined,
+        due: undefined,
+        action: "No action",
+      });
+      await note(
+        actor,
+        tx,
+        scope,
+        (dismiss ? "Dismissed" : "Monitoring") +
+          " AI visibility gap · " +
+          row.question,
+      );
+    }
+    return { id: row.id, status };
+  }
+  if (
+    row.stage !== "review" ||
+    row.action === "No action" ||
+    !row.diagnosis ||
+    row.blocked ||
+    !fresh.some((r) => r.version === row.version)
+  )
+    throw new WorkspaceError(409, "REQUEST_CONFLICT");
+  const d = row.diagnosis;
+  const state = await contentState(
+    tx,
+    scope,
+    actor.id,
+    vault,
+    new Date(),
+    null,
+  );
+  const { config, research } = state;
+  const topic = keyword(row);
+  if (
+    !topic ||
+    !research.input ||
+    config.pause ||
+    state.alarm ||
+    research.readiness.blockers.length ||
+    matchesBlockedTopic(topic, stored?.research?.blockedTopics ?? []) ||
+    !(await currentCitationFacts(tx, scope, d.contextVersions))
+  )
+    conflict();
+  if (
+    state.displayed.some(
+      (i) =>
+        !["failed", "published", "rejected"].includes(i.status) &&
+        similar(terms(topic), terms(i.keyword)),
+    )
+  )
+    conflict();
+  const { plan, blocked } = await planFor(tx, scope, row);
+  if (
+    blocked ||
+    (plan && canonicalPage(plan.url) !== canonicalPage(required(d.url)))
+  )
+    conflict();
+  const related = saved.filter(
+    (other) =>
+      other.stage === "review" &&
+      other.version !== row.version &&
+      sameChange(row, other) &&
+      fresh.some((f) => f.version === other.version),
+  );
+  const linked = [row, ...related];
+  const id = requestId(scope.projectId, row.version);
+  const [added] = await tx
     .insert(contentIdeas)
     .values({
       ...scope,
-      id: gap.id,
+      id,
       site: site.url,
-      keyword: keywordFor(gap.question),
-      title: gap.question,
+      keyword: topic,
+      title: row.question,
       source: "agent",
+      status: "approved",
+      rationale: d.change,
       verification: {
         owner: actor.id,
-        authorization: null,
-        request: gap.id,
-        visibilityChecks: gap.checks,
+        authorization: research.input!.authorization,
+        request: row.version,
+        automatic: false,
+        visibilityChecks: [...new Set(linked.flatMap((r) => r.checks))],
+        citation: brief(row),
+        ...(plan && { improvement: plan, target: plan.url }),
       },
-      status,
-      rationale: [gap.action, gap.reason, gap.url].filter(Boolean).join(" · "),
-      reason: status === "rejected" ? "Dismissed by the owner." : null,
     })
     .onConflictDoNothing()
-    .returning({ id: contentIdeas.id, status: contentIdeas.status });
-  if (!created) throw new WorkspaceError(409, "REQUEST_CONFLICT");
+    .returning({ id: contentIdeas.id });
+  if (!added) conflict();
+  for (const r of linked)
+    await saveReview(tx, scope, {
+      ...r,
+      stage: "approved",
+      status: "approved",
+      ideaId: id,
+    });
+  if (config.enabled && !config.check)
+    await saveContent(tx, state, config, state.now);
   await note(
     actor,
     tx,
     scope,
-    `${status === "pending" ? "Queued for review" : "Dismissed"} AI visibility suggestion “${gap.question}”`,
+    "Approved " + row.action.toLowerCase() + " for “" + row.question + "”",
   );
-  return created;
+  return { id, status: "approved" };
 }

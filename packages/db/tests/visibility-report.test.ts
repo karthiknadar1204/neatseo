@@ -216,46 +216,56 @@ test("two separate rival runs support one decision each and replay never approve
   expect(other.gapSamples?.map((s) => s.checkId).sort()).toEqual(
     gaps.flatMap((g) => g.checks).sort(),
   );
-  const mention = required(gaps.find((g) => g.action === "Page update"));
-  const citation = required(gaps.find((g) => g.action === "Internal link"));
+  const mention = required(gaps.find((g) => g.signals.includes("mention")));
+  const citation = required(gaps.find((g) => g.signals.includes("citation")));
+  expect(mention.stage).toBe("monitoring");
+  expect(citation.stage).toBe("waiting");
+  expect(gaps.every((g) => g.action === "No action")).toBeTrue();
   expect(mention.url).toBe(targetUrl);
   expect(mention.reason).toContain("Orbit");
-  expect(mention.checks).toHaveLength(2);
+  expect(mention.checks).toHaveLength(4);
   const details = await Promise.all(
     mention.checks.map((id) => checks.detail(id)),
   );
-  expect(details.map((d) => d.answer?.text)).toEqual([
-    "Orbit handles bookkeeping.",
-    "Orbit handles bookkeeping.",
-  ]);
+  expect(
+    details.every((d) => d.answer?.text === "Orbit handles bookkeeping."),
+  ).toBeTrue();
   expect(new Set(details.map((d) => d.createdAt)).size).toBe(2);
-  const dismiss = { query, id: mention.id, action: "dismiss" as const };
-  const queue = { query, id: citation.id, action: "queue" as const };
+  const dismiss = {
+    query,
+    id: mention.id,
+    version: mention.version,
+    action: "dismiss" as const,
+  };
+  const queue = {
+    query,
+    id: citation.id,
+    version: citation.version,
+    action: "queue" as const,
+  };
   expect((await service.decide(dismiss)).status).toBe("rejected");
-  expect((await service.decide(queue)).status).toBe("pending");
+  await expect(service.decide(queue)).rejects.toMatchObject({
+    code: "REQUEST_CONFLICT",
+  });
   await round(1);
   expect((await service.decide(dismiss)).status).toBe("rejected");
-  expect((await service.decide(queue)).status).toBe("pending");
+  await expect(service.decide(queue)).rejects.toMatchObject({
+    code: "STALE_REVISION",
+  });
   expect((await service.decide({ ...dismiss, action: "queue" })).status).toBe(
     "rejected",
   );
   const next = await service.visibility(query);
   expect(next.gaps).toHaveLength(2);
   expect(next.gaps.find((g) => g.id === mention.id)?.status).toBe("rejected");
-  expect(next.gaps.find((g) => g.id === citation.id)?.status).toBe("pending");
+  expect(next.gaps.find((g) => g.id === citation.id)?.stage).toBe("waiting");
   await tenant(api, actor).scoped(
     workspaceId,
     projectId,
     "write",
     async (tx) => {
       const ideas = await readIdeas(tx, scope, root);
-      expect(ideas).toHaveLength(2);
-      expect(
-        ideas.find((i) => i.id === citation.id)?.verification,
-      ).toMatchObject({
-        visibilityChecks: citation.checks,
-        authorization: null,
-      });
+      expect(ideas).toHaveLength(0);
       expect(ideas.every((i) => !availableIdea(i, []))).toBeTrue();
       expect(
         await promoteReserve(tx, scope, root, ideas, 3, [], new Date()),

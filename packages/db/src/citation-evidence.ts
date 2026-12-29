@@ -105,9 +105,9 @@ async function inventory(tx: Tx, scope: ProviderScope) {
   const domains = new Set([sourceDomain(site.hostname)]);
   const permitted = (url: string) =>
     ownsSourcePage(url, domains, site.exclusions) && sitePage(url, site.url);
-  const pages = (snapshot?.pages ?? []).filter(
-    (p) => p.exact && permitted(p.url),
-  );
+  const pages = (
+    snapshot?.source === "repo" ? [] : (snapshot?.pages ?? [])
+  ).filter((p) => p.exact && permitted(p.url));
   const complete = !!(
     snapshot &&
     current?.status === "completed" &&
@@ -340,6 +340,32 @@ export async function currentCitationFacts(
   return versions.every((v) => allowed.has(v));
 }
 
+export async function citationDependencies(
+  tx: Tx,
+  scope: ProviderScope,
+  diagnosis: CitationDiagnosis,
+) {
+  const { complete, inventoryVersion, permitted, pages } = await inventory(
+    tx,
+    scope,
+  );
+  if (
+    diagnosis.outcome === "create" &&
+    (!complete || inventoryVersion !== diagnosis.inventoryVersion)
+  )
+    return "The page inventory changed. Check for an existing answer before creating this page.";
+  for (const url of [
+    diagnosis.url,
+    ...diagnosis.links.flatMap((l) => [l.from, l.to]),
+  ]) {
+    if (url && (!permitted(url) || !pages.some((p) => key(p.url) === key(url))))
+      return "The approved page is no longer available in the site inventory.";
+  }
+  if (!(await currentCitationFacts(tx, scope, diagnosis.contextVersions)))
+    return "The approved evidence changed or is no longer available.";
+  return null;
+}
+
 export async function revalidateCitation(
   database: Database,
   actor: CurrentUser,
@@ -351,30 +377,7 @@ export async function revalidateCitation(
     database,
     actor,
     scope,
-  )("spend.read", async (tx) => {
-    const { complete, inventoryVersion, permitted, pages } = await inventory(
-      tx,
-      scope,
-    );
-    if (
-      diagnosis.outcome === "create" &&
-      (!complete || inventoryVersion !== diagnosis.inventoryVersion)
-    )
-      return "The page inventory changed. Check for an existing answer before creating this page.";
-    for (const url of [
-      diagnosis.url,
-      ...diagnosis.links.flatMap((l) => [l.from, l.to]),
-    ]) {
-      if (
-        url &&
-        (!permitted(url) || !pages.some((p) => key(p.url) === key(url)))
-      )
-        return "The approved page is no longer available in the site inventory.";
-    }
-    if (!(await currentCitationFacts(tx, scope, diagnosis.contextVersions)))
-      return "The approved evidence changed or is no longer available.";
-    return null;
-  });
+  )("spend.read", (tx) => citationDependencies(tx, scope, diagnosis));
   if (problem) return problem;
   const evidence = diagnosis.evidence.filter(
     (p) =>

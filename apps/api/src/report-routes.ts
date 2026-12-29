@@ -38,6 +38,7 @@ import { id, json } from "./validation";
 export function reportRoutes(
   database: Database,
   channels: { email: boolean; slack: boolean },
+  vault?: string,
 ) {
   type Variables = {
     actor: CurrentUser;
@@ -57,7 +58,7 @@ export function reportRoutes(
       : await reportWorkspace(database, c.var.actor, projectId);
     c.set(
       "reports",
-      reportService(database, c.var.actor, workspaceId, projectId),
+      reportService(database, c.var.actor, workspaceId, projectId, vault),
     );
     c.set(
       "competitors",

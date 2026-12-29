@@ -35,19 +35,25 @@ import { time, usd } from "../dashboard/providers/format";
 import { channelProvider, isModelResponse, visibilityRoute } from "./channel";
 import { state } from "./results";
 
+export type SavedAnswer = Pick<
+  VisibilitySample,
+  "question" | "checkId" | "analysisRevision" | "createdAt" | "run"
+>;
 type Props = {
-  sample: VisibilitySample;
   path: string;
   base: string;
-  role: Workspace["role"];
   close: () => void;
   reload: () => void;
-};
+} & (
+  | { sample: VisibilitySample; role: Workspace["role"]; saved?: never }
+  | { saved: SavedAnswer; sample?: never; role?: never }
+);
 type Details = { check: CheckDetail; history?: AnalysisHistory };
 export function Evidence({
   path,
   base,
   sample: s,
+  saved,
   role,
   close,
   reload,
@@ -57,7 +63,9 @@ export function Evidence({
   const [queued, setQueued] = useState<number>();
   const [attempt, refresh] = useState(0);
   const mutation = useMutation();
-  const { checkId, analysisRevision, outcome } = s;
+  const { checkId, analysisRevision, question, createdAt, run } = s ?? saved;
+  const outcome = s?.outcome;
+  const frozen = !!saved;
   useEffect(() => {
     const controller = new AbortController();
     const load = async (url: string) => {
@@ -80,9 +88,10 @@ export function Evidence({
       if (controller.signal.aborted) return;
       setDetails({ check, history });
       if (
-        history?.pending ||
-        history?.versions[0]?.assessment === "pending" ||
-        check.outcome === "pending"
+        !frozen &&
+        (history?.pending ||
+          history?.versions[0]?.assessment === "pending" ||
+          check.outcome === "pending")
       )
         timer = setTimeout(() => refresh((n) => n + 1), 4000);
     }
@@ -93,8 +102,10 @@ export function Evidence({
       controller.abort();
       clearTimeout(timer);
     };
-  }, [checkId, path, attempt, analysisRevision, outcome]);
-  const version = details?.history?.versions[0];
+  }, [checkId, path, attempt, analysisRevision, outcome, frozen]);
+  const version = frozen
+    ? details?.history?.versions.find((v) => v.revision === analysisRevision)
+    : details?.history?.versions[0];
   const assessment = details?.history?.quote;
   const answer = details?.check.answer;
   const busy =
@@ -143,10 +154,20 @@ export function Evidence({
     >
       <DetailContent>
         <DetailHeader>
-          <SheetTitle>{s.question}</SheetTitle>
+          <SheetTitle>
+            {frozen && details ? details.check.question : question}
+          </SheetTitle>
           <SheetDescription>
-            {s.assistant} · {channelProvider(s)} · {s.market} ·{" "}
-            {time(s.createdAt)}
+            {s
+              ? [s.assistant, channelProvider(s), s.market].join(" · ")
+              : details
+                ? [
+                    details.check.route.assistant,
+                    visibilityRoute(details.check.route),
+                    details.check.market,
+                  ].join(" · ")
+                : "Saved answer"}{" "}
+            · {time(createdAt)}
           </SheetDescription>
         </DetailHeader>
         <DetailBody className="grid min-w-0 grid-cols-1 content-start gap-4 text-sm [overflow-wrap:anywhere]">
@@ -165,7 +186,12 @@ export function Evidence({
           ) : (
             <>
               <p className="font-medium">
-                {state(s)} ·{" "}
+                {s
+                  ? state(s)
+                  : version
+                    ? "Saved analysis v" + version.revision
+                    : "Saved check"}{" "}
+                ·{" "}
                 {details.check.costMicros === null
                   ? "Cost pending"
                   : usd(details.check.costMicros)}
@@ -200,9 +226,14 @@ export function Evidence({
                       />
                     </TabsContent>
                     <TabsContent value="sources" className="grid gap-3">
-                      {!s.citations && (
+                      {(s
+                        ? !s.citations
+                        : !details.check.capture?.citationsComplete ||
+                          (details.check.search &&
+                            details.check.capture.searchRan !== true)) && (
                         <p className="text-muted-foreground">
-                          {s.search && details.check.capture?.searchRan !== true
+                          {details.check.search &&
+                          details.check.capture?.searchRan !== true
                             ? "Search was not confirmed."
                             : "Citation capture is incomplete."}{" "}
                           The links below are excluded from rates.
@@ -226,7 +257,9 @@ export function Evidence({
                             text={answer.text}
                             busy={!!busy}
                             review={
-                              can(role, "prompts.manage") ? analyze : null
+                              role && can(role, "prompts.manage")
+                                ? analyze
+                                : null
                             }
                           />
                           <p>
@@ -242,6 +275,7 @@ export function Evidence({
                             version.mentions.some(
                               (m) => !m.review && m.kind !== "domain",
                             ) &&
+                            role &&
                             can(role, "spend") && (
                               <div className="grid justify-items-start gap-2">
                                 <p>
@@ -260,9 +294,13 @@ export function Evidence({
                             )}
                         </>
                       ) : (
-                        <p>No saved analysis yet.</p>
+                        <p>
+                          {frozen
+                            ? "No analysis is available for this saved version."
+                            : "No saved analysis yet."}
+                        </p>
                       )}
-                      {can(role, "prompts.manage") && (
+                      {role && can(role, "prompts.manage") && (
                         <div className="grid justify-items-start gap-2 border-t pt-4">
                           <p className="text-muted-foreground">
                             Apply current brand names and matching rules to
@@ -292,7 +330,7 @@ export function Evidence({
                           )}
                         </div>
                       )}
-                      {details.history?.pending && (
+                      {!frozen && details.history?.pending && (
                         <p role="status">Analyzing the saved answer…</p>
                       )}
                       {mutation.error && <p role="alert">{mutation.error}</p>}
@@ -307,15 +345,20 @@ export function Evidence({
                       {details.check.route.model}
                     </p>
                     <p>
-                      {s.language} · {s.market} · Web search{" "}
-                      {s.search ? "on" : "off"}
+                      {details.check.language} · {details.check.market} · Web
+                      search {details.check.search ? "on" : "off"}
                     </p>
                     <p>
-                      Question v{s.revision} · Repeat {s.repeat} ·{" "}
-                      {isModelResponse(s) ? "Estimate" : "Maximum"}{" "}
+                      {details.check.revision && (
+                        <>Question v{details.check.revision} · </>
+                      )}
+                      Repeat {details.check.repeat} ·{" "}
+                      {isModelResponse(details.check.route)
+                        ? "Estimate"
+                        : "Maximum"}{" "}
                       {usd(details.check.maximumMicros)}
                     </p>
-                    {isModelResponse(s) && (
+                    {isModelResponse(details.check.route) && (
                       <p className="text-xs text-muted-foreground">
                         The market is a search preference. The response does not
                         confirm a location.
@@ -340,14 +383,14 @@ export function Evidence({
                     </div>
                   )}
                   <p className="text-xs text-muted-foreground">
-                    Run {s.run} · Sample {s.checkId}
+                    Run {run} · Sample {checkId}
                   </p>
                 </TabsContent>
               </Tabs>
             </>
           )}
           <div className="flex flex-wrap gap-4 border-t pt-4 text-xs">
-            {s.targetUrl && (
+            {s?.targetUrl && (
               <a
                 className="underline"
                 href={s.targetUrl}

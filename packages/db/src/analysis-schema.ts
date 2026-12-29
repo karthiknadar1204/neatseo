@@ -48,6 +48,8 @@ export const analysisVersions = pgTable(
       .default("queued"),
     queryState: text("query_state").$type<SourceEvidence["queryState"]>(),
     assessmentId: uuid("assessment_id").unique(),
+    citationReview:
+      jsonb("citation_review").$type<import("./citation-store").StoredReview>(),
     assessmentKey: uuid("assessment_key"),
     deniedKeys: uuid("denied_keys").array().notNull().default([]),
     denial: text("denial"),

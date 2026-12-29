@@ -52,6 +52,8 @@ export type Verification = {
   reviewRequired?: boolean;
   target?: string;
   visibilityChecks?: string[];
+  citation?: import("@repo/contracts").CitationBrief;
+  citationOriginal?: { title: string; description: string; body: string };
   trend?: {
     subject: string;
     whyNow: string;
