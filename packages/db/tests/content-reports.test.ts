@@ -77,6 +77,7 @@ test("43 · reports use settled project data and respond to article, research an
     const site = "https://reports.invalid/";
     const page = site + "accounting";
     const { search } = await articleTraffic(api, db, owner, scope, page);
+    await db`set time zone 'UTC'`;
     await db`update search_daily set date=date+(current_date-3-date '2026-02-27') where link_id=${search}`;
     await db`insert into search_daily(workspace_id,project_id,link_id,date,report,key,source,dimension,published,clicks,impressions,position)
  values (${w},${p},${search},current_date-4,'queries','accounting','','accounting',true,1,10,8),
