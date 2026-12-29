@@ -235,6 +235,20 @@ test("the actual writer's submission passes structure, numeric and link prefligh
   );
   expect(codes(ctx)).toContain("keyword_stuffing");
 });
+test("repair citations replace evidence identifiers with the corresponding host", () => {
+  const ctx = context();
+  const fact = ctx.evidence.facts[0]!;
+  const marker = "[" + fact.id + "](" + fact.url + ")";
+  const text = "Read [course costs](" + fact.url + ").";
+  ctx.draft.markdown +=
+    "\n\nStudy " + marker + ". " + text + " `" + marker + "`";
+  const synced = synchronizeArticle(ctx);
+  expect(synced.markdown).toEqual(
+    ctx.draft.markdown.replace(marker, "[school.edu](" + fact.url + ")"),
+  );
+  expect(synchronizeArticle({ ...ctx, draft: synced })).toEqual(synced);
+});
+
 test("repaired URL labels use the verified citation host before repeat, figure and FAQ checks", () => {
   const ctx = context();
   const source = "https://www.school.edu/lesson-length/7521?view=notes";

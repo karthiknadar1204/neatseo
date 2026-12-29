@@ -102,11 +102,13 @@ export function canonicalLinks(ctx: EditorialContext) {
           if (!url || (!safe(url) && !/^\/(?![\\/])[^\s\\<>]*$/.test(url)))
             return full;
           const to = URL.parse(url, ctx.evidence.site.url);
+          const destination = map.get(url);
           if (
             to &&
-            label?.trim() === url &&
+            destination?.internal === false &&
+            (label?.trim() === url ||
+              destination.factIds.includes(label?.trim() ?? "")) &&
             sources.has(url) &&
-            map.get(url)?.internal === false &&
             !unavailable(url) &&
             !/^\s*#{1,6}\s/.test(line) &&
             !/[!\\]/.test(line[offset - 1] ?? "") &&
