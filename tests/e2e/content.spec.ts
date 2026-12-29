@@ -574,6 +574,22 @@ test("45D · Interrupted verification rechecks saved results and preserves the d
     await expect(providers).toHaveAttribute("aria-expanded", "false");
     await receipts.click();
     await expect(page.getByText("Article run · " + article.id)).toBeVisible();
+    const run = await page.request.get(path + "/" + article.id);
+    await expect(run).toBeOK();
+    const [receipt] = (await run.json()).receipts;
+    const trace = page.getByRole("button", { name: /View trace/ });
+    await trace.click();
+    const details = page.getByRole("dialog");
+    await expect(details).toHaveAttribute("data-side", "right");
+    await expect(
+      details.getByText("Request ID", { exact: true }),
+    ).toBeVisible();
+    await expect(details.locator("code")).toContainText(receipt.id);
+    await expect(details).toContainText("AI provider");
+    await expect(details).toContainText("Unknown cost");
+    await button(details, "Close").click();
+    await expect(details).toBeHidden();
+    await expect(activitySearch).toHaveValue("AI provider");
     await activitySearch.clear();
     await button(timeline, "View checks").click();
     const recheck = button(page, "Recheck saved results");
@@ -762,12 +778,29 @@ test("32–33 · Article review supports deep links, history and incomplete runs
     await expect(tab("Plan")).toHaveAttribute("aria-selected", "true");
     await expect(page.getByText("Accounts payable teams")).toBeVisible();
     await fitsPhone(page);
+    const quote = "Use the payment reference to find the invoice.";
+    await button(
+      page,
+      "Supporting facts for Match payments to the ledger",
+    ).click();
+    const references = page.getByRole("dialog");
+    await expect(references.getByText(quote)).toBeVisible();
+    await fitsPhone(page);
+    await button(references, "Close").click();
     await tab("Evidence").click();
+    const evidence = page.getByRole("tabpanel", { name: "Evidence" });
+    await expect(evidence.getByText(quote)).toBeVisible();
+    const search = evidence.getByRole("searchbox", { name: "Search evidence" });
+    await search.fill("unrelated phrase");
     await expect(
-      page
-        .getByRole("tabpanel", { name: "Evidence" })
-        .getByText("Use the payment reference to find the invoice."),
+      evidence.getByText("No passages match this search."),
     ).toBeVisible();
+    await search.fill("payment reference");
+    await expect(evidence.getByText(quote)).toBeVisible();
+    await evidence.getByRole("tab", { name: "Sources" }).click();
+    await expect(
+      evidence.getByRole("link", { name: "Payment matching" }),
+    ).toHaveAttribute("href", "https://accounts.example.org/guide");
     await fitsPhone(page);
     await tab("Activity").click();
     await expect(tab("Activity")).toHaveAttribute("aria-selected", "true");

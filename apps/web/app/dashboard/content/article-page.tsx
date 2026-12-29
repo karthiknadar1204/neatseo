@@ -334,7 +334,11 @@ function Review({
   useEffect(() => {
     if (tab !== "activity") return;
     function openActivity() {
-      if (location.hash !== "#provider-activity") return;
+      if (
+        location.hash !== "#provider-activity" &&
+        !new URLSearchParams(location.search).has("trace")
+      )
+        return;
       setProviders(["providers"]);
       requestAnimationFrame(() =>
         document.getElementById("provider-activity")?.scrollIntoView(),
@@ -361,6 +365,7 @@ function Review({
   function change(value: string) {
     const url = new URL(location.href);
     url.hash = "";
+    url.searchParams.delete("trace");
     url.searchParams.set("tab", value);
     offsets.current.set(tab, window.scrollY);
     window.history.pushState(null, "", url);
@@ -771,7 +776,12 @@ function Review({
                             {taskId && <p>Agent task · {taskId}</p>}
                             {reason && reason !== message && <p>{reason}</p>}
                           </div>
-                          <Receipts article={data} />
+                          <Receipts
+                            article={data}
+                            tracePath={
+                              editable ? path + "/" + id + "/trace" : null
+                            }
+                          />
                         </AccordionContent>
                       </AccordionItem>
                     </Accordion>

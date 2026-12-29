@@ -101,7 +101,7 @@ export function History({
         choose={select}
       />
       <Activity job={job} />
-      <ProviderActivity run={job} />
+      <ProviderActivity run={job} tracePath={null} />
     </Modal>
   );
 }

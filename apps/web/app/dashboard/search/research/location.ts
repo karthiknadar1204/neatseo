@@ -1,5 +1,12 @@
 export function clearResearch(params: URLSearchParams) {
-  for (const key of ["run", "report", "researchQuery", "ranking", "decision"])
+  for (const key of [
+    "run",
+    "report",
+    "trace",
+    "researchQuery",
+    "ranking",
+    "decision",
+  ])
     params.delete(key);
 }
 

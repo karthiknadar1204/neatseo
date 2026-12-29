@@ -4,24 +4,14 @@ import {
   CheckCircle2,
   CircleAlert,
   LoaderCircle,
-  Search,
 } from "lucide-react";
 import Link from "next/link";
-import { useState } from "react";
 import type { ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
 import { Outcome, partial, type Run } from "./outcome";
-import { Input } from "@/components/ui/input";
+import { ProviderRequests } from "../../providers/requests";
 import { MetricHelp } from "@/components/ui/metric-help";
-import {
-  Table,
-  TableHeader,
-  TableRow,
-  TableHead,
-  TableBody,
-  TableCell,
-} from "@/components/ui/table";
 import { Modal } from "../../modal";
 import { time, usd } from "../../providers/format";
 import { amount } from "../performance";
@@ -119,23 +109,17 @@ export function RunStatus({
 
 export function ProviderActivity({
   run,
+  tracePath,
 }: {
   run: Pick<ResearchReport, "receipts">;
+  tracePath: string | null;
 }) {
-  const [filter, find] = useState("");
   const providers = [...new Set(run.receipts.map((row) => row.provider))];
-  const needle = filter.trim().toLowerCase();
-  const receipts = run.receipts.filter((row) =>
-    [
-      row.provider,
-      row.key,
-      row.status,
-      row.id,
-      row.cached ? "cached" : "",
-    ].some((value) => value.toLowerCase().includes(needle)),
-  );
   return (
-    <section className="grid min-w-0 gap-5 border-t pt-6">
+    <section
+      id="provider-activity"
+      className="grid min-w-0 scroll-mt-28 gap-5 border-t pt-6"
+    >
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2>Provider activity</h2>
         <Charge run={run} />
@@ -154,75 +138,7 @@ export function ProviderActivity({
       {!run.receipts.length ? (
         <p className="text-sm text-muted-foreground">No requests recorded.</p>
       ) : (
-        <div className="grid min-w-0 gap-3">
-          <div className="flex flex-wrap items-center gap-2">
-            <div className="relative min-w-0 max-w-sm flex-1 max-sm:min-w-full">
-              <Search className="absolute top-2 left-3 size-4 text-muted-foreground" />
-              <Input
-                type="search"
-                aria-label="Filter provider activity"
-                className="pl-9"
-                value={filter}
-                placeholder="Search providers, requests or IDs"
-                onChange={(event) => find(event.target.value)}
-              />
-            </div>
-            <span
-              className="ml-auto text-xs text-muted-foreground"
-              role="status"
-            >
-              {amount(receipts.length)} of {amount(run.receipts.length)}{" "}
-              requests
-            </span>
-          </div>
-          {receipts.length ? (
-            <Table aria-label="Provider requests" className="table-fixed">
-              <TableHeader>
-                <TableRow>
-                  <TableHead className="hidden w-1/4 sm:table-cell">
-                    Provider
-                  </TableHead>
-                  <TableHead>Request</TableHead>
-                  <TableHead className="w-28 text-right">Cost</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {receipts.map((r, i) => (
-                  <TableRow key={i}>
-                    <TableCell className="hidden whitespace-normal sm:table-cell">
-                      {r.provider}
-                    </TableCell>
-                    <TableCell className="py-3 whitespace-normal">
-                      <span className="block text-xs text-muted-foreground sm:hidden">
-                        {r.provider}
-                      </span>
-                      <span className="font-medium">{r.key}</span>
-                      <span className="mt-1 block text-xs text-muted-foreground">
-                        {r.status}
-                        {r.id && " · " + r.id}
-                      </span>
-                    </TableCell>
-                    <TableCell className="text-right whitespace-normal tabular-nums">
-                      {r.cached ? (
-                        <Badge variant="outline">Cached</Badge>
-                      ) : r.costMicros === null ? (
-                        <span className="text-muted-foreground">
-                          Unknown cost
-                        </span>
-                      ) : (
-                        usd(r.costMicros)
-                      )}
-                    </TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          ) : (
-            <p className="py-3 text-sm text-muted-foreground">
-              No matching requests.
-            </p>
-          )}
-        </div>
+        <ProviderRequests receipts={run.receipts} path={tracePath} />
       )}
     </section>
   );
@@ -232,7 +148,9 @@ export function RunDetails({
   run,
   base,
   back,
+  tracePath,
 }: {
+  tracePath: string | null;
   run: Run;
   base: string;
   back: string;
@@ -348,7 +266,7 @@ export function RunDetails({
           </ul>
         </section>
       )}
-      <ProviderActivity run={run} />
+      <ProviderActivity run={run} tracePath={tracePath} />
     </article>
   );
 }

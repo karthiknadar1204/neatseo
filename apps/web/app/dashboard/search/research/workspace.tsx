@@ -234,8 +234,10 @@ export function Workspace({ path, base, data, refresh }: Props) {
   }
   if (details && run) {
     query.delete("report");
+    query.delete("trace");
     return (
       <RunDetails
+        tracePath={data.canManage ? path + "/" + run.id + "/trace" : null}
         run={run}
         base={base}
         back={projectHref(base, "/queue", query)}
@@ -351,6 +353,17 @@ export function Workspace({ path, base, data, refresh }: Props) {
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <Charge run={run} />
+                {data.canManage && run.receipts.length > 0 && (
+                  <Link
+                    prefetch={false}
+                    href={
+                      projectHref(base, "/queue", query) + "#provider-activity"
+                    }
+                    className={buttonVariants({ size: "sm", variant: "ghost" })}
+                  >
+                    View traces
+                  </Link>
+                )}
                 <Link
                   prefetch={false}
                   href={projectHref(base, "/queue", query)}

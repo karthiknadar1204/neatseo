@@ -260,9 +260,9 @@ test("30B–H · A running comparison resolves into ordered decisions, traceable
       "0",
     ]);
     const requests = report.getByRole("table", { name: "Provider requests" });
-    await expect(
-      requests.getByText(/complete · /).filter({ hasText: snapshot }),
-    ).toBeVisible();
+    const trace = requests.getByRole("button", { name: /View trace/ });
+    await expect(trace).toHaveCount(3);
+    await expect(requests).not.toContainText(snapshot);
     await expect(requests.getByText("Cached", { exact: true })).toBeVisible();
     await fitsPhone(page);
     const search = report.getByRole("searchbox", {
@@ -270,10 +270,30 @@ test("30B–H · A running comparison resolves into ordered decisions, traceable
     });
     await search.fill(snapshot);
     await expect(requests.locator("tbody tr")).toHaveCount(1);
+    await trace.click();
+    await expect(drawer).toHaveAttribute("data-side", "right");
+    await expect(drawer.getByText("Request ID", { exact: true })).toBeVisible();
+    await expect(drawer.locator("code")).toContainText(snapshot);
+    await expect(
+      drawer.getByRole("button", { name: "Next request" }),
+    ).toBeDisabled();
+    await fitsPhone(page);
+    await page.goBack();
+    await expect(drawer).toBeHidden();
+    await expect(search).toHaveValue(snapshot);
     await search.fill("absent request");
     await expect(report.getByText("No matching requests.")).toBeVisible();
     await search.clear();
     await expect(requests.locator("tbody tr")).toHaveCount(3);
+    await trace.first().click();
+    await drawer.getByRole("button", { name: "Next request" }).click();
+    await expect(
+      drawer.getByRole("heading", { name: "Difficulty" }),
+    ).toBeVisible();
+    await drawer.getByRole("button", { name: "Previous request" }).click();
+    await expect(drawer.locator("code")).toContainText(snapshot);
+    await close.click();
+    await expect(page).toHaveURL(reportUrl);
     const back = page.getByRole("link", { name: "Back to research" });
     await back.click();
     await expect(filter).toHaveValue("tax");
@@ -437,6 +457,9 @@ test("30A · A viewer can read assigned research but cannot start or schedule it
         await expect(
           viewer.getByRole("table", { name: "Provider requests" }),
         ).toBeVisible();
+        await expect(
+          viewer.getByRole("button", { name: /View trace/ }),
+        ).toHaveCount(0);
       });
     } finally {
       await viewer.close();
