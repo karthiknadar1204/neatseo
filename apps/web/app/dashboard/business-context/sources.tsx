@@ -75,6 +75,17 @@ function SourceControls({
   const paused = status === "paused";
   const reconnecting = status === "reconnect";
   const busy = actions.pending || status === "syncing";
+  const [elapsed, setElapsed] = useState<number>();
+  const { retryUntil } = source;
+  const waiting = retryUntil !== undefined && retryUntil !== elapsed;
+  useEffect(() => {
+    if (!retryUntil) return;
+    const timer = window.setTimeout(
+      () => setElapsed(retryUntil),
+      retryUntil - Date.now(),
+    );
+    return () => window.clearTimeout(timer);
+  }, [retryUntil]);
   function dismiss() {
     actions.clear();
     setConfirm(false);
@@ -88,7 +99,7 @@ function SourceControls({
           disabled={busy || !reconnect}
           onClick={reconnect}
         >
-          Reconnect <ArrowUpRight />
+          {source.drive ? "Reconnect with Drive" : "Reconnect"} <ArrowUpRight />
         </Button>
       ) : (
         <>
@@ -96,13 +107,15 @@ function SourceControls({
             <Button
               size="sm"
               variant="outline"
-              disabled={busy}
+              disabled={busy || waiting}
               onClick={() => actions.submit({ action: "sync", id })}
             >
               <RefreshCw />
-              {status === "retry" || status === "partial"
-                ? "Retry"
-                : "Sync now"}
+              {waiting
+                ? "Waiting for provider"
+                : status === "retry" || status === "partial"
+                  ? "Retry"
+                  : "Sync now"}
             </Button>
           )}
           <Button
@@ -520,7 +533,7 @@ export function Sources({
               actions={actions}
               reconnect={external.flatMap((s) =>
                 s.provider === pending && s.status === "reconnect" && s.url
-                  ? [{ url: s.url, title: s.title }]
+                  ? [{ url: s.url, title: s.url }]
                   : [],
               )}
               close={dismiss}
@@ -540,7 +553,7 @@ export function Sources({
                 authorize={
                   ready(contextProvider.parse(s.provider)) &&
                   (!pending || pending === s.provider)
-                    ? (provider) => authorize(provider, false)
+                    ? (provider) => authorize(provider, !!s.drive)
                     : undefined
                 }
               />

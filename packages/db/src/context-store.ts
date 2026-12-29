@@ -180,7 +180,19 @@ export async function storeDocuments(
       record.nextAt = new Date(now.getTime() + 86400000);
     }
     updates.push(record);
-    if (existing?.hash === hash || (partial && existing)) continue;
+    if (existing?.hash === hash) {
+      if (
+        "reads" in batch &&
+        modifiedAt &&
+        (!existing.modifiedAt || existing.modifiedAt < modifiedAt)
+      )
+        await tx
+          .update(documents)
+          .set({ modifiedAt })
+          .where(eq(documents.id, existing.id));
+      continue;
+    }
+    if (partial && existing) continue;
     if (existing) retire.push(existing.id);
     versions.push({
       ...scope,

@@ -50,6 +50,7 @@ export const contextSources = pgTable(
       eventIds?: string[];
       issues?: string[];
       withhold?: boolean;
+      retryUntil?: number;
       receipts?: string[];
     }>(),
     generation: integer("generation").notNull(),

@@ -88,6 +88,7 @@ export type ContextRead =
 export type ContextStatus =
   "current" | "syncing" | "partial" | "paused" | "retry" | "reconnect";
 export type ContextSource = {
+  retryUntil?: number;
   descendants?: boolean;
   drive?: boolean;
   issues?: string[];

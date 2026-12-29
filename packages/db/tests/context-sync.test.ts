@@ -13,6 +13,7 @@ import {
   dueContext,
   claimContext,
   finishContext,
+  signalContext,
 } from "../src/business-context";
 import { connect } from "../src/connection";
 import { required } from "../src/tenant";
@@ -204,6 +205,8 @@ test("A partial source preserves the last successful copy. Pause, access loss an
     code: "CONTEXT_CHANGED",
   });
   await service.control(id, "sync");
+  expect(await dueContext(api, id)).toEqual([]);
+  await admin`update context_sources set next_at=now() where id=${id}`;
   const active = await start(id);
   expect(JSON.stringify(await service.get())).not.toContain(text);
   await finishContext(api, active, { status: "denied" });
@@ -214,6 +217,181 @@ test("A partial source preserves the last successful copy. Pause, access loss an
   const after = await service.get();
   expect(after.sources.some((s) => s.id === id)).toBe(false);
   expect(after.facts.some((f) => f.text === unrelated)).toBe(true);
+  expect(await dueContext(api, id)).toEqual([]);
+});
+
+test("Slack retries resume encrypted pages after the provider delay and clear them upon completion", async () => {
+  const service = await project();
+  const initial = snapshot("slack", "A proposal is under review.");
+  await service.connect("slack", connection(), [initial]);
+  const { id } = required(
+    (await service.get()).sources.find((s) => s.provider === "slack"),
+  );
+  await service.control(id, "sync");
+  const first = await start(id);
+  const text = "The launch is limited to beta customers.";
+  const cursor = JSON.stringify({
+    selection: [initial.accountId, initial.externalId].join(":"),
+    started: Date.now(),
+    pages: [
+      {
+        root: null,
+        messages: [{ ts: "1700000000.000001", text }],
+        cursor: randomUUID(),
+      },
+    ],
+  });
+  const retryAfter = 180;
+  await finishContext(
+    api,
+    first,
+    {
+      ...initial,
+      status: "partial",
+      passages: [],
+      cursor,
+      retryAfter,
+    },
+    vault,
+  );
+  const [pending] =
+    await admin`select cursor, next_at - attempted_at >= make_interval(secs => ${retryAfter}) as delayed from context_sources where id=${id}`;
+  expect(pending.delayed).toBe(true);
+  expect(pending.cursor).not.toContain(text);
+  expect(JSON.stringify(await service.get())).not.toContain(text);
+  expect(await dueContext(api, id)).toEqual([]);
+  await service.control(id, "sync");
+  await service.control(id, "pause");
+  await service.control(id, "resume");
+  expect(await dueContext(api, id)).toEqual([]);
+  await admin`update context_sources set next_at=now() where id=${id}`;
+  const resumed = await start(id);
+  expect(resumed.cursor).toBe(cursor);
+  await finishContext(
+    api,
+    resumed,
+    {
+      ...initial,
+      passages: [
+        ...initial.passages,
+        { location: "Reply", text, stage: "beta" },
+      ],
+    },
+    vault,
+  );
+  await finishContext(api, first, { status: "missing" }, vault);
+  const [finished] =
+    await admin`select cursor, status, failures from context_sources where id=${id}`;
+  expect(finished).toMatchObject({
+    cursor: null,
+    status: "current",
+    failures: 0,
+  });
+  expect(
+    (await service.get()).facts.filter((f) => f.text === text),
+  ).toMatchObject([{ status: "suggested" }]);
+});
+
+test("A later unchanged read prevents an older edit from replacing a document", async () => {
+  const service = await project();
+  const initial = snapshot("notion", "Initial plan");
+  await service.connect("notion", connection(), [initial]);
+  const { id } = required(
+    (await service.get()).sources.find((s) => s.provider === "notion"),
+  );
+  const latest = new Date(Date.now() + 2_000).toISOString();
+  await service.control(id, "sync");
+  await finishContext(api, await start(id), { ...initial, modifiedAt: latest });
+  await service.control(id, "sync");
+  await finishContext(api, await start(id), {
+    ...initial,
+    modifiedAt: new Date(Date.parse(latest) - 1_000).toISOString(),
+    passages: [{ location: "First paragraph", text: "Outdated plan" }],
+  });
+  const versions =
+    await admin`select modified_at, passages from context_documents where source_id=${id}`;
+  expect(versions).toHaveLength(1);
+  expect(new Date(versions[0].modified_at).toISOString()).toBe(latest);
+  expect(versions[0].passages).toEqual(initial.passages);
+});
+
+test("Drive advances only on a complete read and resets the lost grant before reconnecting", async () => {
+  const service = await project();
+  const text = "The studio includes two seats.";
+  const original = { ...snapshot("google-docs", text), cursor: randomUUID() };
+  const grant = { ...connection(), drive: true };
+  await service.connect("google-docs", grant, [original]);
+  const { id } = required(
+    (await service.get()).sources.find((s) => s.provider === "google-docs"),
+  );
+  async function sync() {
+    await service.control(id, "sync");
+    return start(id);
+  }
+  const first = await sync();
+  expect(first.connection.drive).toBe(true);
+  expect(first.cursor).toBe(original.cursor);
+  await finishContext(api, first, { status: "retry" });
+  const retry = await sync();
+  expect(retry.cursor).toBe(original.cursor);
+  await finishContext(api, retry, {
+    ...original,
+    status: "partial",
+    cursor: randomUUID(),
+    passages: [],
+  });
+  expect((await service.get()).facts.some((f) => f.text === text)).toBe(true);
+  const resumed = await sync();
+  expect(resumed.cursor).toBe(original.cursor);
+  const complete = { ...original, cursor: randomUUID(), title: "Plans" };
+  await finishContext(api, resumed, complete);
+  const removed = await sync();
+  expect(removed.cursor).toBe(complete.cursor);
+  await finishContext(api, removed, { status: "missing" });
+  const [lost] =
+    await admin`select cursor, status, next_at from context_sources where id=${id}`;
+  expect(lost).toMatchObject({
+    cursor: null,
+    status: "reconnect",
+    next_at: null,
+  });
+  expect((await service.get()).sources.find((s) => s.id === id)).toMatchObject({
+    drive: true,
+    url: original.url,
+    count: 0,
+    title: "Access unavailable",
+  });
+  expect(JSON.stringify(await service.get())).not.toContain(text);
+  expect(await dueContext(api, id)).toEqual([]);
+  const restored = { ...connection(), drive: true };
+  const cursor = randomUUID();
+  expect(
+    await service.connect("google-docs", restored, [{ ...complete, cursor }]),
+  ).toEqual([grant]);
+  await finishContext(api, removed, { status: "denied" });
+  expect(
+    (await service.get()).facts.filter((f) => f.text === text),
+  ).toHaveLength(1);
+  const next = await sync();
+  expect(next.connection).toEqual(restored);
+  expect(next.cursor).toBe(cursor);
+});
+
+test("Concurrent delivery keeps every distinct notification and ignores duplicate receipts", async () => {
+  const service = await project();
+  const item = snapshot("notion", "Current wording");
+  await service.connect("notion", connection(), [item]);
+  const { id } = required(
+    (await service.get()).sources.find((s) => s.provider === "notion"),
+  );
+  const events = Array.from({ length: 5 }, () => randomUUID());
+  const deliver = (event: string) =>
+    signalContext(api, "notion", event, [item.externalId]);
+  const first = await Promise.all([...events, ...events].map(deliver));
+  expect(first.flat()).toEqual(events.map(() => id));
+  const lease = await start(id);
+  await finishContext(api, lease, item);
+  expect((await Promise.all(events.map(deliver))).flat()).toEqual([]);
   expect(await dueContext(api, id)).toEqual([]);
 });
 

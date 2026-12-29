@@ -185,14 +185,19 @@ export function businessContext(
         )
           throw new WorkspaceError(409, "CONTEXT_CHANGED");
         const paused = action === "pause";
+        const until = source.sync?.retryUntil;
+        const waiting = until !== undefined && until > Date.now();
+        if (action === "sync" && (waiting || source.status === "syncing"))
+          return [];
         await tx
           .update(sources)
           .set({
-            status: paused ? "paused" : "syncing",
+            status: paused ? "paused" : waiting ? "retry" : "syncing",
             generation: source.generation + 1,
-            nextAt: paused ? null : new Date(),
-            error: null,
-            failures: source.status === "partial" ? 0 : source.failures,
+            nextAt: paused ? null : waiting ? new Date(until) : new Date(),
+            error: waiting ? source.error : null,
+            failures:
+              source.status === "partial" && !waiting ? 0 : source.failures,
           })
           .where(eq(sources.id, id));
         return [];
@@ -224,6 +229,7 @@ function locked<T>(
   database: Database,
   job: Job,
   run: (tx: Tx, scope: ProviderScope, source: SourceRow) => Promise<T>,
+  signal?: { provider: ContextProvider; locations: string[] },
 ) {
   const { actorId, workspaceId, projectId, sourceId, generation } = job;
   return database.db.transaction(async (tx) => {
@@ -239,7 +245,10 @@ function locked<T>(
         and(
           matches(scope, sources),
           eq(sources.id, sourceId),
-          eq(sources.generation, generation),
+          eq(sources.ownerId, actorId),
+          signal
+            ? eq(sources.provider, signal.provider)
+            : eq(sources.generation, generation),
         ),
       );
     if (
@@ -249,6 +258,13 @@ function locked<T>(
       !row.url ||
       row.status === "paused" ||
       row.status === "reconnect"
+    )
+      return null;
+    if (
+      signal &&
+      !signal.locations.some(
+        (id) => row.externalId === id || row.sync?.eventIds?.includes(id),
+      )
     )
       return null;
     return run(tx, scope, row);
@@ -271,22 +287,27 @@ export async function signalContext(
   const receipt = contextDigest([provider, eventId]);
   const ids: string[] = [];
   for (const job of rows) {
-    const accepted = await locked(database, job, async (tx, _scope, s) => {
-      const previous = s.sync?.receipts ?? [];
-      if (previous.includes(receipt)) return false;
-      const now = new Date();
-      const waiting = s.failures > 0 && s.nextAt && s.nextAt > now;
-      await tx
-        .update(sources)
-        .set({
-          sync: { ...s.sync, receipts: [...previous.slice(-127), receipt] },
-          generation: s.generation + 1,
-          nextAt: waiting ? s.nextAt : now,
-          cursor: null,
-        })
-        .where(eq(sources.id, s.id));
-      return !waiting;
-    });
+    const accepted = await locked(
+      database,
+      job,
+      async (tx, _scope, s) => {
+        const previous = s.sync?.receipts ?? [];
+        if (previous.includes(receipt)) return false;
+        const now = new Date();
+        const waiting = s.failures > 0 && s.nextAt && s.nextAt > now;
+        await tx
+          .update(sources)
+          .set({
+            sync: { ...s.sync, receipts: [...previous.slice(-127), receipt] },
+            generation: s.generation + 1,
+            nextAt: waiting ? s.nextAt : now,
+            cursor: null,
+          })
+          .where(eq(sources.id, s.id));
+        return !waiting;
+      },
+      { provider, locations },
+    );
     if (accepted) ids.push(job.sourceId);
   }
   return ids;
@@ -373,10 +394,12 @@ export async function finishContext(
           ? "v1:" + sealSecret(checkpoint(s.id), result.cursor, key)
           : null;
     const failures = s.failures + 1;
+    const requested = "retryAfter" in result ? result.retryAfter : undefined;
     const delay = Math.max(
-      "retryAfter" in result ? (result.retryAfter ?? 0) : 0,
+      requested ?? 0,
       Math.min(86400, 60 * 2 ** Math.min(failures - 1, 11)),
     );
+    const nextAt = denied ? null : new Date(Date.now() + delay * 1000);
     const error = denied
       ? "Access lost. Reconnect to check this location."
       : withhold
@@ -396,10 +419,11 @@ export async function finishContext(
         sync: {
           ...s.sync,
           issues: partial ? result.issues : undefined,
+          retryUntil: requested ? nextAt?.getTime() : undefined,
           withhold: denied || withhold || s.sync?.withhold,
         },
         failures,
-        nextAt: denied ? null : new Date(Date.now() + delay * 1000),
+        nextAt,
       })
       .where(eq(sources.id, s.id));
     if (denied) {
