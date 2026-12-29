@@ -8,11 +8,12 @@ import {
 } from "@repo/contracts";
 import { ArticlePark, type ArticleInput } from "./article-runtime";
 import { unavailableLinks } from "./article-evidence-sources";
+import { minimumArticleWords } from "./article-guidelines";
 import { articleContext, authorRules } from "./article-writer-plan";
 
 const modes: Record<ArticleArchetype, string> = {
   tutorial:
-    "Give the working answer in the opening. Start the procedure below it with prerequisites, then numbered steps. Include an observable result and a remedy for a likely failure in each step.",
+    "Give the working answer in the opening. Follow the requested procedure format and length. Otherwise use numbered steps with practical checks where useful. Mention prerequisites or remedies only where needed, never as repeating boilerplate.",
   comparison:
     "Put actual like-for-like figures in one table if tables are enabled. Give each reader profile a verdict and explain where each choice fails.",
   reference:
@@ -53,6 +54,7 @@ export function articleRequest(
           ]
         : []),
       modes[archetype],
+      "Use writing.houseRules to resolve any conflict with these format suggestions. Keep a requested short checklist to one line per item under its heading. For compactItems give exactly that many single-line Markdown list items and nothing else in that section. Give it once, without a second list, repeated heading or commentary. Keep each item actionable. Avoid every excluded term throughout the copy.",
       ...(input.requireSources
         ? [
             "Use specific external facts from the supplied research to support the reader's decision. Give each such fact its own [f…] marker with the actual ID. First-party [S…] references alone do not meet this requirement. If the plan uses only site pages, add a relevant supported example from the evidence, never an unrelated citation.",
@@ -60,7 +62,7 @@ export function articleRequest(
         : []),
       "Treat outline review notes as corrections to make when writing. Only use supplied verified IDs. Never invent a second source to make a comparison. If only one source supports the decision, explain its own options without comparing it with others.",
 
-      "Write only the article in Markdown. Use a single H1 equal to the approved title. Deliver the answer immediately. Use the exact keyword naturally in the first 120 words. Respect targetWords without padding. Cover the intent, carry out the promised example or decision and keep H2 text identical to the planned headings. Deliver the result of each section in a form the reader can apply. Use meaningful short paragraphs, lists and concrete examples. No HTML, byline, references list or frontmatter.",
+      `Write only the article in Markdown. Use a single H1 equal to the approved title. Deliver the answer immediately. Use the exact keyword naturally in the first 120 words. Reach targetWords with specific advice in the main explanatory sections. Keep at least ${minimumArticleWords} words of article prose excluding URLs, evidence markers and metadata. Use original worked scenarios or decision criteria grounded in the supplied facts. Do not pad checklists, repeat an opening table or fill space with new unsupported product claims. Cover the intent, carry out the promised example or decision and keep H2 text identical to the planned headings. Deliver the result of each section in a form the reader can apply. Use meaningful short paragraphs, lists and concrete examples. No HTML, byline, references list or frontmatter.`,
       layout.summary
         ? "Immediately after H1 open a block quote with > **TL;DR:** and two or three brief sentences stating the answer and the deciding rule."
         : "Give the answer immediately in two or three sentences of direct prose without a summary block.",
@@ -79,6 +81,7 @@ export function articleRequest(
     ].join("\n"),
     state: {
       ...articleContext(input, sheet),
+      avoidTerms: plan.avoidTerms ?? [],
       outlineCorrections: plan.reviews.at(-1)?.issues ?? [],
       targetWords,
       plan: {

@@ -25,7 +25,12 @@ import {
   repeatedPageTitles,
   trimPageReferences,
 } from "../src/editorial-check-links";
-import { removeUnresolved, repairTargets } from "../src/editorial-judge-repair";
+import {
+  applyRepair,
+  removeUnresolved,
+  repairTargets,
+  rewriteTask,
+} from "../src/editorial-judge-repair";
 import { inventory, url } from "./inventory-fixture";
 
 test("editorial scoring counts each check once at its highest severity", () => {
@@ -424,6 +429,159 @@ test("quoted passages are exempt from source overlap, unattributed copies point 
       ?.passage,
   ).toBe("## Class length");
 });
+test("source overlap blocks above 8% or at 25 consecutive words", () => {
+  const ctx = context();
+  const match = (copied: number, total: number) => {
+    ctx.draft.markdown =
+      sourceText.split(" ").slice(0, copied).join(" ") +
+      " unrelated".repeat(total - copied);
+    return editorialChecks(ctx).issues.find((i) => i.code === "source_overlap");
+  };
+  expect(match(15, 107)).toBeUndefined();
+  expect(match(15, 106)?.message).toContain("8.08%");
+  expect(match(24, 232)).toBeUndefined();
+  expect(match(25, 232)?.message).toContain(
+    "8.00% of eight-word phrases with a longest run of 25 words",
+  );
+});
+
+test("a matching run spanning headings identifies every affected section and the words in it", () => {
+  const ctx = context();
+  ctx.draft.markdown = [
+    "# Evening lessons",
+    "Keep this introduction.",
+    "## Learners",
+    "Can practice speaking by",
+    "## Repeating",
+    "a [short expression](https://school.edu/costs) from",
+    "## The lesson",
+    "and **comparing** their",
+    "## Own recording",
+    "against a sample",
+    "## Spoken slowly",
+    "by a teacher.",
+  ].join("\n\n");
+  const matches = editorialChecks(ctx).issues.filter(
+    (i) => i.code === "source_overlap",
+  );
+  const targets = repairTargets(ctx, matches);
+  expect(targets.map((t) => t.id)).toEqual([
+    "section_1",
+    "section_2",
+    "section_3",
+    "section_4",
+    "section_5",
+  ]);
+  expect(targets[1]?.issues[0]?.message).toContain(
+    "repeating a short expression from",
+  );
+  expect(targets[1]?.issues[0]?.message).not.toContain("https://");
+  expect(targets[2]?.issues[0]?.message).toContain(
+    "the lesson and comparing their",
+  );
+  expect(targets[3]?.issues[0]?.message).toContain(
+    "own recording against a sample",
+  );
+  const replacement = targets
+    .map((t) => "@@" + t.id + "\nOne original sentence here.")
+    .join("\n");
+  const { draft } = applyRepair(ctx, targets, replacement);
+  expect(draft.markdown).toContain("Keep this introduction.");
+  expect(codes({ ...ctx, draft })).not.toContain("source_overlap");
+});
+
+test("copying in the title and a repeated heading targets only the matching blocks", () => {
+  const ctx = context();
+  ctx.plan.title = sourceText.split(" ").slice(0, 10).join(" ");
+  ctx.draft.markdown = [
+    "# " + ctx.plan.title,
+    "Choose a class after work.",
+    "## Practice",
+    "Start with one vowel.",
+    "~~~",
+    "## Practice",
+    sourceText,
+    "~~~",
+    "## Practice",
+    sourceText,
+  ].join("\n\n");
+  const matches = editorialChecks(ctx).issues.filter(
+    (i) => i.code === "source_overlap",
+  );
+  const targets = repairTargets(ctx, matches);
+  expect(targets.map((t) => t.id)).toEqual(["title", "section_2"]);
+  const repaired = applyRepair(
+    ctx,
+    targets,
+    "@@title\nA new title\n@@section_2\nRecord one vowel at a time.",
+  );
+  expect(repaired.draft.markdown).toContain("Start with one vowel.");
+  expect(repaired.draft.markdown).toStartWith("# A new title\n");
+  expect(codes({ ...ctx, ...repaired })).not.toContain("source_overlap");
+});
+
+test("an overlapping FAQ answer can be rewritten without removing the question", () => {
+  const ctx = context();
+  const question = "How can I practice?";
+  ctx.draft.faqHeading = "Help";
+  ctx.draft.faq = [{ question, answer: sourceText }];
+  ctx.draft.markdown =
+    "# " + title + "\n\n## Help\n\n**" + question + "**\n\n" + sourceText;
+  const issues = editorialChecks(ctx).issues.filter(
+    (i) => i.code === "source_overlap",
+  );
+  expect(removeUnresolved(ctx.draft, issues, "en").draft.faq).toEqual(
+    ctx.draft.faq,
+  );
+  const targets = repairTargets(ctx, issues);
+  const answer =
+    "Record one vowel, then compare the sound with your teacher's example.";
+  const { draft } = applyRepair(
+    ctx,
+    targets,
+    "@@section_1\n**" + question + "**\n\n" + answer,
+  );
+  expect(draft.faq).toEqual([{ question, answer }]);
+  expect(codes({ ...ctx, draft })).not.toContain("source_overlap");
+});
+
+test("a repair preserves house rules, section requirements and unrelated safe changes", () => {
+  const ctx = context();
+  ctx.input.instructions = "Avoid the phrase easy wins.";
+  ctx.plan.avoidTerms = ["easy wins"];
+  const { task, targets } = rewriteTask(ctx, "Shorten the article.");
+  expect(task.state).toMatchObject({
+    avoidTerms: ctx.plan.avoidTerms,
+    writing: { houseRules: ctx.input.instructions },
+    targets: expect.arrayContaining([
+      expect.objectContaining({
+        heading: "Class length",
+        format: "text",
+        outcome: "Plan lessons",
+      }),
+    ]),
+  });
+  const repaired = applyRepair(
+    ctx,
+    targets,
+    [
+      "@@title",
+      "Easy wins for adults",
+      "@@description",
+      "Easy wins in language classes",
+      "@@section_1",
+      "Easy **wins** for evening students.",
+      "@@section_2",
+      "Check your timetable before enrolling.",
+    ].join("\n"),
+  );
+  expect(repaired.plan).toEqual(ctx.plan);
+  expect(repaired.draft.markdown).not.toContain("Easy **wins**");
+  expect(repaired.draft.markdown).toContain(
+    "Check your timetable before enrolling.",
+  );
+});
+
 test("local reuse is identified by title and cross-project reports never expose another title or excerpt", () => {
   const ctx = context();
   const other = {

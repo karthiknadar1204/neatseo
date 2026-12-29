@@ -19,6 +19,12 @@ import {
   removeUnresolved,
 } from "../src/editorial-judge-repair";
 import { sectionBlocks, syncFaq } from "../src/editorial-judge-sections";
+import {
+  guidelineIssues,
+  introducedTerms,
+  specifiedTerms,
+} from "../src/article-guidelines";
+import { repairMode } from "../src/editorial-workflow";
 import { rubricTask, rubricResult } from "../src/editorial-judge";
 
 const title = "Storage capacity for a team";
@@ -101,6 +107,152 @@ const draft: ArticleDraft = {
   warnings: [],
 };
 const ctx = { plan, draft, input, evidence, round: 0 };
+
+test("a project can exclude its own phrases without matching code, links or unrelated words", () => {
+  const avoidTerms = specifiedTerms(
+    "Evita rápido y sin coste. N'utilisez pas «prêt à porter».",
+    ["rápido", "sin coste", "SIN COSTE", "prêt à porter", "unrelated"],
+  );
+  const brief = { ...plan, avoidTerms };
+  expect(avoidTerms).toHaveLength(3);
+  expect(
+    introducedTerms("", "RÁPIDO. Sin **coste**. Prêt à porter!", brief),
+  ).toEqual(avoidTerms);
+  expect(
+    introducedTerms(
+      "",
+      "Rápidos [guide](https://site.test/rápido) `sin coste`\n~~~\nprêt à porter\n~~~",
+      brief,
+    ),
+  ).toEqual([]);
+  expect(introducedTerms("Rápido", "Rápido, rápido", brief)).toEqual([
+    "rápido",
+  ]);
+  expect(introducedTerms("", "sin coste", plan)).toEqual([]);
+});
+
+test("length repairs leave checklists alone and factual fixes keep the requested list shape", () => {
+  const brief = {
+    ...plan,
+    sections: [
+      {
+        heading: "Check",
+        outcome: "Verify the account",
+        format: "list",
+        compactItems: 2,
+        factIds: ["f1"],
+      },
+    ],
+  };
+  const original = "1. Count users.\n2. Measure usage.";
+  const article = {
+    ...ctx,
+    plan: brief,
+    draft: {
+      ...draft,
+      markdown: draft.markdown.replace("Keep this intact.", original),
+    },
+  };
+  const length = repairTargets(article, [
+    { code: "word_count", severity: "block", message: "Expand the article." },
+  ]);
+  expect(length.map((t) => t.id)).toEqual(["section_0", "section_1"]);
+  expect(
+    guidelineIssues(
+      brief,
+      article.draft.markdown.replace("## Check", "## Elsewhere"),
+    ),
+  ).toContainEqual(
+    expect.objectContaining({ code: "heading_hierarchy", severity: "block" }),
+  );
+  const invalid = original + "\n\nUnnecessary repetition.";
+  const issues = guidelineIssues(
+    brief,
+    article.draft.markdown.replace(original, invalid),
+  );
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    sectionId: "section_2",
+    severity: "block",
+  });
+  const targets = repairTargets(article, issues);
+  for (const candidate of [
+    invalid,
+    "1. Check limits.",
+    original + "\n3. Check access.",
+  ]) {
+    expect(
+      applyRepair(article, targets, "@@section_2\n" + candidate).draft,
+    ).toEqual(article.draft);
+  }
+  const corrected = "- Check accounts.\n- Measure monthly usage.";
+  const patch = applyRepair(article, targets, "@@section_2\n" + corrected);
+  expect(patch.draft.markdown).toContain(corrected);
+  expect(guidelineIssues(brief, patch.draft.markdown)).toEqual([]);
+});
+
+test("explicit wording violations identify every affected repair target", () => {
+  const article = {
+    ...ctx,
+    plan: {
+      ...plan,
+      title: "Capacity today",
+      description: "Today",
+      avoidTerms: ["today"],
+    },
+    draft: {
+      ...draft,
+      markdown:
+        "# Capacity today\n\nStart today.\n\n## Check\n\nReview **today**.\n\n## Check\n\nFinish today.",
+    },
+  };
+  const issues = guidelineIssues(article.plan, article.draft.markdown);
+  expect(repairTargets(article, issues).map((t) => t.id)).toEqual([
+    "title",
+    "description",
+    "section_0",
+    "section_1",
+    "section_2",
+  ]);
+  expect(issues.every((i) => i.severity === "block")).toBeTrue();
+});
+
+test("the brief is judged independently of general style and late repairs stay bounded", () => {
+  expect(rubricTask(ctx).questions.house_rules).toBeUndefined();
+  const article = {
+    ...ctx,
+    input: {
+      ...input,
+      instructions: "In Check, provide a short list of two actions.",
+    },
+  };
+  const { house_rules } = rubricTask(article).questions;
+  const result = rubricResult(
+    article,
+    { house_rules: house_rules! },
+    {
+      house_rules: {
+        type: "choice",
+        choice: "section_2",
+        confidence: 0.95,
+        probabilities: { section_2: 0.95, none: 0.05 },
+      },
+    },
+  );
+  const blockers = result.issues.filter((i) => i.severity === "block");
+  expect(repairTargets(article, blockers).map((t) => t.id)).toEqual([
+    "section_2",
+  ]);
+  for (const code of ["source_overlap", "style_overlap", "site_voice"]) {
+    const issues = [{ ...blockers[0]!, code }];
+    expect(repairMode(2, false, issues)).toBe("patch");
+    expect(repairMode(3, false, issues)).toBe("fallback");
+  }
+  expect(
+    repairMode(2, false, [{ ...blockers[0]!, code: "unsupported_claim" }]),
+  ).toBe("fallback");
+  expect(repairMode(2, true, blockers)).toBe("numeric");
+});
 const issue: EditorialIssue = {
   code: "unsupported_number",
   severity: "block",

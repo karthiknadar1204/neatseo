@@ -5,7 +5,7 @@ import {
 } from "./context-dependencies";
 import { liveEvidence } from "./editorial-live";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
-import type { EditorialReport } from "@repo/contracts";
+import type { EditorialIssue, EditorialReport } from "@repo/contracts";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { required, type Tx } from "./tenant";
@@ -38,6 +38,19 @@ import type { EditorialContext } from "./editorial-context";
 
 const patchLimit = 2;
 const passLimit = 8;
+
+export function repairMode(
+  patches: number,
+  preflight: boolean,
+  blocking: EditorialIssue[],
+) {
+  if (preflight) return "numeric";
+  if (patches < patchLimit) return "patch";
+  const needsRewrite = blocking.some((issue) =>
+    ["source_overlap", "style_overlap", "site_voice"].includes(issue.code),
+  );
+  return patches === patchLimit && needsRewrite ? "patch" : "fallback";
+}
 
 export async function reviewContext(
   tx: Tx,
@@ -327,11 +340,7 @@ export async function reviewPass(
     };
     retry = true;
   } else if (canRepair) {
-    const mode = preflight
-      ? "numeric"
-      : progress.patches < patchLimit
-        ? "patch"
-        : "fallback";
+    const mode = repairMode(progress.patches, preflight, blocking);
     const repaired = await editorialRepair(
       reviewed,
       runtime,

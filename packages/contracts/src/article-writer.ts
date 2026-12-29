@@ -13,6 +13,7 @@ export type ArticleReview = {
 export type ArticleArchetype = (typeof articleArchetypes)[number];
 
 export type ArticlePlan = {
+  avoidTerms?: string[];
   mode: "new" | "edit";
   targetUrl: string | null;
   archetype: ArticleArchetype;
@@ -27,6 +28,7 @@ export type ArticlePlan = {
   sections: {
     heading: string;
     outcome: string;
+    compactItems?: number;
     format: string;
     factIds: string[];
   }[];
@@ -68,6 +70,7 @@ export const articleArchetypes = articleTypes;
 const evidenceIds = z.array(item(32)).check(z.maxLength(100));
 const heading = item(300).check(z.regex(/^[^\r\n]+$/));
 export const articleOutline = z.object({
+  avoidTerms: z.optional(z.array(item(160)).check(z.maxLength(80))),
   angle: item(1400),
   reader: item(1000),
   intent: z.array(item(600)).check(z.minLength(1), z.maxLength(40)),
@@ -82,6 +85,7 @@ export const articleOutline = z.object({
       z.object({
         heading,
         outcome: item(1600),
+        compactItems: z.optional(z.int().check(z.positive())),
         format: item(500),
         factIds: evidenceIds,
       }),

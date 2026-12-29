@@ -8,6 +8,7 @@ export type EditorialIssue = {
   severity: "block" | "warning";
   message: string;
   passage?: string;
+  sectionId?: string;
   factIds?: string[];
   confidence?: number;
 };

@@ -305,7 +305,10 @@ export function prioritizeSubmitted(
 }
 
 export function* evidenceHashes(text: string, language: string) {
-  const tokens = words(text, language);
+  yield* shingleHashes(words(text, language));
+}
+
+export function* shingleHashes(tokens: string[]) {
   for (let i = 0; i <= tokens.length - 8; i++) {
     const phrase = tokens.slice(i, i + 8).join(" ");
     let hash = 2166136261;

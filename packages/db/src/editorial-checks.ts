@@ -16,6 +16,7 @@ import {
   verifyNumbers,
 } from "./editorial-check-numbers";
 import { misplacedSections } from "./editorial-sections";
+import { guidelineIssues, minimumArticleWords } from "./article-guidelines";
 import { checkOriginality } from "./editorial-check-originality";
 import { canonicalLinks, checkLinks } from "./editorial-check-links";
 import {
@@ -244,10 +245,10 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
     words(s.replace(inlineLink, "$1").replace(inlineCode, " "), language);
   const tokens = tokenize(visible);
   const upper = Math.max(2200, Math.round(plan.targetWords * 1.4));
-  if (tokens.length < 700 || tokens.length > upper)
+  if (tokens.length < minimumArticleWords || tokens.length > upper)
     report(
       "word_count",
-      `This draft has ${tokens.length} words. Keep it between 700 and ${upper} words.`,
+      `This draft has ${tokens.length} words. Keep it between ${minimumArticleWords} and ${upper} words.`,
     );
   const headings = [...visible.matchAll(/^ {0,3}(#{1,6})[ \t]+(.+)$/gm)];
   if (
@@ -429,5 +430,6 @@ export function editorialChecks(ctx: EditorialContext) {
   structuralChecks(updated, report);
   checkOriginality(updated, issues);
   const draft = checkLinks(updated, issues, fixes);
+  issues.push(...guidelineIssues(plan, draft.markdown));
   return { issues, fixes, draft, plan, score: editorialScore(issues) };
 }

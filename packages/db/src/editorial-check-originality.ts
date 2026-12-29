@@ -4,7 +4,12 @@ import type {
   ArticlePlan,
   EditorialIssue,
 } from "@repo/contracts";
-import { evidenceHashes } from "./article-evidence-sources";
+import {
+  evidenceHashes,
+  shingleHashes,
+  words,
+} from "./article-evidence-sources";
+import { sectionBlocks } from "./editorial-judge-sections";
 import { outlineSignature, urlSegment } from "./article-writer-plan";
 import type { EditorialContext } from "./editorial-context";
 import { proseLines, inlineCode, inlineLink } from "./editorial-check-numbers";
@@ -133,18 +138,27 @@ function checkCorpus(
 }
 
 function overlap(hashes: number[], source: Set<number>) {
+  const runs: { start: number; end: number }[] = [];
   let hits = 0,
-    run = 0,
     longest = 0;
-  for (const n of hashes) {
-    if (!source.has(n)) {
-      run = 0;
-      continue;
-    }
+  for (const [i, hash] of hashes.entries()) {
+    if (!source.has(hash)) continue;
     hits++;
-    longest = Math.max(longest, ++run + 7);
+    const last = runs.at(-1);
+    if (last && last.end === i + 7) last.end++;
+    else runs.push({ start: i, end: i + 8 });
+    longest = Math.max(longest, i + 8 - runs.at(-1)!.start);
   }
-  return { longest, fraction: hits / Math.max(hashes.length, 1) };
+  return { runs, longest, fraction: hits / Math.max(hashes.length, 1) };
+}
+
+function proseWords(markdown: string, language: string) {
+  const text = proseLines(markdown)
+    .lines.join("\n")
+    .replace(inlineCode, " ")
+    .replace(inlineLink, "$1")
+    .replace(/"[^"\n]{20,}"|“[^”\n]{20,}”|「[^」\n]{8,}」|«[^»\n]{20,}»/g, " ");
+  return words(text, language);
 }
 
 export function checkOriginality(
@@ -152,18 +166,22 @@ export function checkOriginality(
   issues: EditorialIssue[],
 ) {
   checkCorpus(ctx, issues);
-  const text = proseLines(ctx.draft.markdown)
-    .lines.join("\n")
-    .replace(inlineCode, " ")
-    .replace(inlineLink, "$1")
-    .replace(/"[^"\n]{20,}"|“[^”\n]{20,}”|「[^」\n]{8,}」|«[^»\n]{20,}»/g, " ");
-  const hashes = (s: string) => [
-    ...evidenceHashes(s, ctx.input.market.language),
-  ];
-  const all = hashes(text);
-  const sections = text
-    .split(/(?=^## )/m)
-    .map((s) => ({ section: s.split("\n", 1)[0]!, ids: hashes(s) }));
+  const { markdown } = ctx.draft;
+  const { language } = ctx.input.market;
+  const tokens: string[] = [];
+  const sections: { id: string; line: string; from: number; to: number }[] = [];
+  const add = (id: string, line: string, text: string) => {
+    const from = tokens.length;
+    for (const word of proseWords(text, language)) tokens.push(word);
+    sections.push({ id, line, from, to: tokens.length });
+  };
+  for (const { id, line, start, end } of sectionBlocks(markdown)) {
+    if (id === "section_0" && line) {
+      add("title", line, line);
+      add(id, "Introduction", markdown.slice(line.length, end));
+    } else add(id, line || "Introduction", markdown.slice(start, end));
+  }
+  const all = [...shingleHashes(tokens)];
   const samples = ctx.input.writing?.examples ?? [];
   const references = [
     ...ctx.evidence.sources.map((s) => ({
@@ -174,27 +192,42 @@ export function checkOriginality(
     ...samples.map((sample) => ({
       style: true,
       label: sample.title,
-      shingles: hashes(sample.text),
+      shingles: [...evidenceHashes(sample.text, language)],
     })),
   ];
   for (const reference of references) {
     if (!reference.shingles.length) continue;
-    const set = new Set(reference.shingles);
-    const { fraction, longest } = overlap(all, set);
+    const { runs, fraction, longest } = overlap(
+      all,
+      new Set(reference.shingles),
+    );
     if (fraction <= 0.08 && longest < 25) continue;
-    const matches = sections
-      .map(({ section, ids }) => ({ section, ...overlap(ids, set) }))
-      .filter((m) => m.longest)
-      .sort((a, b) => b.longest - a.longest || b.fraction - a.fraction)
-      .slice(0, 3);
-    for (const match of matches.length ? matches : [null])
+    const problem = reference.style
+      ? `Use “${reference.label}” for voice only.`
+      : `${reference.label} matches ${(fraction * 100).toFixed(2)}% of eight-word phrases with a longest run of ${longest} words.`;
+    let first = 0;
+    for (const { id, line, from, to } of sections) {
+      while (runs[first] && runs[first]!.end <= from) first++;
+      const phrases = new Set<string>();
+      for (let i = first; i < runs.length; i++) {
+        const { start, end } = runs[i]!;
+        if (start >= to) break;
+        const phrase = tokens.slice(Math.max(start, from), Math.min(end, to));
+        if (!phrase.length || (id === "title" && phrase.length < 8)) continue;
+        phrases.add(
+          phrase.length <= 48
+            ? phrase.join(" ")
+            : `${phrase.slice(0, 16).join(" ")} … ${phrase.slice(-8).join(" ")} (${phrase.length} words)`,
+        );
+      }
+      if (!phrases.size) continue;
       issues.push({
         code: reference.style ? "style_overlap" : "source_overlap",
         severity: "block",
-        passage: match?.section,
-        message: reference.style
-          ? `Rewrite the passage shared with “${reference.label}” in fresh wording. Use the example for voice only.`
-          : `${reference.label} matches ${Math.round(fraction * 100)}% of eight-word phrases with a longest run of ${longest} words. Paraphrase or mark a short attributed quotation.`,
+        sectionId: id,
+        passage: line,
+        message: `${problem} Rewrite the wording shared with the reference, including “${[...phrases].join("” · “")}”.`,
       });
+    }
   }
 }
