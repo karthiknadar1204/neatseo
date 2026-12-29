@@ -1,0 +1,272 @@
+import { and, desc, eq } from "drizzle-orm";
+import {
+  duplicateKey,
+  keywordLocations,
+  normalizeWebsite,
+  ownsSourcePage,
+  sourceDomain,
+  visibilityQuestion,
+  type LibraryContext,
+  type VisibilityQuestion,
+} from "@repo/contracts";
+import { publicContextFacts, contextRoute } from "./context-public";
+import { type Site } from "./inventory";
+import { inventories } from "./inventory-schema";
+import { defaultMarket } from "./keyword-rules";
+import { marketFor, querySeeds, inMarket } from "./keyword-store";
+import { keywordTasks } from "./keyword-schema";
+import { matches, type ProviderScope } from "./provider-targets";
+import { preferences } from "./setup-rules";
+import { siteReads } from "./site-schema";
+import type { Tx } from "./tenant";
+
+export function targetAllowed(catalog: LibraryContext, url: string) {
+  const hosts = [catalog.hostname, ...(catalog.subdomains ?? [])];
+  return (
+    !url ||
+    (!!normalizeWebsite(url) &&
+      ownsSourcePage(
+        url,
+        new Set(hosts.map(sourceDomain)),
+        catalog.exclusions ?? [],
+      ))
+  );
+}
+
+export async function visibilitySite(tx: Tx, scope: ProviderScope, site: Site) {
+  const [scan] = await tx
+    .select({ profile: inventories.profile })
+    .from(inventories)
+    .where(
+      and(
+        matches(scope, inventories),
+        eq(inventories.url, site.url),
+        eq(inventories.exclusions, site.exclusions),
+      ),
+    );
+  const [read] = await tx
+    .select({ data: siteReads.data })
+    .from(siteReads)
+    .where(matches(scope, siteReads))
+    .orderBy(desc(siteReads.readAt))
+    .limit(1);
+  const profile = scan?.profile;
+  const pref = preferences(site, read?.data ?? null, profile ?? null);
+  const market =
+    site.market ||
+    keywordLocations[defaultMarket(pref.country, pref.language).country].label;
+  return {
+    profile,
+    site: {
+      ...site,
+      company: pref.company,
+      language: site.language || pref.language,
+      market,
+    },
+  };
+}
+
+export async function suggestVisibilityQuestions(
+  tx: Tx,
+  scope: ProviderScope,
+  catalog: LibraryContext,
+  profile: Awaited<ReturnType<typeof visibilitySite>>["profile"],
+) {
+  const { company, market, language } = catalog;
+  const locale = defaultMarket(market, language);
+  const stored = await marketFor(tx, scope, locale);
+  const queries = await querySeeds(tx, scope, []);
+  const route = await contextRoute(tx, scope);
+  const facts = route
+    ? await publicContextFacts(tx, scope, new Date(), route)
+    : [];
+  const [scan] = await tx
+    .select({ snapshot: inventories.snapshot })
+    .from(inventories)
+    .where(
+      and(
+        matches(scope, inventories),
+        eq(inventories.url, catalog.url),
+        eq(inventories.exclusions, catalog.exclusions ?? []),
+      ),
+    );
+  const pages =
+    scan?.snapshot?.source === "repo"
+      ? []
+      : (scan?.snapshot?.pages.filter(
+          (p) => p.exact && targetAllowed(catalog, p.url),
+        ) ?? []);
+  const keywords = await tx
+    .select({ data: keywordTasks.response })
+    .from(keywordTasks)
+    .where(
+      and(
+        inMarket(scope, locale, sourceDomain(catalog.hostname)),
+        eq(keywordTasks.status, "complete"),
+      ),
+    )
+    .orderBy(desc(keywordTasks.settledAt))
+    .limit(5);
+  const terms = [
+    ...new Set([
+      ...(stored?.tracked ?? []).map((t) => t.keyword),
+      ...keywords.flatMap((k) => k.data?.metrics?.map((m) => m.keyword) ?? []),
+    ]),
+  ];
+  const first = (items: (string | undefined)[]) =>
+    items.find((i) => i?.trim() && i.length <= 120);
+  const buyer =
+    first([catalog.buyers[0]?.name, profile?.audience]) ??
+    "Potential customers";
+  const product =
+    first([catalog.products[0]?.name, company]) ??
+    catalog.hostname.slice(0, 120);
+  const category = first([
+    profile?.categories[0],
+    catalog.topics[0]?.name,
+    terms[0],
+    queries[0],
+    profile?.tags[0],
+  ]);
+  const result = new Map<string, VisibilityQuestion>();
+  function add(
+    text: string,
+    topic: string,
+    intent: string,
+    evidence: string,
+    targetUrl: string,
+    overrides: Partial<VisibilityQuestion>,
+  ) {
+    const parsed = visibilityQuestion.safeParse({
+      text,
+      topic,
+      product,
+      buyer,
+      source: "template",
+      journey: "consideration",
+      intent,
+      evidence,
+      targetUrl: targetAllowed(catalog, targetUrl) ? targetUrl : "",
+      market,
+      language,
+      ...overrides,
+    });
+    if (!parsed.success) return;
+    const key = duplicateKey(parsed.data);
+    if (!result.has(key)) result.set(key, parsed.data);
+  }
+  const english = new Intl.Locale(language).language === "en";
+  const phrase = (text: string) => text.replace(/[.!?…]+$/u, "").trim();
+  if (english && category) {
+    add(
+      `What are the best options for ${phrase(category)}?`,
+      category,
+      "Find options",
+      "Website category or search topic · " + category,
+      "",
+      { journey: "awareness" },
+    );
+  }
+  for (const query of queries.slice(0, 3)) {
+    add(
+      english && !query.endsWith("?")
+        ? `What are my options for ${phrase(query)}?`
+        : query,
+      query,
+      "Explore options",
+      "Search Console · " + query,
+      "",
+      { journey: "awareness" },
+    );
+  }
+  for (const term of terms.slice(0, 3)) {
+    add(
+      english
+        ? `What should I look for when choosing a solution for ${phrase(term)}?`
+        : term,
+      term,
+      "Evaluate solutions",
+      "Keyword research · " + term,
+      "",
+      {},
+    );
+  }
+  for (const page of pages.filter((p) => p.purpose !== "home").slice(0, 4)) {
+    const title = first([
+      page.h1 ?? undefined,
+      page.title ?? undefined,
+      ...page.headings,
+    ]);
+    if (!title) continue;
+    const question = page.headings.find((h) => h.endsWith("?"));
+    add(
+      question ??
+        (english ? `What do I need to know about ${phrase(title)}?` : title),
+      title,
+      "Learn how",
+      "Website · " + page.url,
+      page.url,
+      { journey: "awareness" },
+    );
+  }
+  if (english) {
+    for (const problem of profile?.problems.slice(0, 3) ?? []) {
+      add(
+        `What can help me address this problem? ${problem}`,
+        category ?? problem,
+        "Solve a problem",
+        "Website audience needs · " + problem,
+        "",
+        { journey: "awareness" },
+      );
+    }
+    for (const fact of facts.slice(0, 5)) {
+      const audience = first([fact.audience, buyer])!;
+      const offering = first([fact.product, product])!;
+      const focus = first([category, offering])!;
+      add(
+        `What should ${audience} consider when evaluating ${phrase(focus)}?`,
+        focus,
+        "Evaluate audience fit",
+        "Approved public context · " + fact.text.slice(0, 900),
+        "",
+        { buyer: audience, product: offering },
+      );
+    }
+    for (const offering of (profile?.offerings ?? []).slice(0, 2)) {
+      add(
+        `Which alternatives should I compare for ${phrase(offering)}?`,
+        category ?? offering,
+        "Compare options",
+        "Website offering · " + offering,
+        "",
+        {},
+      );
+    }
+    const focus = category ?? product;
+    const rival = catalog.competitors.find((r) => r.confirmed);
+    add(
+      rival
+        ? `How do ${company} and ${rival.name} compare${category ? " for " + category : ""}?`
+        : `What are the alternatives to ${company}?`,
+      focus,
+      "Compare alternatives",
+      rival
+        ? "Confirmed competitor · " + rival.name
+        : "Website · " + catalog.hostname,
+      "",
+      { journey: "decision" },
+    );
+    add(
+      category
+        ? `How does ${company} help with ${phrase(category)}?`
+        : `Who is ${company} best suited for?`,
+      focus,
+      "Evaluate the brand",
+      "Website · " + catalog.hostname,
+      catalog.url,
+      { journey: "decision" },
+    );
+  }
+  return [...result.values()];
+}

@@ -8,6 +8,8 @@ import {
   dashboardViewInput,
   libraryState,
   questionSet,
+  visibilitySetup,
+  visibilitySetInput,
   reportGroups,
   unmeasuredPrompts,
   type QuestionInput,
@@ -527,6 +529,115 @@ test("dashboard filters, cursors and shared views stay within the selected proje
     expect(await reader.views()).toEqual([]);
   } finally {
     await db`delete from "user" where id in (${owner.id},${editor.id},${viewer.id})`;
+    await Promise.all([db.close(), api.close()]);
+  }
+}, 30000);
+
+test("visibility preview works before a library exists and freezes separate approved baselines without spending", async () => {
+  const { db, api } = localDatabase();
+  const owner = actor("Owner"),
+    editor = actor("Editor");
+  const agency = workspaceService(api, owner);
+  try {
+    await api.db.insert(authSchema.user).values([owner, editor]);
+    const { id: w } = await agency.createWorkspace("Visibility");
+    const { id: p } = await agency.createProject(w, "A new site");
+    await siteService(api, owner, w, p).add({
+      url: "https://" + p + ".invalid/",
+    });
+    const invite = await agency.invite(w, {
+      email: editor.email,
+      role: "editor",
+      projectIds: [p],
+    });
+    await workspaceService(api, editor).accept(invite.token);
+    const service = libraryService(api, owner, w, p);
+    const preview = visibilitySetup.parse(await service.visibilitySetup());
+    expect(preview.sets).toEqual([]);
+    expect(preview.suggestions.length).toBeGreaterThan(0);
+    await expect(service.get()).rejects.toMatchObject({
+      code: "PROFILE_REQUIRED",
+    });
+    const initial = visibilitySetInput.parse({
+      revision: preview.revision,
+      company: "Birch",
+      brandNames: { aliases: ["Birch Work"], exclusions: [] },
+      competitors: [
+        {
+          name: "Hazel",
+          aliases: ["Hazel Work"],
+          domains: ["hazel.invalid"],
+          confirmed: true,
+          exclusions: [],
+          evidence: "Team",
+        },
+      ],
+      questions: [
+        {
+          ...preview.suggestions[0],
+          text: "Where can I manage documents?",
+          targetUrl: "",
+          product: "Birch",
+        },
+      ],
+      track: "monitoring",
+    });
+    await expect(
+      libraryService(api, editor, w, p).saveVisibilitySet(initial),
+    ).rejects.toMatchObject({ status: 403 });
+    await expect(
+      service.saveVisibilitySet({
+        ...initial,
+        questions: [
+          { ...initial.questions[0]!, targetUrl: "https://another.invalid" },
+        ],
+      }),
+    ).rejects.toMatchObject({ code: "INVALID_TARGET" });
+    const fixed = questionSet.parse(await service.saveVisibilitySet(initial));
+    expect(fixed.questions[0]).toMatchObject({
+      kind: "discovery",
+      revision: 1,
+      status: "approved",
+      targetUrl: "",
+    });
+    expect(fixed.context.competitors[0]?.name).toBe("Hazel");
+    await expect(service.saveVisibilitySet(initial)).rejects.toMatchObject({
+      code: "STALE_REVISION",
+    });
+    const later = visibilitySetup.parse(await service.visibilitySetup());
+    const exp = await service.saveVisibilitySet({
+      ...initial,
+      competitors: later.catalog.competitors,
+      revision: later.revision,
+      track: "experiment",
+    });
+    expect(exp.questions[0]?.id).not.toEqual(fixed.questions[0]?.id);
+    const after = visibilitySetup.parse(await service.visibilitySetup());
+    expect(after.sets.map((s) => s.track)).toEqual([
+      "experiment",
+      "monitoring",
+    ]);
+    const changed = await service.saveVisibilitySet({
+      ...initial,
+      competitors: after.catalog.competitors,
+      revision: after.revision,
+      questions: [
+        {
+          ...initial.questions[0]!,
+          id: fixed.questions[0]!.id,
+          text: "How do Birch and Hazel compare?",
+        },
+      ],
+    });
+    expect(changed.questions[0]).toMatchObject({
+      kind: "comparison",
+      id: fixed.questions[0]?.id,
+      revision: 2,
+    });
+    expect((await service.getSet(fixed.id)).questions).toEqual(fixed.questions);
+    expect((await service.getSet(exp.id)).questions).toEqual(exp.questions);
+  } finally {
+    await db`delete from "user" where id in (${owner.id},${editor.id})`;
     await Promise.all([db.close(), api.close()]);
   }
 }, 30000);

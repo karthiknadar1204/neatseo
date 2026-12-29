@@ -88,9 +88,10 @@ export const questionInput = z.strictObject({
   journey: z.enum(["awareness", "consideration", "decision", "retention"]),
   intent: item(120),
   constraints: bounded(500),
-  targetUrl: item(2048).check(
+  targetUrl: bounded(2048).check(
     z.refine(
-      (url) => /^https?:\/\//i.test(url) && normalizeWebsite(url) !== null,
+      (url) =>
+        !url || (/^https?:\/\//i.test(url) && normalizeWebsite(url) !== null),
     ),
   ),
   source: z.enum(["manual", "csv", "template", "variant", "onboarding"]),

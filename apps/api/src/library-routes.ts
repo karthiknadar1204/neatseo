@@ -7,6 +7,8 @@ import {
   resourceId,
   reviewInput,
   rivalInput,
+  visibilityIdentity,
+  visibilitySetInput,
   viewInput,
   type CurrentUser,
 } from "@repo/contracts";
@@ -30,6 +32,15 @@ export function libraryRoutes(database: Database) {
     return next();
   });
 
+  api.get("/visibility/setup", async (c) =>
+    c.json(await c.var.library.visibilitySetup()),
+  );
+  api.patch("/visibility/identity", json(visibilityIdentity), async (c) =>
+    c.json(await c.var.library.saveVisibilityIdentity(c.req.valid("json"))),
+  );
+  api.post("/visibility/sets", json(visibilitySetInput), async (c) =>
+    c.json(await c.var.library.saveVisibilitySet(c.req.valid("json")), 201),
+  );
   api.get("/library", async (c) => c.json(await c.var.library.get()));
   api.get("/products", async (c) => c.json(await c.var.library.products()));
   api.patch("/products/:id", json(aliases), async (c) =>

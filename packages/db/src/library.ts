@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import {
   classifyQuestion,
@@ -21,6 +22,9 @@ import {
   type RivalInput,
   type SetSummary,
   type ViewInput,
+  type VisibilityIdentity,
+  type VisibilitySetInput,
+  type VisibilitySetup,
 } from "@repo/contracts";
 import {
   and,
@@ -32,6 +36,11 @@ import {
   sql,
   type SQLWrapper,
 } from "drizzle-orm";
+import {
+  suggestVisibilityQuestions,
+  visibilitySite,
+  targetAllowed,
+} from "./visibility-suggestions";
 import type { Database } from "./index";
 import { matches as inProject } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
@@ -63,7 +72,10 @@ type Site = Pick<
 >;
 
 function fingerprint(input: QuestionInput) {
-  return createHash("sha256").update(duplicateKey(input)).digest("hex");
+  return createHash("sha256")
+    .update(input.track === "experiment" ? "experiment:" : "")
+    .update(duplicateKey(input))
+    .digest("hex");
 }
 
 function references(context: LibraryContext, filters: LibraryFilters) {
@@ -392,6 +404,56 @@ export function libraryService(
     return questions;
   }
 
+  function labels(tx: Tx, catalog: LibraryContext) {
+    const find = <T extends { name: string }>(list: T[], name: string) =>
+      list.find((item) => item.name.toLowerCase() === name.toLowerCase());
+    async function ensureLabel(
+      kind: "buyers" | "topics",
+      name: string,
+      evidence: string,
+    ) {
+      const existing = find(catalog[kind], name);
+      if (existing) return existing.id;
+      const created = await saveEntry(
+        tx,
+        kind === "buyers" ? buyers : topics,
+        null,
+        name,
+        { evidence },
+      );
+      catalog[kind].push(created);
+      return created.id;
+    }
+    async function ensureProduct(product: string, evidence: string) {
+      let offering = find(catalog.products, product);
+      if (!offering) {
+        if (catalog.products.length >= 20)
+          throw new WorkspaceError(409, "PRODUCT_LIMIT");
+        const [created] = await tx
+          .insert(products)
+          .values({
+            ...scope,
+            name: product,
+            position: catalog.products.length,
+          })
+          .returning({ id: products.id, name: products.name });
+        offering = {
+          ...required(created),
+          aliases: [],
+          exclusions: [],
+          evidence,
+        };
+        catalog.products.push(offering);
+        await tx.insert(productAliases).values({
+          ...scope,
+          productId: offering.id,
+          data: { aliases: [], exclusions: [], evidence },
+        });
+      }
+      return offering;
+    }
+    return { find, ensureLabel, ensureProduct };
+  }
   async function applyProposals(
     tx: Tx,
     proposals: Proposals,
@@ -419,25 +481,7 @@ export function libraryService(
       company: decision.company ? proposals.company : site.company,
     });
     const inputs: QuestionInput[] = [];
-    const find = <T extends { name: string }>(list: T[], name: string) =>
-      list.find((item) => item.name.toLowerCase() === name.toLowerCase());
-    async function ensureLabel(
-      kind: "buyers" | "topics",
-      name: string,
-      evidence: string,
-    ) {
-      const existing = find(catalog[kind], name);
-      if (existing) return existing.id;
-      const created = await saveEntry(
-        tx,
-        kind === "buyers" ? buyers : topics,
-        null,
-        name,
-        { evidence },
-      );
-      catalog[kind].push(created);
-      return created.id;
-    }
+    const { find, ensureLabel, ensureProduct } = labels(tx, catalog);
     for (const index of decision.accepted) {
       const item = required(proposals.items[index]);
       const { product, buyer, topic, competitor, evidence } = item;
@@ -464,31 +508,7 @@ export function libraryService(
         });
         continue;
       }
-      let offering = find(catalog.products, product);
-      if (!offering) {
-        if (catalog.products.length >= 20)
-          throw new WorkspaceError(409, "PRODUCT_LIMIT");
-        const [created] = await tx
-          .insert(products)
-          .values({
-            ...scope,
-            name: product,
-            position: catalog.products.length,
-          })
-          .returning({ id: products.id, name: products.name });
-        offering = {
-          ...required(created),
-          aliases: [],
-          exclusions: [],
-          evidence,
-        };
-        catalog.products.push(offering);
-        await tx.insert(productAliases).values({
-          ...scope,
-          productId: offering.id,
-          data: { aliases: [], exclusions: [], evidence },
-        });
-      }
+      const offering = await ensureProduct(product, evidence);
       if (competitor && !find(catalog.competitors, competitor)) {
         catalog.competitors.push(
           await saveEntry(tx, competitors, null, competitor, {
@@ -644,34 +664,235 @@ export function libraryService(
       );
       if (!questions.length)
         throw new WorkspaceError(409, "NO_APPROVED_QUESTIONS");
-      const [last] = await tx
-        .select({ version: max(promptSets.version) })
-        .from(promptSets)
-        .where(matches(promptSets));
-      const version = (last?.version ?? 0) + 1;
-      const [set] = await tx
-        .insert(promptSets)
-        .values({ ...scope, ...stamp, version, context: catalog })
-        .returning({ id: promptSets.id, createdAt: promptSets.createdAt });
-      const { id, createdAt } = required(set);
-      await tx.insert(setMembers).values(
-        questions.map(({ id: promptId, revision, kind }) => ({
-          ...scope,
-          setId: id,
-          promptId,
-          revision,
-          kind,
-        })),
+      return saveSet(tx, catalog, questions);
+    });
+  }
+  async function saveSet(
+    tx: Tx,
+    catalog: LibraryContext,
+    questions: Question[],
+  ): Promise<QuestionSet> {
+    const [last] = await tx
+      .select({ version: max(promptSets.version) })
+      .from(promptSets)
+      .where(matches(promptSets));
+    const version = (last?.version ?? 0) + 1;
+    const [set] = await tx
+      .insert(promptSets)
+      .values({ ...scope, ...stamp, version, context: catalog })
+      .returning({ id: promptSets.id, createdAt: promptSets.createdAt });
+    const { id, createdAt } = required(set);
+    await tx.insert(setMembers).values(
+      questions.map(({ id: promptId, revision, kind }) => ({
+        ...scope,
+        setId: id,
+        promptId,
+        revision,
+        kind,
+      })),
+    );
+    return {
+      id,
+      version,
+      actorName: actor.name,
+      count: questions.length,
+      createdAt: createdAt.toISOString(),
+      context: catalog,
+      questions,
+    };
+  }
+
+  async function visibilityState(tx: Tx) {
+    const [row] = await tx
+      .select()
+      .from(siteProfiles)
+      .where(matches(siteProfiles));
+    if (!row) throw new WorkspaceError(409, "PROFILE_REQUIRED");
+    const { site, profile } = await visibilitySite(tx, scope, row);
+    const catalog = await context(tx, site);
+    const sets = await tx
+      .select({
+        id: promptSets.id,
+        version: promptSets.version,
+        actorName: promptSets.actorName,
+        createdAt: promptSets.createdAt,
+        count: count(),
+        track: sql<QuestionInput["track"]>`min(${revisions.data}->>'track')`,
+      })
+      .from(promptSets)
+      .innerJoin(
+        setMembers,
+        and(matches(setMembers), eq(setMembers.setId, promptSets.id)),
+      )
+      .innerJoin(revisions, joinRevision(setMembers))
+      .where(matches(promptSets))
+      .groupBy(promptSets.workspaceId, promptSets.projectId, promptSets.id)
+      .orderBy(desc(promptSets.version));
+    const revision = createHash("sha256")
+      .update(JSON.stringify([catalog, sets[0]?.version]))
+      .digest("hex");
+    return {
+      revision,
+      catalog,
+      site,
+      profile,
+      sets: sets.map((s) => ({ ...s, createdAt: s.createdAt.toISOString() })),
+    };
+  }
+
+  function visibilitySetup() {
+    return scoped(
+      workspaceId,
+      projectId,
+      "read",
+      async (tx, role): Promise<VisibilitySetup> => {
+        authorize(role, "sites.manage");
+        const { revision, catalog, profile, sets } = await visibilityState(tx);
+        const suggestions = await suggestVisibilityQuestions(
+          tx,
+          scope,
+          catalog,
+          profile,
+        );
+        return { revision, catalog, sets, suggestions };
+      },
+    );
+  }
+
+  async function confirmIdentity(tx: Tx, input: VisibilityIdentity) {
+    const { catalog, revision, site } = await visibilityState(tx);
+    if (revision !== input.revision)
+      throw new WorkspaceError(409, "STALE_REVISION");
+    if (
+      !site.reviewed ||
+      site.company !== input.company ||
+      !isDeepStrictEqual(site.brandNames, input.brandNames)
+    ) {
+      await tx
+        .update(siteProfiles)
+        .set({
+          company: input.company,
+          brandNames: input.brandNames,
+          reviewed: true,
+          market: site.market,
+          language: site.language,
+          timeZone: site.timeZone || "UTC",
+          editedAt: new Date(),
+        })
+        .where(matches(siteProfiles));
+    }
+    const known = new Map(catalog.competitors.map((r) => [r.id, r]));
+    for (const { id, name, ...data } of input.competitors) {
+      if (id) {
+        const previous = required(known.get(id));
+        known.delete(id);
+        if (isDeepStrictEqual(previous, { id, name, ...data })) continue;
+      }
+      await saveEntry(tx, competitors, id ?? null, name, data);
+    }
+    if (known.size) throw new WorkspaceError(409, "STALE_REVISION");
+    catalog.company = input.company;
+    catalog.brandNames = input.brandNames;
+    const rivals: LibraryContext["competitors"] = await entries(
+      tx,
+      competitors,
+    );
+    catalog.competitors = rivals.filter((r) => r.confirmed);
+    return catalog;
+  }
+
+  function saveVisibilityIdentity(input: VisibilityIdentity) {
+    return scoped(workspaceId, projectId, "write", async (tx, role) => {
+      authorize(role, "sites.manage");
+      await confirmIdentity(tx, input);
+      return { saved: true };
+    });
+  }
+
+  function saveVisibilitySet(input: VisibilitySetInput) {
+    return scoped(workspaceId, projectId, "write", async (tx, role) => {
+      authorize(role, "sites.manage");
+      const catalog = await confirmIdentity(tx, input);
+      const { ensureProduct, ensureLabel } = labels(tx, catalog);
+      const existing = (await current(tx, catalog)).filter(
+        (q) => q.track === input.track,
       );
-      return {
-        id,
-        version,
-        actorName: actor.name,
-        count: questions.length,
-        createdAt: createdAt.toISOString(),
-        context: catalog,
-        questions,
-      };
+      const approved: Question[] = [];
+      const fresh: QuestionInput[] = [];
+      const selected = new Set<string>();
+      for (const { id, product, buyer, topic, ...entry } of input.questions) {
+        if (!targetAllowed(catalog, entry.targetUrl))
+          throw new WorkspaceError(400, "INVALID_TARGET");
+        const item: QuestionInput = {
+          ...entry,
+          track: input.track,
+          constraints: "",
+          productId: (await ensureProduct(product, entry.evidence)).id,
+          buyerId: await ensureLabel("buyers", buyer, entry.evidence),
+          topicId: await ensureLabel("topics", topic, entry.evidence),
+        };
+        const byText = existing.find(
+          (q) => duplicateKey(q) === duplicateKey(item),
+        );
+        const previous = id
+          ? required(existing.find((q) => q.id === id))
+          : byText;
+        if (!previous) {
+          fresh.push(item);
+          continue;
+        }
+        if ((byText && previous.id !== byText.id) || selected.has(previous.id))
+          throw new WorkspaceError(409, "DUPLICATE_QUESTION");
+        selected.add(previous.id);
+        const changed = Object.entries(item).some(
+          ([key, value]) => previous[key as keyof Question] !== value,
+        );
+        const question: Question = {
+          ...previous,
+          ...item,
+          kind: classifyQuestion(item.text, catalog),
+          status: "approved",
+          revision: previous.revision + Number(changed),
+        };
+        if (changed || previous.status !== "approved") {
+          await tx
+            .update(prompts)
+            .set({
+              revision: question.revision,
+              status: "approved",
+              productId: item.productId,
+              fingerprint: fingerprint(item),
+            })
+            .where(and(matches(prompts), eq(prompts.id, previous.id)));
+          if (changed) await revise(tx, [question]);
+          else await record(tx, [question]);
+        }
+        approved.push(question);
+      }
+      if (fresh.length) {
+        const inserted = await insert(tx, catalog, fresh);
+        if (inserted.length !== fresh.length)
+          throw new WorkspaceError(409, "DUPLICATE_QUESTION");
+        await tx
+          .update(prompts)
+          .set({ status: "approved" })
+          .where(
+            and(
+              matches(prompts),
+              inArray(
+                prompts.id,
+                inserted.map((q) => q.id),
+              ),
+            ),
+          );
+        const added = inserted.map((q) => ({
+          ...q,
+          status: "approved" as const,
+        }));
+        await record(tx, added);
+        approved.push(...added);
+      }
+      return saveSet(tx, catalog, approved);
     });
   }
 
@@ -729,6 +950,9 @@ export function libraryService(
   return {
     get,
     currentCatalog,
+    visibilitySetup,
+    saveVisibilitySet,
+    saveVisibilityIdentity,
     reportQuestions: async (tx: Tx, ids: string[] | undefined) =>
       current(tx, await currentCatalog(tx), ids),
     products: () => access("read", offerings),

@@ -109,3 +109,4 @@ export * from "./article-step";
 export * from "./article-state";
 export * from "./publication-progress";
 export * from "./seo-overview";
+export * from "./visibility-plan";
