@@ -2,6 +2,7 @@ import type {
   ModelTask,
   JudgmentAnswers,
   BusinessPriority,
+  PageFormat,
 } from "@repo/contracts";
 import { day } from "./keyword-rules";
 import {
@@ -29,10 +30,13 @@ export function demandScore(row: Pick<Idea, "volume" | "difficulty">) {
 export function relevantPriority(
   row: Pick<Idea, "keyword" | "verification">,
   goal: BusinessPriority | null | undefined,
+  selected?: PageFormat,
 ) {
   const match = row.verification?.priority;
   return goal &&
-    ((match?.kind === goal.kind && match.text === goal.text) ||
+    ((selected === "audience" && goal.kind === "audience") ||
+      (selected === "comparison" && goal.kind === "decision") ||
+      (match?.kind === goal.kind && match.text === goal.text) ||
       priorityMatch(row.keyword, goal))
     ? goal
     : undefined;

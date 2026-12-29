@@ -1,7 +1,7 @@
 import { afterAll, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import { authSchema, openDatabase } from "../src";
+import { authSchema, contentService, openDatabase } from "../src";
 import { connect } from "../src/connection";
 import { readImprovements, revalidateImprovement } from "../src/improvements";
 import type { ProviderScope } from "../src/provider-targets";
@@ -88,6 +88,30 @@ test("39 checks verified articles, measured rankings, competing URLs and context
     secondary,
   );
   expect(items.some((i) => i.kind === "consolidate")).toBe(false);
+  const proposals = contentService(api, actor, scope, undefined);
+  const suggestion = randomUUID();
+  const request = {
+    format: "audience",
+    target: primary,
+    reviewRequired: true,
+    owner: actor.id,
+    authorization: null,
+    request: randomUUID(),
+  };
+  await db`insert into content_ideas(workspace_id,project_id,id,site,keyword,title,source,status,verification)
+    values (${workspaceId},${projectId},${suggestion},'https://reports.invalid/','bank reconciliation for freelancers','Bank reconciliation for freelancers','discovery','pending',${JSON.stringify(request)}::jsonb)`;
+  const approved = await proposals.change({
+    action: "approve",
+    id: suggestion,
+  });
+  expect(approved.items.find((i) => i.id === suggestion)).toMatchObject({
+    status: "approved",
+    format: "audience",
+    destination: primary,
+    blocked: null,
+    improvement: { url: primary, matchedTopic: true, kind: "refresh" },
+  });
+  await db`delete from content_ideas where id=${suggestion}`;
   const candidate = randomUUID();
   await db`insert into content_ideas(workspace_id,project_id,id,site,keyword,title,source,status)
     values (${workspaceId},${projectId},${candidate},'https://reports.invalid/','bank reconciliation','Bank reconciliation','search','approved')`;

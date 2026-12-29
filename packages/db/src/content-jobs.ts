@@ -39,7 +39,13 @@ import {
   overlappingPage,
 } from "./research-choices";
 import { day } from "./keyword-rules";
-import { nearTitles, pickResult, pickTask, rankedQuery } from "./content-order";
+import {
+  nearTitles,
+  pickResult,
+  pickTask,
+  rankedQuery,
+  relevantPriority,
+} from "./content-order";
 import { contentIdeas, type Idea } from "./content-schema";
 import { siteProfiles } from "./site-schema";
 
@@ -511,10 +517,9 @@ export async function runContentJob(
           config.check = null;
       } else {
         const selection = fresh.config.check?.page;
-        const format =
-          selection?.ideaId === row.id
-            ? selection.format
-            : row.verification?.format;
+        const selected =
+          selection?.ideaId === row.id ? selection.format : undefined;
+        const format = selected ?? row.verification?.format;
         const goal = fresh.research.site?.setup?.editorial?.priority;
         await enqueueArticle(
           tx,
@@ -535,11 +540,7 @@ export async function runContentJob(
               selectionReason: fresh.selectionReason,
             }),
             ...(format && { format }),
-            ...(goal &&
-              ((format === "audience" && goal.kind === "audience") ||
-                (format === "comparison" && goal.kind === "decision")) && {
-                priority: goal,
-              }),
+            priority: relevantPriority(row, goal, selected),
           },
           intent: verdict!.intent,
           reason: null,

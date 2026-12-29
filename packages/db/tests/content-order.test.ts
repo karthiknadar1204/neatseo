@@ -10,6 +10,7 @@ import {
   pickResult,
   pickTask,
   preflight,
+  relevantPriority,
   reserveFor,
   spacedIdea,
 } from "../src/content-order";
@@ -115,6 +116,12 @@ test("59F · a priority moves matching ideas without changing measurements, manu
   expect(availableIdea(held, [])).toBeFalse();
   expect(reserveFor([held], 3)).toBeEmpty();
   expect(held.difficulty).toBeNull();
+  const unrelated = idea("Planning a first lesson", {
+    verification: { ...verification, format: "audience" },
+  });
+  const revised = { ...goal, text: "Retired professionals" };
+  expect(relevantPriority(unrelated, revised)).toBeUndefined();
+  expect(relevantPriority(unrelated, revised, "audience")).toEqual(revised);
 });
 
 test("explicit order precedes owner requests, then demand adjusted for difficulty and age", () => {

@@ -227,13 +227,7 @@ export async function enqueueArticle(
     requestedFormat ??
     submission?.format ??
     (checked?.ideaId === idea.id ? checked.format : undefined);
-  const goal = prefs.priority;
-  const priority =
-    goal &&
-    ((explicit === "audience" && goal.kind === "audience") ||
-      (explicit === "comparison" && goal.kind === "decision"))
-      ? goal
-      : relevantPriority(idea, goal);
+  const priority = relevantPriority(idea, prefs.priority, explicit);
   const verified =
     idea.verification?.format ?? pageFormatOf(idea.keyword, priority);
   const format = articleFormat({
