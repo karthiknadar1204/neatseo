@@ -512,6 +512,13 @@
       "when": 1798560867758,
       "tag": "0099_visibility_discovery",
       "breakpoints": true
+    },
+    {
+      "idx": 100,
+      "version": "7",
+      "when": 1798561939412,
+      "tag": "0100_collection_receipts",
+      "breakpoints": true
     }
   ]
 }

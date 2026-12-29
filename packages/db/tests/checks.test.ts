@@ -1649,6 +1649,92 @@ for (const [supplier, target, model, amount] of [
   );
 }
 
+test("receipt recovery matches the paid task once and rejects stale or revoked access", async () => {
+  const { w, p, checks, spending, plan } = await setup();
+  const provider = await projectCredential(
+    api,
+    owner,
+    w,
+    p,
+    "dataforseo",
+    vault,
+  );
+  const quote = await spending.preview({
+    ...plan,
+    connectionId: provider.id,
+    targetIds: ["app", "gemini-app"],
+    markets: ["United States"],
+  });
+  const { id } = await checks.start({
+    quoteId: quote.id,
+    setVersion: quote.setVersion!,
+    requestKey: crypto.randomUUID(),
+  });
+  const items = await checks.comparison(id);
+  const first = (await runner.claim(id))!;
+  await runner.record(id, first.lease, {
+    state: "unknown",
+    error: "SUBMISSION_UNCERTAIN",
+  });
+  expect(await runner.claim(id)).toBeNull();
+  await db`update checks set due_at=now()-interval '1 second' where id=${id}`;
+  const attempts = await Promise.all([
+    runner.claimRecovery(),
+    runner.claimRecovery(),
+  ]);
+  expect(attempts.filter(Boolean)).toHaveLength(1);
+  const recovery = attempts.find(Boolean)!;
+  expect(recovery.id).toBe(id);
+  expect(recovery.input).toEqual(first.input);
+  expect(runner.key(recovery.credential, vault)).toBe(provider.key);
+  const task = crypto.randomUUID();
+  const result = (tag: string) => ({
+    id: task,
+    raw: JSON.stringify({
+      tasks: [{ id: task, data: { tag } }],
+      recovery: { id: task, metadata: { tag } },
+    }),
+  });
+  expect(
+    await runner.recover(id, recovery.lease, result(crypto.randomUUID())),
+  ).toBeFalse();
+  const actual = result(first.input.attemptId);
+  expect(await runner.recover(id, crypto.randomUUID(), actual)).toBeFalse();
+  expect(await runner.recover(id, recovery.lease, actual)).toBeTrue();
+  expect(await runner.recover(id, recovery.lease, actual)).toBeFalse();
+  await db`update checks set due_at=now()-interval '1 second' where id=${id}`;
+  const recovered = (await runner.claim(id))!;
+  expect(recovered).toMatchObject({
+    raw: actual.raw,
+    receiptId: task,
+    credential: null,
+  });
+  expect(
+    await runner.complete(id, recovered.lease, {
+      outcome: "answered",
+      error: null,
+      costMicros: 4000,
+      answer: answerData("Acme"),
+      proposals: null,
+      capture: null,
+    }),
+  ).toBeTrue();
+  expect(await checks.progress(id)).toMatchObject({
+    answered: 1,
+    spentMicros: 4000,
+  });
+  await analyzeRetained(1);
+  const other = items.find((v) => v.id !== id)!.id;
+  const stale = (await runner.claim(other))!;
+  await db`update checks set due_at=now()-interval '1 second' where id=${other}`;
+  expect(await runner.claim(other)).toBeNull();
+  await spending.credentials.revoke(provider.id, { version: provider.version });
+  expect(await runner.claimRecovery()).toBeNull();
+  expect(
+    await runner.recover(other, stale.lease, result(stale.input.attemptId)),
+  ).toBeFalse();
+});
+
 test("one-off Google checks work before verification and keep an absent Overview separate from AI Mode", async () => {
   const { w, p, checks, spending, plan } = await setup();
   const key = await projectCredential(api, owner, w, p, "dataforseo", vault);

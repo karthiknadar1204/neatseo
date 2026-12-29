@@ -21,6 +21,7 @@ import {
   type Database,
 } from "@repo/db";
 import { processCheck } from "./check-processor";
+import { recoverCollection } from "./collection-recovery";
 import { importGoogle, type GoogleImport } from "./google";
 import { auditPage, checkProof, readWebsite } from "./website";
 
@@ -171,6 +172,32 @@ export function createJobs(
       if (events.length) await step.sendEvent("dispatch", events);
     },
   );
+  const reconcile = client.createFunction(
+    {
+      id: "recover-collection-receipts",
+      triggers: [{ cron: "* * * * *" }],
+      concurrency: 1,
+      retries: 2,
+    },
+    async ({ step }) => {
+      const saved = await step.run("recover", async () => {
+        if (!config.CHECK_VAULT_KEY) return false;
+        const job = await checks.claimRecovery();
+        if (!job) return false;
+        const key = checks.key(job.credential, config.CHECK_VAULT_KEY);
+        if (!key) return false;
+        const receipt = await recoverCollection(
+          job.input,
+          key,
+          job.submittedAt,
+        );
+        if (!receipt) return false;
+        return checks.recover(job.id, job.lease, receipt);
+      });
+      if (saved)
+        await step.sendEvent("resume", { name: jobsRequested, data: {} });
+    },
+  );
   const check = client.createFunction(
     {
       id: "monitor-check",
@@ -259,6 +286,7 @@ export function createJobs(
       task("analysis"),
       task("website"),
       dispatchChecks,
+      reconcile,
       check,
       analyze,
       detect,

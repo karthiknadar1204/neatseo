@@ -1,4 +1,5 @@
-import { collectionEligible } from "@repo/contracts";
+import { target } from "./collection-target";
+import { readRecoveryCost } from "./collection-recovery";
 import {
   count,
   nonblank,
@@ -7,76 +8,11 @@ import {
   type ObjectFields,
 } from "./answer-evidence";
 import { collectionTimeoutMs } from "./timeouts";
-import { markets, observation } from "./collection-evidence";
+import { observation } from "./collection-evidence";
 import type { Completion, RequestSpec, Submission } from "./openai";
 
 const taskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const uncertain = { state: "unknown", error: "SUBMISSION_UNCERTAIN" } as const;
-
-function target(input: RequestSpec) {
-  const { route, question, market, language } = input;
-  const location = markets.get(market)?.location;
-  if (
-    !location ||
-    language !== "en" ||
-    route.channel !== "app" ||
-    route.supplier !== "dataforseo" ||
-    (route.login !== "signed-out" &&
-      !(
-        route.login === "unknown" &&
-        market === "United States" &&
-        input.funding === "customer" &&
-        ["app", "gemini-app", "google-overview", "google-mode"].includes(
-          route.id,
-        )
-      )) ||
-    input.purpose !== "measurement" ||
-    route.search !== input.search ||
-    route.model !== input.model ||
-    !count(input.price.observation) ||
-    input.price.observation < 4000 ||
-    !collectionEligible(route.id, question)
-  )
-    return null;
-
-  const fields = {
-    location_code: location,
-    language_code: language,
-    keyword: question.replaceAll("%", "%25").replaceAll("+", "%2B"),
-    tag: input.attemptId,
-  };
-  switch (route.id) {
-    case "app":
-      return {
-        path: "ai_optimization/chat_gpt/llm_scraper",
-        body: { ...fields, force_web_search: input.search },
-      };
-    case "gemini-app":
-      return { path: "ai_optimization/gemini/llm_scraper", body: fields };
-    case "google-mode":
-      if (route.model !== "Google Search" || !input.search) return null;
-      return {
-        path: "serp/google/ai_mode",
-        body: { ...fields, device: "desktop", resolve_goto_urls: true },
-      };
-    case "google-overview":
-      if (route.model !== "Google Search" || !input.search) return null;
-      return {
-        path: "serp/google/organic",
-        body: {
-          ...fields,
-          device: "desktop",
-          resolve_goto_urls: true,
-          depth: 10,
-          max_crawl_pages: 1,
-          resolve_poisoned_results: false,
-          load_async_ai_overview: true,
-        },
-      };
-    default:
-      return null;
-  }
-}
 
 function receipt(
   data: ObjectFields,
@@ -109,7 +45,7 @@ function receipt(
     live,
     submit: posted,
     retrieve: retrieved,
-    complete: live || retrieved,
+    complete: live || retrieved || ("recovery" in data && !organic),
   };
   if (!valid[operation]) return null;
   return { task, id: task.id };
@@ -293,7 +229,12 @@ export function completeCollection(
       !count(task.cost * 1_000_000)
     )
       return failure("MISSING_USAGE", null);
-    cost = task.cost * 1_000_000;
+    const amount =
+      "recovery" in data
+        ? readRecoveryCost(data, task, plan.path, input)
+        : task.cost;
+    if (amount === null) return failure("INVALID_RECEIPT", null);
+    cost = amount * 1_000_000;
     if ([40501, 40505, 40507].includes(status))
       return { ...failure("UNSUPPORTED_PLAN", cost), outcome: "unsupported" };
     if (status !== 20000) return failure("DATAFORSEO_" + status, cost);

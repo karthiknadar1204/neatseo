@@ -123,6 +123,29 @@ export function checkRunner({ db }: Database) {
     }
     return claimed;
   }
+  async function claimRecovery() {
+    type Lost = Pick<Claim, "lease" | "input"> & {
+      id: string;
+      credential: EncryptedKey;
+      submittedAt: string;
+    };
+    const { rows } = await db.execute<{ job: Lost | null }>(
+      sql`select neatseo.claim_collection_receipt() as job`,
+    );
+    return rows[0]?.job ?? null;
+  }
+  async function recover(
+    id: string,
+    lease: string,
+    receipt: { id: string; raw: string },
+  ) {
+    const { rows } = await saveReceipt(() =>
+      db.execute<{ saved: boolean }>(
+        sql`select neatseo.restore_collection_receipt(${id},${lease},${receipt.id},${receipt.raw}) as saved`,
+      ),
+    );
+    return rows[0]?.saved === true;
+  }
   async function due() {
     const { rows } = await db.execute<{ id: string }>(
       sql`select neatseo.due_checks() as id`,
@@ -182,6 +205,8 @@ export function checkRunner({ db }: Database) {
     dueAnalyses,
     analyze,
     scanSchedules,
+    claimRecovery,
+    recover,
     due,
     claim,
     key,
