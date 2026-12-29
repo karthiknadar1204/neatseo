@@ -2211,4 +2211,20 @@ test("59B · onboarding uses approved public wording only, checks the lease agai
   await db`update context_sources set status='partial' where id=${source}`;
   const after = (await runner.claim(another))!;
   expect(after.input.publicStatements).toBeUndefined();
+  const approved = async () =>
+    (
+      await worker.db.execute<{ statement: string }>(
+        sql`select statement from neatseo.suggestion_context(${another},${after.lease})`,
+      )
+    ).rows.map((row) => row.statement);
+  await db`update context_documents set passages='[{"location":"Comment","kind":"feedback","text":"Private correction."}]' where id=${doc}`;
+  await db`update context_sources set status='current',sync=${JSON.stringify({ ai: detail.route, discussions: true })}::text::jsonb where id=${source}`;
+  expect(await approved()).toEqual([]);
+  const reviewed = { ...detail, discussion: true, reviewedBy: owner.id };
+  await db`update context_facts set detail=${JSON.stringify(reviewed)}::text::jsonb where id=${fact}`;
+  expect(await approved()).toEqual([]);
+  await db`update context_facts set reviewer_id=${owner.id} where id=${fact}`;
+  expect(await approved()).toEqual([detail.publicText]);
+  await db`update context_sources set sync=sync-'discussions' where id=${source}`;
+  expect(await approved()).toEqual([]);
 });

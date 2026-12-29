@@ -3,6 +3,7 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   defaultAutomationModel,
+  type ContextPassage,
   type ContextRead,
   type ContextReceipt,
 } from "@repo/contracts";
@@ -20,10 +21,14 @@ import {
   finishContext,
 } from "../src";
 import { connect } from "../src/connection";
-import { contextDigest } from "../src/context-store";
+import { contextDigest, readSources } from "../src/context-store";
 import { contextBatch } from "../src/context-analysis";
-import { contextPassageId, contextRules } from "../src/context-analysis-claims";
-import { required } from "../src/tenant";
+import {
+  contextPassageId,
+  contextRules,
+  discussionInputs,
+} from "../src/context-analysis-claims";
+import { required, tenant } from "../src/tenant";
 
 const config = readDatabaseConfig(process.env);
 const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
@@ -157,7 +162,7 @@ test("An interrupted read rechecks access, resumes committed pages and discards 
 test("Consent without a verified route leaves extraction waiting and an access change blocks pending page reads", async () => {
   const { service, source, lease, item } = await selection();
   await finishContext(db, lease, item);
-  await admin`update context_sources set sync=jsonb_set(sync,'{ai}',${JSON.stringify(defaultAutomationModel)}::jsonb) where id=${source.id}`;
+  await admin`update context_sources set sync=jsonb_set(sync,'{ai}',${JSON.stringify(defaultAutomationModel)}::text::jsonb) where id=${source.id}`;
   const committed = { ...lease.job, generation: lease.job.generation + 1 };
   expect(await analyzeContext(db, committed, vault)).toEqual({ more: false });
   const [saved] =
@@ -178,6 +183,97 @@ test("Consent without a verified route leaves extraction waiting and an access c
     "superseded",
   );
   await expect(pages.save("old", {})).rejects.toThrow("superseded");
+});
+
+test("Only a changed discussion becomes pending when the body and an unrelated thread are cached", async () => {
+  const { service, source, lease, item } = await selection();
+  const root = {
+    location: "Question",
+    kind: "feedback",
+    stage: "discussion",
+    discussionId: randomUUID(),
+    messageId: randomUUID(),
+    text: "Which plan includes invoices?",
+  } as const;
+  const reply = {
+    ...root,
+    location: "Response",
+    text: "Plus includes invoices.",
+    messageId: randomUUID(),
+    reply: true,
+  };
+  item.passages.push(root, reply, {
+    ...root,
+    location: "Other",
+    discussionId: randomUUID(),
+    messageId: randomUUID(),
+    text: "Approved.",
+  });
+  await finishContext(db, lease, item);
+  await admin`update context_sources set sync=sync||${JSON.stringify({ ai: defaultAutomationModel, discussions: true })}::text::jsonb where id=${source.id}`;
+  const { workspaceId, projectId } = lease.job;
+  const rows = await tenant(db, owner).scoped(
+    workspaceId,
+    projectId,
+    "read",
+    (tx) => readSources(tx, { workspaceId, projectId }),
+  );
+  const row = required(rows.find((s) => s.id === source.id));
+  const threads = discussionInputs(row, item.passages);
+  expect(threads).toHaveLength(2);
+  const body = contextPassageId(defaultAutomationModel, item.passages[0]!);
+  const keys = threads.map((t) =>
+    contextPassageId(defaultAutomationModel, t.passage),
+  );
+  const work = new Map<string, ContextPassage>([
+    [body, item.passages[0]!],
+    [keys[0]!, threads[0]!.passage],
+  ]);
+  expect([...contextBatch(source.id, work, [], false).batch.keys()]).toEqual([
+    body,
+  ]);
+  const results = Object.fromEntries([body, ...keys].map((id) => [id, []]));
+  const analysis = {
+    rules: contextRules,
+    model: defaultAutomationModel.model,
+    status: "complete",
+    pending: 0,
+    receipts: [],
+    results,
+  };
+  await admin`update context_sources set sync=jsonb_set(sync,'{analysis}',${JSON.stringify(analysis)}::text::jsonb) where id=${source.id}`;
+  const refresh = async () => {
+    await service.control(source.id, "sync");
+    const next = required(
+      await claimContext(
+        db,
+        required((await dueContext(db, source.id))[0]),
+        vault,
+      ),
+    );
+    await finishContext(db, next, item);
+    await analyzeContext(
+      db,
+      { ...next.job, generation: next.job.generation + 1 },
+      vault,
+    );
+    const [saved] =
+      await admin`select sync->'analysis' as analysis from context_sources where id=${source.id}`;
+    return saved?.analysis;
+  };
+  expect(await refresh()).toEqual(analysis);
+  reply.text = "Invoices are available with any annual subscription.";
+  expect(await refresh()).toMatchObject({
+    status: "waiting",
+    pending: 1,
+    receipts: [],
+    results: { [body]: [], [keys[1]!]: [] },
+  });
+  item.passages.splice(1, 2);
+  expect(await refresh()).toEqual({
+    ...analysis,
+    results: { [body]: [], [keys[1]!]: [] },
+  });
 });
 
 test("An interrupted provider call retains its original operation even after batch order changes or a manual retry", () => {

@@ -26,6 +26,9 @@ import {
   comparisonCandidates,
   contextPassageId,
   contextRules,
+  discussionInputs,
+  discussionProposals,
+  extractionTask,
   validatedClaims,
 } from "../src/context-analysis-claims";
 import { relatedClaims } from "../src/context-comparison";
@@ -142,13 +145,43 @@ async function start(id: string) {
   const job = required((await dueContext(db, id))[0]);
   return required(await claimContext(db, job, vault));
 }
+async function saveAnalysis(
+  { scope, route }: Project,
+  sourceId: string,
+  results: ContextAnalysis["results"],
+) {
+  const analysis: ContextAnalysis = {
+    rules: contextRules,
+    status: "complete",
+    model: route.model,
+    receipts: [],
+    pending: 0,
+    results,
+  };
+  await tenant(db, owner).scoped(
+    scope.workspaceId,
+    scope.projectId,
+    "write",
+    async (tx) => {
+      const [row] = await tx
+        .select()
+        .from(contextSources)
+        .where(eq(contextSources.id, sourceId));
+      await tx
+        .update(contextSources)
+        .set({ sync: { ...required(row).sync, analysis } })
+        .where(eq(contextSources.id, sourceId));
+    },
+  );
+}
+
 async function attach(
   p: Project,
   provider: ContextProvider,
   text: string,
   claim?: ContextClaim,
 ) {
-  const { service, scope, route } = p;
+  const { service, route } = p;
   const item = snapshot(provider, text);
   await service.connect(provider, connection(), [item]);
   const source = required(
@@ -164,29 +197,7 @@ async function attach(
         passages: [{ id: key, claims: [claim] }],
       }),
     );
-    const analysis: ContextAnalysis = {
-      rules: contextRules,
-      status: "complete",
-      model: route.model,
-      receipts: [],
-      pending: 0,
-      results,
-    };
-    await tenant(db, owner).scoped(
-      scope.workspaceId,
-      scope.projectId,
-      "write",
-      async (tx) => {
-        const [row] = await tx
-          .select()
-          .from(contextSources)
-          .where(eq(contextSources.id, source.id));
-        await tx
-          .update(contextSources)
-          .set({ sync: { ...required(row).sync, analysis } })
-          .where(eq(contextSources.id, source.id));
-      },
-    );
+    await saveAnalysis(p, source.id, results);
   }
   const fact = required(
     (await service.get()).facts.find(
@@ -203,6 +214,169 @@ function byText(view: BusinessContext, text: string) {
     view.facts.find((f) => f.status !== "withdrawn" && f.text === text),
   );
 }
+
+test("Discussion proposals require a separate grant and a reviewed public sentence, and expire with their thread", async () => {
+  for (const provider of ["notion", "google-docs"] as const) {
+    const p = await project();
+    const { service, route, scope, visible } = p;
+    const claim = price("₹499", "India");
+    const item = snapshot(provider, "Team announcements");
+    const discussionId = randomUUID();
+    const root = {
+      kind: "feedback",
+      stage: "discussion",
+      discussionId,
+      messageId: randomUUID(),
+      location: "Team discussion",
+      text: "Which charge applies to our customers?",
+    } as const;
+    const reply = {
+      ...root,
+      reply: true,
+      location: "Response",
+      messageId: randomUUID(),
+      text: "Internal discussion. " + claim.quote,
+    };
+    item.passages.push(root, reply);
+    await service.connect(
+      provider,
+      { ...connection(), comments: provider === "google-docs" },
+      [item],
+    );
+    const id = required(
+      (await service.get()).sources.find((s) => s.url === item.url),
+    ).id;
+    const current = () =>
+      tenant(db, owner).scoped(
+        scope.workspaceId,
+        scope.projectId,
+        "read",
+        async (tx) =>
+          required(
+            (
+              await tx
+                .select()
+                .from(contextSources)
+                .where(eq(contextSources.id, id))
+            )[0],
+          ),
+      );
+    await service.processing(id, route);
+    await finishContext(db, await start(id), item);
+    expect(discussionInputs(await current(), item.passages)).toHaveLength(0);
+    expect(
+      (await service.get()).facts.filter((f) => f.kind === "feedback"),
+    ).toHaveLength(2);
+    await service.processing(id, route, true);
+    await finishContext(db, await start(id), item);
+    const source = await current();
+    const { passage, indices } = required(
+      discussionInputs(source, item.passages)[0],
+    );
+    expect(indices).toEqual([1, 2]);
+    const key = contextPassageId(route, passage);
+    const batch = new Map([[key, passage]]);
+    const task = JSON.stringify(extractionTask(batch, new Map()));
+    expect(task).toContain(root.text);
+    expect(task).toContain(reply.text);
+    expect(task).not.toContain(discussionId);
+    expect(task).not.toContain(reply.messageId);
+    const withMarket = (market: string) =>
+      validatedClaims(batch, {
+        passages: [{ id: key, claims: [{ ...claim, market }] }],
+      });
+    expect(withMarket("india")?.[key]?.[0]?.market).toBe("India");
+    expect(withMarket("Nepal")).toBeUndefined();
+    expect(
+      validatedClaims(batch, {
+        passages: [
+          {
+            id: key,
+            claims: [{ ...claim, quote: root.text + "\n" + reply.text }],
+          },
+        ],
+      }),
+    ).toBeUndefined();
+    const results = required(
+      validatedClaims(batch, {
+        passages: [{ id: key, claims: [claim, claim] }],
+      }),
+    );
+    const body = contextPassageId(route, item.passages[0]!);
+    await saveAnalysis(p, id, { ...results, [body]: [] });
+    expect(
+      discussionProposals(await current(), item.passages).get(2),
+    ).toHaveLength(1);
+    const view = await service.get();
+    const raw = required(
+      view.facts.find((f) => f.kind === "feedback" && f.text === reply.text),
+    );
+    expect(raw.status).toBe("feedback");
+    const proposal = required(view.facts.find((f) => f.detail?.discussion));
+    expect(proposal.text).toBe(claim.quote);
+    expect(proposal.status).toBe("suggested");
+    expect(proposal.evidence[0]).toMatchObject({
+      discussionId,
+      messageId: reply.messageId,
+      reply: true,
+      author: null,
+    });
+    expect(await visible(new Date(), route)).toHaveLength(0);
+    const publicText = "The monthly Pro price in India is ₹499.";
+    await expect(
+      service.review(raw.id, "approve", { route, publicText }),
+    ).rejects.toMatchObject({ status: 409 });
+    await expect(service.review(proposal.id, "approve")).rejects.toMatchObject({
+      status: 400,
+    });
+    await service.review(proposal.id, "approve", { route, publicText });
+    const live = await visible(new Date(), route);
+    expect(live.map((f) => f.text)).toEqual([publicText]);
+    expect(JSON.stringify(live)).not.toContain("Internal discussion");
+    item.passages.push({
+      ...root,
+      location: "Other",
+      discussionId: randomUUID(),
+      messageId: randomUUID(),
+      text: "How many pages?",
+    });
+    await service.control(id, "sync");
+    await finishContext(db, await start(id), item);
+    expect((await visible(new Date(), route)).map((f) => f.text)).toEqual([
+      publicText,
+    ]);
+    if (provider === "google-docs") {
+      await service.processing(id, route, false);
+      const row = await current();
+      expect(row.sync?.analysis?.results).toEqual({ [body]: [] });
+      expect(discussionInputs(row, item.passages)).toHaveLength(0);
+      await finishContext(db, await start(id), item);
+    } else {
+      item.passages.push({
+        ...reply,
+        location: "Correction",
+        messageId: randomUUID(),
+        text: "Please disregard the previous figure.",
+      });
+      await service.control(id, "sync");
+      await finishContext(db, await start(id), item);
+      const row = await current();
+      expect(discussionProposals(row, item.passages).size).toBe(0);
+      expect(
+        contextPassageId(
+          route,
+          required(discussionInputs(row, item.passages)[0]).passage,
+        ),
+      ).not.toBe(key);
+    }
+    expect(await visible(new Date(), route)).toHaveLength(0);
+    expect(
+      (await service.get()).facts.some(
+        (f) => f.detail?.discussion && f.status === "approved",
+      ),
+    ).toBeFalse();
+  }
+});
 
 test("Paraphrases find prior claims without authorizing or merging incompatible amounts", async () => {
   await warmContextEncoder();

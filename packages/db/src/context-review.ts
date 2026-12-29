@@ -31,6 +31,8 @@ export function decideFact(
   if (input.proposal && decision !== "correct") invalid();
   if (decision === "correct" && !input.proposal && !input.publicText) invalid();
   const accepting = !["request", "reject", "withdraw"].includes(decision);
+  if (accepting && row.detail?.discussion && !input.publicText?.trim())
+    invalid();
   if (input.publicText || input.route) {
     if (
       !input.publicText ||
@@ -43,6 +45,7 @@ export function decideFact(
     ...row.detail,
     ...relation,
     ...input,
+    discussion: row.detail?.discussion,
     decision,
     reviewedBy: actor.id,
     relatedId: accepting ? undefined : paired,

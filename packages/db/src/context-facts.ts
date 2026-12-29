@@ -24,10 +24,16 @@ import {
   type SourceRow,
 } from "./context-schema";
 import { connected, contextDigest } from "./context-store";
-import { contextClaims } from "./context-analysis-claims";
+import {
+  contextClaims,
+  discussionProposals,
+  discussionRevision,
+  discussionRules,
+} from "./context-analysis-claims";
 import {
   claimKey,
   claimDetail,
+  discussionKey,
   propertyVariants,
   singleClaimKey,
   comparisons,
@@ -74,17 +80,23 @@ function groupDocuments(
   for (const doc of rows.values()) {
     const source = bySource.get(doc.sourceId);
     if (!source || doc.retiredAt) continue;
+    const proposals = discussionProposals(source, doc.passages);
     doc.passages.forEach((p, index) => {
-      const extracted = contextClaims(source, p);
+      const discussion = p.kind === "feedback";
+      const extracted = discussion
+        ? [undefined, ...(proposals.get(index) ?? [])]
+        : contextClaims(source, p);
       for (const claim of extracted ?? [undefined]) {
         const key = claim
-          ? claimKey(claim)
+          ? discussion
+            ? discussionKey(claim)
+            : claimKey(claim)
           : source.sync?.statement
             ? source.externalId
             : p.kind === "feedback"
               ? contextDigest([source.id, p.location])
               : statement(p);
-        if (claim?.units && extracted?.length === 1) {
+        if (!discussion && claim?.units && extracted?.length === 1) {
           const signature = singleClaimKey(claim, p.text);
           const keys = equivalents.get(signature) ?? new Set<string>();
           keys.add(key);
@@ -103,7 +115,7 @@ function groupDocuments(
         }
         const group: Group = groups.get(key) ?? {
           detail: claim
-            ? claimDetail(claim)
+            ? { ...claimDetail(claim), ...(discussion && { discussion: true }) }
             : source.sync?.statement
               ? {
                   reason: source.sync.statement.reason,
@@ -115,7 +127,7 @@ function groupDocuments(
               : undefined,
           proofs: [],
           provided: false,
-          feedback: p.kind === "feedback",
+          feedback: discussion && !claim,
           uses: [],
         };
         const proof = { documentId: doc.id, index };
@@ -182,6 +194,15 @@ function passageKey(docs: Map<string, DocumentRow>, proof: Proof) {
     entry.stage,
     entry.surrounding,
     entry.headingPath,
+    ...(entry.discussionId
+      ? [
+          discussionRevision(
+            doc.sourceId,
+            entry.discussionId,
+            doc.passages.filter((p) => p.discussionId === entry.discussionId),
+          ),
+        ]
+      : []),
   ]);
 }
 
@@ -212,13 +233,12 @@ function nextVersion(
       (old.status !== "withdrawn" || old.detail?.decision === "withdraw")
   )
     return null;
-  const previous = new Set(old?.proofs.map((proof) => passageKey(docs, proof)));
+  const previous =
+    old?.decidedAt && group && !group.provided
+      ? new Set(old.proofs.map((proof) => passageKey(docs, proof)))
+      : null;
   const retained =
-    old &&
-    old.decidedAt &&
-    group &&
-    !group.provided &&
-    proofs.some((p) => previous.has(passageKey(docs, p)))
+    previous && proofs.some((p) => previous.has(passageKey(docs, p)))
       ? old
       : null;
   const status = !group
@@ -247,7 +267,10 @@ function nextVersion(
               ? retained.detail.proposal
               : group?.detail?.proposal,
         }
-      : (group?.detail ?? null),
+      : (group?.detail ??
+        (old?.detail?.discussion
+          ? { discussion: true, proposal: old.detail.proposal }
+          : null)),
     reviewerId: retained?.reviewerId ?? null,
     reviewer: retained?.reviewer ?? null,
     decidedAt: retained?.decidedAt ?? null,
@@ -401,6 +424,8 @@ function present(
       status,
       error,
       drive: s.sync?.drive,
+      comments: s.sync?.comments,
+      discussions: s.sync?.discussions,
       reconciledAt: s.sync?.reconciledAt,
       lastRead: s.sync?.lastRead,
       descendants: s.sync?.descendants,
@@ -422,21 +447,25 @@ function present(
         factId: null,
       });
     if (analysis && visible(s))
-      for (const receipt of analysis.receipts)
+      for (const receipt of analysis.receipts) {
+        const discussion = receipt.rules === discussionRules;
+        const unit = discussion ? "discussion" : "passage";
         activity.push({
           identity: receipt.id,
           at: receipt.at,
           status: receipt.status,
-          title: "Claim extraction · " + title,
-          detail:
-            receipt.model +
-            " · " +
-            receipt.count +
-            " passages · " +
-            receipt.status,
+          title:
+            (discussion ? "Discussion analysis · " : "Claim extraction · ") +
+            title,
+          detail: [
+            receipt.model,
+            receipt.count + " " + unit + (receipt.count === 1 ? "" : "s"),
+            receipt.status === "partial" ? "Review requested" : receipt.status,
+          ].join(" · "),
           sourceId: id,
           factId: null,
         });
+      }
   }
   const output: ContextFact[] = [];
   const versions = new Map<string, ContextVersion[]>();
@@ -510,10 +539,14 @@ function present(
         language: entry.language,
         links: entry.links,
         structure: entry.structure,
+        discussionId: entry.discussionId,
+        messageIndex: entry.discussionId ? proof.index : undefined,
+        messageId: entry.messageId,
+        reply: entry.reply,
         stage: interpretation
           ? (interpretation.stage ?? undefined)
           : entry.stage,
-        author: doc.author,
+        author: entry.kind === "feedback" ? null : doc.author,
         modifiedAt: doc.modifiedAt?.toISOString() ?? null,
         importedAt: doc.importedAt.toISOString(),
         location: entry.location,
@@ -594,7 +627,7 @@ function present(
     output.push({
       ...version,
       history: older,
-      kind: passage.kind ?? "fact",
+      kind: row.detail?.discussion ? "fact" : (passage.kind ?? "fact"),
       product: detail.product ?? passage.product ?? null,
       market: detail.market ?? passage.market ?? null,
       language: detail.language ?? passage.language ?? null,

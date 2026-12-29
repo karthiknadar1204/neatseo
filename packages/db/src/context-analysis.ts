@@ -13,6 +13,8 @@ import {
   contextClaims,
   contextPassageId,
   contextRules,
+  discussionInputs,
+  discussionRules,
   extractionRules,
   extractionTask,
   interpretable,
@@ -80,6 +82,13 @@ async function material(
       cache.set(id, result);
       previous.push(...result.filter((c) => !c.uncertain));
     }
+    if (current.id !== source.id) continue;
+    for (const { passage } of discussionInputs(current, document.passages)) {
+      const id = contextPassageId(route, passage);
+      work.set(id, passage);
+      const result = contextClaims(current, passage);
+      if (result) cache.set(id, result);
+    }
   }
   const results: ContextAnalysis["results"] = {};
   for (const id of work.keys()) {
@@ -136,8 +145,11 @@ export function contextBatch(
   }
   const batch = new Map<string, ContextPassage>();
   let length = 0;
+  let discussions: boolean | undefined;
   for (const [id, p] of work) {
     if (denied.has(marker(sourceId, id))) continue;
+    discussions ??= p.kind === "feedback";
+    if (discussions !== (p.kind === "feedback")) break;
     const size = JSON.stringify(p).length;
     if (batch.size && (batch.size >= 16 || length + size > 16000)) break;
     batch.set(id, p);
@@ -259,12 +271,16 @@ export async function analyzeContext(
       return null;
     }
     const { key, plan } = authorization;
+    const rules =
+      batch.values().next().value?.kind === "feedback"
+        ? discussionRules
+        : extractionRules;
     const inputs = [...batch.keys()].map((id) => marker(s.id, id));
     const id = contextDigest([
       scope.workspaceId,
       scope.projectId,
       s.id,
-      extractionRules,
+      rules,
       plan.primary,
       inputs,
       receipts.length,
@@ -273,7 +289,7 @@ export async function analyzeContext(
       id,
       supplier: route.supplier,
       model: route.model,
-      rules: extractionRules,
+      rules,
       at: new Date().toISOString(),
       status: "running",
       count: batch.size,

@@ -2,9 +2,10 @@ import { executionPlan } from "./automation";
 import { WorkspaceError } from "./tenant";
 import type { ContextClaim, ContextKind, ModelRoute } from "@repo/contracts";
 import { and, isNull } from "drizzle-orm";
-import { contextClaims } from "./context-analysis-claims";
+import { contextClaims, discussionProposals } from "./context-analysis-claims";
 import {
   claimKey,
+  discussionKey,
   propertyBase,
   propertyVariants,
   comparisons,
@@ -55,6 +56,7 @@ export function proofSet(
 ) {
   const claims = new Map<string, ContextClaim>();
   const available = new Map<string, Proof[]>();
+  const proposals = new Map<string, ReturnType<typeof discussionProposals>>();
   for (const row of rows) {
     if (row.retiredAt || row.status === "withdrawn") continue;
     const proofs = row.proofs.filter((p) => {
@@ -63,6 +65,18 @@ export function proofSet(
       const source = doc && bySource.get(doc.sourceId);
       if (!entry || doc?.retiredAt || !source || !readableSource(source))
         return false;
+      if (row.detail?.discussion) {
+        if (entry.kind !== "feedback") return false;
+        const entries =
+          proposals.get(doc.id) ?? discussionProposals(source, doc.passages);
+        proposals.set(doc.id, entries);
+        const claim = entries
+          .get(p.index)
+          ?.find((c) => discussionKey(c) === row.key);
+        if (!claim) return false;
+        claims.set(row.key, { ...claim, property: propertyBase(claim) });
+        return true;
+      }
       const extracted = contextClaims(source, entry);
       const claim = extracted?.find(
         (c) =>
@@ -137,7 +151,7 @@ export async function publicContextFacts(
     claims,
     at,
   );
-  for (const { id, key, detail } of eligible) {
+  for (const { id, key, detail, decidedAt, reviewerId } of eligible) {
     const relation = related.get(key);
     if (
       !detail?.publicText ||
@@ -149,6 +163,16 @@ export async function publicContextFacts(
       const doc = byDoc.get(p.documentId)!;
       const source = bySource.get(doc.sourceId)!;
       const kind = doc.passages[p.index]?.kind;
+      if (detail.discussion)
+        return (
+          kind === "feedback" &&
+          !!decidedAt &&
+          detail.reviewedBy === source.ownerId &&
+          reviewerId === source.ownerId &&
+          !source.failures &&
+          source.status !== "partial" &&
+          sameRoute(source.sync?.ai, route)
+        );
       return (
         (!kind || kind === "fact" || kind === "proof") &&
         (!connected(source) ||
@@ -164,7 +188,7 @@ export async function publicContextFacts(
       id,
       key,
       text: detail.publicText,
-      kind: passage.kind ?? "fact",
+      kind: detail.discussion ? "fact" : (passage.kind ?? "fact"),
       product: product ?? passage.product,
       plan,
       audience: audience ?? passage.audience,

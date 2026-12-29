@@ -38,6 +38,9 @@ export function claimKey(c: ContextClaim) {
     c.uncertain,
   ]);
 }
+export function discussionKey(claim: ContextClaim) {
+  return contextDigest(["discussion", claimKey(claim)]);
+}
 function propertyWords(value: string) {
   return normalize(value)!.replace(/[ _-]+/gu, " ");
 }
@@ -148,6 +151,12 @@ export function comparisons(
     relationship: Relation["relationship"],
     uncertain = false,
   ) {
+    if (
+      b.detail?.discussion &&
+      !["approved", "scheduled"].includes(b.status) &&
+      (!a.detail?.discussion || ["approved", "scheduled"].includes(a.status))
+    )
+      return;
     const current = related.get(a.key);
     if (
       !current ||
