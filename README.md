@@ -10,6 +10,7 @@ Use Node.js 24.24.0, Bun 1.3.3, Git and Docker with Compose. Use a PostgreSQL da
 
 ```sh
 bun install --frozen-lockfile
+(cd tests/e2e && bunx playwright install --only-shell chromium)
 docker compose up -d --wait redis
 ```
 
@@ -28,11 +29,11 @@ For an existing installation, restore the ignored environment files from secure 
 
 ### Authentication and connections
 
-Add values from [the API environment example](apps/api/.env.example) and [the worker example](apps/worker/.env.example) to the corresponding files, retaining each generated database URL. Generate each new secret separately with `openssl rand -base64 32`. Share the provider vault key between services that decrypt project credentials. Preserve any existing check vault key.
+Add values from [the API environment example](apps/api/.env.example) and [the worker example](apps/worker/.env.example) to the corresponding files, retaining each generated database URL. For a new installation, run `openssl rand -base64 32` separately for the authentication secret and the provider vault key. Set the worker’s `CHECK_VAULT_KEY` to the same value as the API’s `PROVIDER_VAULT_KEY` so both services can read the same encrypted credentials.
 
-Use `http://localhost:3100` for the local web origin. Register `/api/auth/callback/google` on that origin for Google sign-in. Google reporting uses a separate Google Cloud project with the callback `/api/integrations/google/callback`. Enable the Search Console, Analytics Admin and Analytics Data APIs there for reporting.
+Use `http://localhost:3100` for the local web origin. Register `/api/auth/callback/google` on that origin for Google sign-in. Google reporting uses a separate Google Cloud project with the callback `/api/integrations/google/callback`. Enable the Search Console, Analytics Admin and Analytics Data APIs there for reporting. Set the same Google reporting client ID and secret on the API and worker.
 
-For publishing, configure a GitHub App with callback `/api/v1/github/callback` and setup URL `/api/v1/github/installed` on the web origin. Install it only on selected repositories. Configure repository contents and pull request writes for publication and read access to metadata, deployments, checks and commit statuses. Review the repository and publishing mode before enabling automation.
+For publishing, configure a GitHub App with callback `/api/v1/github/callback` and setup URL `/api/v1/github/installed` on the web origin. Keep the GitHub credentials in the API service. Install the app only on selected repositories. For installation updates, configure the webhook at `/api/webhooks/github` with a matching webhook secret. Configure repository contents and pull request writes for publication and read access to metadata, deployments, checks and commit statuses. Review the repository and publishing mode before enabling automation.
 
 ### Start
 
