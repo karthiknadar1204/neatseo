@@ -106,6 +106,14 @@ export { taskService } from "./tasks";
 export { taskRunner } from "./task-runner";
 export { siteService, DuplicateDomain } from "./sites";
 export { libraryService } from "./library";
+export {
+  discoverVisibility,
+  loadVisibilityDiscovery,
+} from "./visibility-discovery";
+export {
+  dueQuestionDiscovery,
+  recentQuestionDiscovery,
+} from "./visibility-maintenance";
 export { spendingService } from "./spending";
 export { checkRunner, recordCallback } from "./check-runner";
 export { checkService } from "./checks";

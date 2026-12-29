@@ -505,6 +505,13 @@
       "when": 1798560741109,
       "tag": "0098_visibility_activation",
       "breakpoints": true
+    },
+    {
+      "idx": 99,
+      "version": "7",
+      "when": 1798560867758,
+      "tag": "0099_visibility_discovery",
+      "breakpoints": true
     }
   ]
 }

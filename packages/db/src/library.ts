@@ -708,7 +708,7 @@ export function libraryService(
       .from(siteProfiles)
       .where(matches(siteProfiles));
     if (!row) throw new WorkspaceError(409, "PROFILE_REQUIRED");
-    const { site, profile } = await visibilitySite(tx, scope, row);
+    const { site, profile, publicRead } = await visibilitySite(tx, scope, row);
     const catalog = await context(tx, site);
     const sets = await tx
       .select({
@@ -736,6 +736,7 @@ export function libraryService(
       catalog,
       site,
       profile,
+      publicRead,
       sets: sets.map((s) => ({ ...s, createdAt: s.createdAt.toISOString() })),
     };
   }
@@ -950,6 +951,7 @@ export function libraryService(
   return {
     get,
     currentCatalog,
+    visibilityState,
     visibilitySetup,
     saveVisibilitySet,
     saveVisibilityIdentity,

@@ -25,7 +25,16 @@ import {
 } from "../src";
 import { catalogEntities } from "../src/analysis";
 import { connect } from "../src/connection";
-import { required, setScope } from "../src/tenant";
+import { required, setScope, tenant } from "../src/tenant";
+import { projectCredential } from "./project-credential";
+import { modelExecutions } from "../src/model-schema";
+import { executionPlan } from "../src/automation";
+import {
+  discoverVisibility,
+  loadVisibilityDiscovery,
+  prepareVisibilityDiscovery,
+} from "../src/visibility-discovery";
+import { discoveryOutput } from "../src/visibility-discovery-output";
 
 function actor(name: string) {
   const id = crypto.randomUUID();
@@ -706,6 +715,194 @@ test("visibility preview works before a library exists and freezes separate appr
     expect((await service.getSet(exp.id)).questions).toEqual(exp.questions);
   } finally {
     await db`delete from "user" where id in (${owner.id},${editor.id})`;
+    await Promise.all([db.close(), api.close()]);
+  }
+}, 30000);
+
+test("visibility discovery replays paid evidence and separates untracked topics from the existing baseline", async () => {
+  const { db, api } = localDatabase();
+  const owner = actor("Owner");
+  const agency = workspaceService(api, owner);
+  try {
+    await api.db.insert(authSchema.user).values(owner);
+    const { id: workspaceId } = await agency.createWorkspace("Questions");
+    const { id: projectId } = await agency.createProject(
+      workspaceId,
+      "Learning",
+    );
+    const scope = { workspaceId, projectId };
+    const library = libraryService(api, owner, workspaceId, projectId);
+    const website = siteService(api, owner, workspaceId, projectId);
+    await website.add({ url: "https://lingua.invalid/" });
+    await website.save({
+      company: "Lingua",
+      brandNames: { aliases: ["Lingua LMS"], exclusions: [] },
+      language: "en",
+      market: "India",
+      timeZone: "Asia/Kolkata",
+      description: "",
+      exclusions: [],
+      subdomains: [],
+      products: ["Alpha Course"],
+      reviewed: true,
+    });
+    const requestKey = crypto.randomUUID();
+    await expect(
+      discoverVisibility(api, owner, scope, undefined, requestKey, "initial"),
+    ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
+    await projectCredential(
+      api,
+      owner,
+      workspaceId,
+      projectId,
+      "openai",
+      Buffer.from(crypto.getRandomValues(new Uint8Array(32))).toString(
+        "base64",
+      ),
+    );
+    const question = "How can a beginner practice pronunciation?";
+    const topic = {
+      name: "Pronunciation",
+      journey: "awareness",
+      intent: "Find lessons",
+      buyer: "Beginners",
+      source: 0,
+      target: 123,
+      prompts: [
+        question,
+        question.toUpperCase(),
+        "Who uses Lingua LMS?",
+        "Does Orbit have language lessons?",
+      ],
+    };
+    const answer = {
+      topics: [topic],
+      competitors: [
+        { name: "Lingua" },
+        { name: "Clone", domain: "www.lingua.invalid" },
+        {
+          name: "Orbit",
+          aliases: ["Orbit", "Learn Orbit", "Learn Orbit", "Lingua"],
+          domain: "orbit.invalid",
+        },
+        { name: "Other", domain: "orbit.invalid" },
+      ],
+    };
+    const initial = await tenant(api, owner).scoped(
+      workspaceId,
+      projectId,
+      "write",
+      async (tx) => {
+        const input = await prepareVisibilityDiscovery(
+          tx,
+          scope,
+          library,
+          "initial",
+        );
+        const plan = required(await executionPlan(tx, scope, "extractor"));
+        await tx.insert(modelExecutions).values({
+          ...scope,
+          requesterId: owner.id,
+          requestKey,
+          role: "extractor",
+          task: input.task,
+          plan,
+          status: "completed",
+          attempts: [
+            {
+              route: plan.primary,
+              actualModel: plan.primary.model,
+              responseId: crypto.randomUUID(),
+              usage: null,
+              durationMs: 150,
+              status: 200,
+              failure: null,
+              question: null,
+              answers: null,
+              text: JSON.stringify(answer),
+              sources: [],
+            },
+          ],
+        });
+        return input;
+      },
+    );
+    const result = await discoverVisibility(
+      api,
+      owner,
+      scope,
+      undefined,
+      requestKey,
+      "initial",
+    );
+    expect(result.suggestions.map((q) => q.text)).toEqual([question]);
+    expect(result.suggestions[0]?.targetUrl).toBe("");
+    expect(result.candidates).toMatchObject([
+      {
+        name: "Orbit",
+        aliases: ["Learn Orbit"],
+        domains: ["orbit.invalid"],
+        confirmed: false,
+      },
+    ]);
+    expect(result.catalog.competitors).toHaveLength(0);
+    expect(
+      await loadVisibilityDiscovery(api, owner, scope, requestKey),
+    ).toEqual(result);
+    const sibling = await agency.createProject(workspaceId, "Other");
+    expect(
+      await loadVisibilityDiscovery(
+        api,
+        owner,
+        { workspaceId, projectId: sibling.id },
+        requestKey,
+      ),
+    ).toBeNull();
+    const fixed = await library.saveVisibilitySet({
+      revision: result.revision,
+      company: result.catalog.company,
+      brandNames: required(result.catalog.brandNames),
+      track: "monitoring",
+      questions: result.suggestions,
+      competitors: result.candidates.map((r) => ({ ...r, confirmed: true })),
+    });
+    const next = "How should a traveler prepare for conversations abroad?";
+    const expanded = discoveryOutput(
+      {
+        topics: [
+          { ...topic, prompts: ["How do I improve pronunciation?"] },
+          {
+            ...topic,
+            name: "Travel",
+            prompts: [question, next, "Which paid lessons should I choose?"],
+          },
+        ],
+        competitors: answer.competitors,
+      },
+      fixed.context,
+      initial.sources,
+      fixed.questions,
+      ["paid lessons"],
+      "refresh",
+    );
+    expect(expanded.suggestions.map((q) => q.text)).toEqual([next]);
+    expect(expanded.candidates).toHaveLength(0);
+    expect((await library.getSet(fixed.id)).questions).toEqual(fixed.questions);
+    expect(
+      await loadVisibilityDiscovery(api, owner, scope, requestKey),
+    ).toBeNull();
+    expect(() =>
+      discoveryOutput(
+        { topics: [{ ...topic, source: -1 }] },
+        fixed.context,
+        initial.sources,
+        [],
+        [],
+        "initial",
+      ),
+    ).toThrow("DISCOVERY_INVALID_OUTPUT");
+  } finally {
+    await db`delete from "user" where id=${owner.id}`;
     await Promise.all([db.close(), api.close()]);
   }
 }, 30000);

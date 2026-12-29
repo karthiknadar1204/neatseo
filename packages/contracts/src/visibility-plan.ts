@@ -64,6 +64,24 @@ export const visibilitySetup = z.object({
   sets: z.array(z.object({ ...setSummary.shape, track })),
   suggestions: z.array(visibilityQuestion),
 });
+export const visibilityDiscoveryRequest = z.strictObject({
+  requestKey: resourceId,
+  purpose: z.enum(["initial", "refresh"]),
+});
+export const visibilityProposal = z.nullable(
+  z.object({
+    requestKey: resourceId,
+    status: z.enum(["running", "completed", "uncertain", "failed"]),
+    purpose: visibilityDiscoveryRequest.shape.purpose,
+    createdAt: z.iso.datetime({ offset: true }),
+  }),
+);
+export type VisibilityProposal = z.infer<typeof visibilityProposal>;
+export const visibilityDiscovery = z.object({
+  ...visibilitySetup.shape,
+  candidates: z.array(rivalInput),
+});
+export type VisibilityDiscovery = z.infer<typeof visibilityDiscovery>;
 export type VisibilitySetup = z.infer<typeof visibilitySetup>;
 export type VisibilitySetInput = z.infer<typeof visibilitySetInput>;
 export type VisibilityIdentity = z.infer<typeof visibilityIdentity>;

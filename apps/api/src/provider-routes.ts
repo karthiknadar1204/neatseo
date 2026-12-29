@@ -1,6 +1,7 @@
 import type { WorkflowControl } from "./workflows";
 import {
   checkInput,
+  visibilityDiscoveryRequest,
   startWorkflow,
   reconcileWorkflow,
   assessmentInput,
@@ -22,6 +23,9 @@ import {
 } from "@repo/contracts";
 import {
   checkService,
+  discoverVisibility,
+  recentQuestionDiscovery,
+  loadVisibilityDiscovery,
   projectModels,
   modelExecution,
   workflowService,
@@ -38,6 +42,7 @@ export function providerRoutes(
 ) {
   type Variables = {
     actor: CurrentUser;
+    projectId: string;
     workspaceId: string;
     checks: ReturnType<typeof checkService>;
     workflows: ReturnType<typeof workflowService>;
@@ -48,6 +53,7 @@ export function providerRoutes(
   const api = new Hono<{ Variables: Variables }>();
   api.use(async (c, next) => {
     const projectId = id(c.req.param("projectId") ?? "", resourceId);
+    c.set("projectId", projectId);
     c.set(
       "workflows",
       workflowService(database, c.var.actor, {
@@ -101,6 +107,39 @@ export function providerRoutes(
       );
     return { id };
   }
+  const scope = ({ workspaceId, projectId }: Variables) => ({
+    workspaceId,
+    projectId,
+  });
+  api.get("/visibility/discovery", async (c) =>
+    c.json(await recentQuestionDiscovery(database, c.var.actor, scope(c.var))),
+  );
+  api.get("/visibility/discovery/:id", async (c) => {
+    const data = await loadVisibilityDiscovery(
+      database,
+      c.var.actor,
+      scope(c.var),
+      id(c.req.param("id"), resourceId),
+    );
+    return data ? c.json(data) : c.json({ code: "STALE_REVISION" }, 409);
+  });
+  api.post(
+    "/visibility/discovery",
+    json(visibilityDiscoveryRequest),
+    async (c) => {
+      const { requestKey, purpose } = c.req.valid("json");
+      return c.json(
+        await discoverVisibility(
+          database,
+          c.var.actor,
+          scope(c.var),
+          vaultKey,
+          requestKey,
+          purpose,
+        ),
+      );
+    },
+  );
   api.get("/workflows", async (c) => {
     const history = await c.var.workflows.history();
     const service = (await control?.health()) ?? "disabled";

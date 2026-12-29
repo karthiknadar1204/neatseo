@@ -5,6 +5,7 @@ import {
   jobsRequested,
 } from "@repo/config";
 import { discoveryWorkflows } from "./discovery-workflows";
+import { visibilityWorkflows } from "./visibility-workflows";
 import { contextWorkflows } from "./context-workflows";
 import { contentWorkflows } from "./content-workflows";
 import { researchWorkflows } from "./research-workflows";
@@ -155,6 +156,7 @@ export function createWorkflows(
     client,
     functions: [
       ...dispatchWorkflows(client, monitors),
+      ...visibilityWorkflows(client, database, vault),
       context.worker,
       context.recover,
       worker,

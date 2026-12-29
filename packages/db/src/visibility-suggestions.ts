@@ -7,6 +7,7 @@ import {
   sourceDomain,
   visibilityQuestion,
   type LibraryContext,
+  type ModelRoute,
   type VisibilityQuestion,
 } from "@repo/contracts";
 import { contextRoute } from "./context-public";
@@ -59,6 +60,12 @@ export async function visibilitySite(tx: Tx, scope: ProviderScope, site: Site) {
     keywordLocations[defaultMarket(pref.country, pref.language).country].label;
   return {
     profile,
+    publicRead:
+      read?.data.status === "ready" &&
+      normalizeWebsite(read.data.originalUrl)?.href ===
+        normalizeWebsite(site.url)?.href
+        ? read.data
+        : null,
     site: {
       ...site,
       company: pref.company,
@@ -68,23 +75,19 @@ export async function visibilitySite(tx: Tx, scope: ProviderScope, site: Site) {
   };
 }
 
-export async function suggestVisibilityQuestions(
+export async function visibilitySignals(
   tx: Tx,
   scope: ProviderScope,
   catalog: LibraryContext,
-  profile: Awaited<ReturnType<typeof visibilitySite>>["profile"],
+  routes: ModelRoute[],
 ) {
-  const { company, market, language } = catalog;
-  const locale = defaultMarket(market, language);
+  const locale = defaultMarket(catalog.market, catalog.language);
   const stored = await marketFor(tx, scope, locale);
   const blocked = stored?.research?.blockedTopics ?? [];
   const queries = await querySeeds(tx, scope, blocked);
-  const route = await contextRoute(tx, scope);
-  const facts = route
-    ? (await permittedContext(tx, scope, new Date(), [route])).filter(
-        contextLocale(locale).eligible,
-      )
-    : [];
+  const facts = (await permittedContext(tx, scope, new Date(), routes)).filter(
+    contextLocale(locale).eligible,
+  );
   const [scan] = await tx
     .select({ snapshot: inventories.snapshot })
     .from(inventories)
@@ -117,7 +120,31 @@ export async function suggestVisibilityQuestions(
       ...(stored?.tracked ?? []).map((t) => t.keyword),
       ...keywords.flatMap((k) => k.data?.metrics?.map((m) => m.keyword) ?? []),
     ]),
-  ];
+  ].filter((term) => !matchesBlockedTopic(term, blocked));
+  return {
+    blocked,
+    facts,
+    queries,
+    terms,
+    pages,
+    repository: scan?.snapshot?.source === "repo",
+  };
+}
+
+export async function suggestVisibilityQuestions(
+  tx: Tx,
+  scope: ProviderScope,
+  catalog: LibraryContext,
+  profile: Awaited<ReturnType<typeof visibilitySite>>["profile"],
+) {
+  const { company, market, language } = catalog;
+  const route = await contextRoute(tx, scope);
+  const { blocked, facts, queries, terms, pages } = await visibilitySignals(
+    tx,
+    scope,
+    catalog,
+    route ? [route] : [],
+  );
   const first = (items: (string | undefined)[]) =>
     items.find((i) => i?.trim() && i.length <= 120);
   const buyer =

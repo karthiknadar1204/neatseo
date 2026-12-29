@@ -34,6 +34,10 @@ import {
 } from "../src";
 import { connect } from "../src/connection";
 import { setScope } from "../src/tenant";
+import {
+  assertQuestionDiscovery,
+  dueQuestionDiscovery,
+} from "../src/visibility-maintenance";
 
 const config = readDatabaseConfig(process.env);
 const workerConfig = readWorkerDatabaseConfig(process.env);
@@ -727,6 +731,73 @@ test("a weekly activation commits the first sweep exactly once and respects the 
     outcome: "skipped",
     error: "SCHEDULE_PAUSED",
   });
+});
+
+test("question discovery requires fresh consent and runs at most weekly across schedules", async () => {
+  const project = await setup();
+  const { checks, w, p } = project;
+  await verifyMonitoring(w, p);
+  const scope = { workspaceId: w, projectId: p };
+  const eligible = async () =>
+    (await dueQuestionDiscovery(api)).filter((j) => j.projectId === p);
+  const verify = (id: string, request: string, actorId: string) =>
+    api.db.transaction(async (tx) => {
+      await setScope(tx, actorId, w, p, "");
+      await assertQuestionDiscovery(tx, scope, actorId, id, request);
+    });
+  const rejected = { code: "DISCOVERY_INACTIVE" };
+  const request = crypto.randomUUID();
+  const manual = await checks.createSchedule(await approveSchedule(project));
+  const automatic = await checks.createSchedule({
+    ...(await approveSchedule(project)),
+    discoverQuestions: true,
+  });
+  expect(await eligible()).toEqual([]);
+  await db`update schedules set approved_at=now()-interval '169 hours' where project_id=${p}`;
+  expect(await eligible()).toEqual([]);
+  await db`update project_service_grants set created_at=now()-interval '180 hours' where project_id=${p}`;
+  const expected = [{ ...scope, actorId: owner.id, scheduleId: automatic.id }];
+  expect(await eligible()).toEqual(expected);
+  await expect(verify(manual.id, request, owner.id)).rejects.toMatchObject(
+    rejected,
+  );
+  await expect(verify(automatic.id, request, viewer.id)).rejects.toMatchObject(
+    rejected,
+  );
+  await verify(automatic.id, request, owner.id);
+  const second = await checks.createSchedule({
+    ...(await approveSchedule(project)),
+    discoverQuestions: true,
+  });
+  await db`update schedules set approved_at=now()-interval '168 hours' where id=${second.id}`;
+  expect(await eligible()).toEqual(expected);
+  await db`insert into model_executions(workspace_id,project_id,requester_id,request_key,role,plan,task,attempts,status)
+      values(${w},${p},${owner.id},${request},'extractor','{}',
+      '{"state":{"purpose":"refresh","feature":"visibility-discovery"}}','[]','failed')`;
+  expect(await eligible()).toEqual([]);
+  await verify(automatic.id, request, owner.id);
+  await expect(
+    verify(second.id, crypto.randomUUID(), owner.id),
+  ).rejects.toMatchObject(rejected);
+  await db`update model_executions set created_at=now()-interval '168 hours' where project_id=${p}`;
+  expect(await eligible()).toEqual(expected);
+  await db`update site_profiles set content=jsonb_build_object('pause',jsonb_build_object('at',now())) where project_id=${p}`;
+  expect(await eligible()).toEqual([]);
+  await expect(verify(automatic.id, request, owner.id)).rejects.toMatchObject(
+    rejected,
+  );
+  await db`update site_profiles set content=jsonb_build_object('resumedAt',now()) where project_id=${p}`;
+  expect(await eligible()).toEqual([]);
+  await db`update site_profiles set content=null where project_id=${p}`;
+  await checks.updateSchedule(automatic.id, { action: "pause" });
+  expect(await eligible()).toEqual([
+    { ...scope, actorId: owner.id, scheduleId: second.id },
+  ]);
+  await db`update verification_challenges set verified_at=null where project_id=${p}`;
+  expect(await eligible()).toEqual([]);
+  await expect(verify(second.id, request, owner.id)).rejects.toMatchObject(
+    rejected,
+  );
 });
 
 test("each recurring approval limits committed costs and cannot revive a legacy schedule", async () => {
