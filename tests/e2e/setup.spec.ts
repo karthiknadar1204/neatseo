@@ -355,6 +355,13 @@ test("owner preferences survive a restart at every step and incomplete setup pre
       const research = page.getByRole("checkbox", {
         name: /Automatically research/,
       });
+      const review = page.getByRole("checkbox", {
+        name: "Review articles before publication",
+      });
+      await expect(review).toBeChecked();
+      await review.uncheck();
+      await expect(review).not.toBeChecked();
+      await expect(research).toBeEnabled();
       await research.uncheck();
       await page
         .getByRole("checkbox", { name: "Include updates to existing pages" })
@@ -364,6 +371,7 @@ test("owner preferences survive a restart at every step and incomplete setup pre
         .uncheck();
       await page.reload();
       await expect(publishing).toContainText("Open pull requests");
+      await expect(review).not.toBeChecked();
       await expect(research).not.toBeChecked();
       await expect(
         page.getByRole("checkbox", {
@@ -381,6 +389,7 @@ test("owner preferences survive a restart at every step and incomplete setup pre
         page.getByText(/GitHub changes still require your permission/),
       ).toBeVisible();
       const state = await read();
+      expect(state.preferences.review).toBe(true);
       expect(state.canActivate).toBe(false);
       expect(state.launch).toBeNull();
       const missingConsent = await page.request.post(api + "/setup/activate", {

@@ -19,7 +19,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
-import { useEffect, useId, useState } from "react";
+import { useEffect, useId, useOptimistic, useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button, buttonVariants } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
@@ -299,6 +299,7 @@ const permissions = {
 };
 
 function useSchedule(site: SetupState) {
+  const savedReview = site.preferences.review;
   const draftKey = [
     "neatseo.setup",
     site.workspaceId,
@@ -313,26 +314,35 @@ function useSchedule(site: SetupState) {
     ranking: true,
     improvements: false,
     research: true,
-    review: site.preferences.review,
+    review: savedReview,
   });
   useEffect(() => {
     const timer = setTimeout(() => {
       try {
-        const draft = launchAutomation.safeParse(
-          JSON.parse(sessionStorage.getItem(draftKey) ?? "null"),
-        );
-        if (draft.success) setPolicy(draft.data);
+        const saved = JSON.parse(sessionStorage.getItem(draftKey) ?? "null");
+        const draft = launchAutomation.safeParse(saved?.policy ?? saved);
+        if (draft.success)
+          setPolicy({
+            ...draft.data,
+            review:
+              saved.savedReview === savedReview
+                ? draft.data.review
+                : savedReview,
+          });
       } catch {
         return;
       }
     }, 0);
     return () => clearTimeout(timer);
-  }, [draftKey]);
+  }, [draftKey, savedReview]);
   function choose(changes: Partial<LaunchAutomation>) {
     const next = { ...policy, ...changes };
     setPolicy(next);
     try {
-      sessionStorage.setItem(draftKey, JSON.stringify(next));
+      sessionStorage.setItem(
+        draftKey,
+        JSON.stringify({ policy: next, savedReview }),
+      );
     } catch {
       return;
     }
@@ -347,22 +357,23 @@ export function Activation({ site }: { site: SetupState }) {
   const { publishing, articlesPerWeek, ranking, improvements, research } =
     policy;
   const { launch, repository, preferences } = site;
+  const [activeReview, setActiveReview] = useOptimistic(preferences.review);
   const [action, setAction] = useState<
     "review" | "research" | "schedule" | null
   >(null);
   const base = setupPath(site);
-  function save(review: boolean) {
+  function changeReview(review: boolean) {
+    if (!site.active) return choose({ review });
     setAction("review");
     run(async (send) => {
+      setActiveReview(review);
       await send(projectAPI(site) + "/setup", "PATCH", { review }, errors);
       router.refresh();
     });
   }
   function activate(recurring: boolean) {
     setAction(recurring ? "schedule" : "research");
-    const automation = recurring
-      ? { ...policy, review: preferences.review }
-      : undefined;
+    const automation = recurring ? policy : undefined;
     run(async (send) => {
       try {
         const response = await send(
@@ -401,9 +412,9 @@ export function Activation({ site }: { site: SetupState }) {
   const review = (
     <div>
       <Option
-        checked={preferences.review}
+        checked={site.active ? activeReview : policy.review}
         disabled={pending}
-        change={save}
+        change={changeReview}
         title="Review articles before publication"
         detail={
           pending && action === "review"
@@ -497,7 +508,7 @@ export function Activation({ site }: { site: SetupState }) {
                     </span>
                   </div>
                   <p>
-                    {preferences.review
+                    {policy.review
                       ? "You approve each draft."
                       : "Drafts that pass editorial checks are approved automatically."}{" "}
                     {permissions[publishing]}
