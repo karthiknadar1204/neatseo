@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { ContextRead } from "@repo/contracts";
 import { z } from "zod/mini";
+import { readDocComments } from "./context-doc-comments";
 import { ReadError, type Client, type ReadOptions } from "./context-readers";
 
 type Selection = { id: string; url: string };
@@ -421,7 +422,12 @@ export function documentSync(
   if (!previous) return { kind: "full" } as const;
   if (previous.accountId !== accountId || previous.externalId !== documentId)
     return { kind: "denied" } as const;
-  if (!cursor) return { kind: "full" } as const;
+  if (
+    !cursor ||
+    (options.comments && !previous.title) ||
+    (!options.comments && previous.commentsSince)
+  )
+    return { kind: "full" } as const;
   if (options.drive && previous.modifiedAt && !cursor.startsWith("doc:"))
     return { kind: "drive", cursor, modifiedAt: previous.modifiedAt } as const;
   const [prefix, timestamp, digest] = cursor.split(":");
@@ -459,9 +465,31 @@ export async function readDocs(
   get: Client,
   options: ReadOptions,
 ): Promise<ContextRead> {
+  if (options.comments && !options.drive) return { status: "invalid" };
   const user = identity.parse(
     await get("https://openidconnect.googleapis.com/v1/userinfo"),
   );
+  const result = await readDocument(scope, get, options, user);
+  if (
+    !options.comments ||
+    (result.status !== "ok" && result.status !== "unchanged")
+  )
+    return result;
+  return readDocComments(
+    scope,
+    get,
+    options.previous,
+    result,
+    user.email || user.name || user.sub,
+  );
+}
+
+async function readDocument(
+  scope: Selection,
+  get: Client,
+  options: ReadOptions,
+  user: z.infer<typeof identity>,
+): Promise<ContextRead> {
   const sync = documentSync(user.sub, scope.id, options, Date.now());
   if (sync.kind === "denied") return { status: "denied" };
   const selected = { accountId: user.sub, externalId: scope.id };

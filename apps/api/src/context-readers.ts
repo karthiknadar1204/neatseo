@@ -114,6 +114,7 @@ export type Client = (
   body?: Record<string, unknown>,
 ) => Promise<unknown>;
 export type ReadOptions = {
+  comments?: boolean;
   previous?: ContextBaseline;
   pages?: ReturnType<typeof contextPages>;
   cursor?: string | null;
@@ -222,7 +223,13 @@ export async function readContextLocation(
       ? readNotion(scope, get, options)
       : readDocs(scope, get, options));
     if (!("passages" in result)) return result;
-    result.passages = result.passages
+    const reuseBody = "reusedBody" in result && result.reusedBody;
+    if ("reusedBody" in result) delete result.reusedBody;
+    const body = reuseBody ? result.passages.filter((p) => !p.kind) : [];
+    const incoming = reuseBody
+      ? result.passages.filter((p) => p.kind === "feedback")
+      : result.passages;
+    result.passages = incoming
       .map((p) => ({
         ...p,
         text: contextText(p.text),
@@ -241,7 +248,7 @@ export async function readContextLocation(
         }),
       }))
       .filter((p) => p.text.trim());
-    result.passages = sourcePassages(result.passages);
+    result.passages = [...body, ...sourcePassages(result.passages)];
     result.title = contextText(result.title)
       .slice(0, 256)
       .replace(/\p{Cs}$/u, "");

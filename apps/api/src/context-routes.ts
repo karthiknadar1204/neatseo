@@ -19,6 +19,7 @@ import {
   connectionActive,
   contextProviders,
   hasDrive,
+  hasComments,
   disconnectContext,
   readContext,
   startContextConnection,
@@ -68,6 +69,8 @@ function list(data: BusinessContext, attempt: Attempt | undefined) {
     data.providers = contextProviders(process.env);
     data.driveAvailable = hasDrive(process.env);
     data.drive = attempt?.drive;
+    data.commentsAvailable = hasComments(process.env);
+    data.comments = attempt?.comments;
   }
   if (data.canConnect && attempt?.ready) data.pending = attempt.provider;
   if (data.canConnect && attempt && !attempt.ready)
@@ -92,7 +95,7 @@ function previewProof(
   return sign(binding, [
     attempt.state,
     url,
-    { ...result, cursor: null, requests: undefined },
+    { ...result, cursor: null, requests: undefined, commentsSince: undefined },
   ]);
 }
 async function read(
@@ -110,7 +113,7 @@ async function read(
       url,
       attempt.userId,
       attempt.accountId,
-      { drive: attempt.drive, descendants },
+      { drive: attempt.drive, comments: attempt.comments, descendants },
     );
     return { url, result };
   };
@@ -192,14 +195,23 @@ export function contextRoutes(
   );
   api.post(
     "/authorize/:provider",
-    json(z.strictObject({ drive: z.optional(z.boolean()) })),
+    json(
+      z.strictObject({
+        drive: z.optional(z.boolean()),
+        comments: z.optional(z.boolean()),
+      }),
+    ),
     async (c) => {
       const { store, attempt, binding, cookieName } = c.var;
       await store.authorize();
       const provider = contextProvider.safeParse(c.req.param("provider")).data;
       if (!provider) return c.json({ code: "INVALID_INPUT" }, 400);
-      const { drive } = c.req.valid("json");
-      if (drive && (provider !== "google-docs" || !hasDrive(process.env)))
+      const { drive, comments } = c.req.valid("json");
+      if (comments && (!drive || !hasComments(process.env))) unavailable();
+      if (
+        drive &&
+        (provider !== "google-docs" || (!comments && !hasDrive(process.env)))
+      )
         unavailable();
       if (!contextProviders(process.env).includes(provider)) unavailable();
       if (attempt?.ready) throw new WorkspaceError(409, "CONTEXT_CHANGED");
@@ -216,10 +228,12 @@ export function contextRoutes(
         userId,
         callback.href,
         drive,
+        comments,
       ).catch(unavailable);
       const next: Attempt = {
         provider,
         drive,
+        comments,
         userId,
         accountId,
         state,
@@ -267,6 +281,7 @@ export function contextRoutes(
       userId,
       accountId,
       attempt.drive,
+      attempt.comments,
     );
     if (!active) {
       deleteCookie(c, cookieName, cookie);
@@ -368,7 +383,12 @@ export function contextRoutes(
       await release(
         await store.connect(
           command.provider,
-          { userId, accountId, drive: selection.drive },
+          {
+            userId,
+            accountId,
+            drive: selection.drive,
+            comments: selection.comments,
+          },
           saved,
         ),
       );
@@ -379,7 +399,7 @@ export function contextRoutes(
     const { id, action } = command;
     let dispatch = action === "resume" || action === "sync";
     if (action === "processing")
-      dispatch = await store.processing(id, command.route);
+      dispatch = await store.processing(id, command.route, command.discussions);
     else await release(await store.control(id, action));
     if (dispatch) {
       await workflows

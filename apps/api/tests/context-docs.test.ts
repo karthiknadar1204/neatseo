@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { driveDiscussionScan } from "../src/context-doc-comments";
 import {
   documentCheckpoint,
   documentSync,
@@ -8,7 +9,11 @@ import {
   googleDocument,
   selectedDriveFile,
 } from "../src/context-docs";
-import { checkedContextPayload, contextLocation } from "../src/context-readers";
+import {
+  checkedContextPayload,
+  contextLocation,
+  sourcePassages,
+} from "../src/context-readers";
 
 const exampleId = crypto.randomUUID();
 const url = "https://docs.google.com/document/d/" + exampleId + "/edit";
@@ -78,6 +83,262 @@ const document = {
   tabs: [root],
   comments: [{ content: "Raise the price to $49." }],
 };
+
+const readAt = Date.now();
+const modifiedTime = new Date(readAt - 60_000).toISOString();
+const accountId = crypto.randomUUID();
+const current = {
+  status: "unchanged" as const,
+  accountId,
+  externalId: selected.id,
+  modifiedAt: modifiedTime,
+  cursor: crypto.randomUUID(),
+};
+function selectedBody() {
+  const doc = googleDocument(selected, document);
+  if (doc.status !== "ok") throw new Error("Missing accepted text");
+  return {
+    ...current,
+    ...doc,
+    status: "ok" as const,
+    url: selected.url,
+    account: accountId,
+    author: null,
+  };
+}
+const reply = {
+  id: crypto.randomUUID(),
+  modifiedTime,
+  deleted: false,
+  content: "I agree.",
+};
+const thread = {
+  id: crypto.randomUUID(),
+  content: "Please check this.",
+  deleted: false,
+  resolved: false,
+  modifiedTime,
+  replies: [reply],
+};
+function imported(comments: unknown[]) {
+  const scan = driveDiscussionScan(selected, undefined, readAt);
+  scan.accept(checkedContextPayload(200, { comments }, null));
+  const result = scan.finish(selectedBody(), accountId);
+  if (result.status !== "ok") throw new Error("Incomplete Drive import");
+  return { ...result, passages: sourcePassages(result.passages) };
+}
+
+test("Google comments and complete reply lists are read only on the selected file and stay separate from the document", () => {
+  const scan = driveDiscussionScan(selected, undefined, readAt);
+  const url = new URL(scan.next()!);
+  expect(url.origin + url.pathname).toBe(
+    "https://www.googleapis.com/drive/v3/files/" + selected.id + "/comments",
+  );
+  expect(url.searchParams.has("startModifiedTime")).toBe(false);
+  expect(url.searchParams.get("includeDeleted")).toBe("true");
+  expect(url.searchParams.get("fields")).toContain("replies(");
+  expect(url.searchParams.get("fields")).not.toContain("author");
+  const next = crypto.randomUUID();
+  scan.accept({ comments: [thread], nextPageToken: next });
+  expect(new URL(scan.next()!).searchParams.get("pageToken")).toBe(next);
+  expect(() => scan.finish(selectedBody(), accountId)).toThrow("Incomplete");
+  const edited = {
+    ...reply,
+    modifiedTime: new Date(readAt).toISOString(),
+    content: "Check the source.",
+  };
+  const update = {
+    ...thread,
+    modifiedTime: edited.modifiedTime,
+    replies: [edited, reply, edited],
+  };
+  scan.accept({ comments: [update, thread, update] });
+  expect(scan.next()).toBeNull();
+  const doc = selectedBody();
+  const result = scan.finish(doc, accountId);
+  if (result.status !== "ok") throw new Error("Missing document");
+  expect(result.commentsSince).toBe(new Date(readAt).toISOString());
+  expect(result.passages.slice(0, doc.passages.length)).toEqual(doc.passages);
+  const shared = {
+    kind: "feedback",
+    stage: "discussion",
+    discussionId: selected.id + "/" + thread.id,
+    url: selected.url,
+  };
+  expect(result.passages.slice(doc.passages.length)).toMatchObject([
+    { ...shared, messageId: thread.id, text: thread.content },
+    { ...shared, messageId: reply.id, reply: true, text: edited.content },
+  ]);
+});
+
+test("Removing Google discussion access or losing the saved title forces a fresh document read", () => {
+  const previous = imported([thread]);
+  const options = {
+    drive: true,
+    comments: true,
+    previous,
+    cursor: current.cursor,
+  };
+  expect(documentSync(accountId, exampleId, options, readAt).kind).toBe(
+    "drive",
+  );
+  expect(
+    documentSync(accountId, exampleId, { ...options, comments: false }, readAt)
+      .kind,
+  ).toBe("full");
+  expect(
+    documentSync(
+      accountId,
+      exampleId,
+      { ...options, previous: { ...previous, title: undefined } },
+      readAt,
+    ).kind,
+  ).toBe("full");
+  expect(documentSync(accountId, other, options, readAt).kind).toBe("denied");
+});
+
+test("An overlapping Google comments scan advances its own timestamp without rewriting unchanged content", () => {
+  const previous = imported([thread]);
+  const later = readAt + 3_600_000;
+  for (const comments of [[], [thread], [thread, thread]]) {
+    const scan = driveDiscussionScan(selected, previous, later);
+    const start = new URL(scan.next()!).searchParams.get("startModifiedTime");
+    if (!start) throw new Error("Missing discussion time filter");
+    expect(Date.parse(start)).toBeLessThan(readAt);
+    scan.accept({ comments });
+    expect(scan.finish(current, accountId)).toEqual({
+      ...current,
+      commentsSince: new Date(later).toISOString(),
+    });
+  }
+});
+
+test("A new document revision still imports only changed discussions until full reconciliation", () => {
+  const previous = imported([thread]);
+  const scan = driveDiscussionScan(selected, previous, readAt + 600_000);
+  expect(
+    new URL(scan.next()!).searchParams.has("startModifiedTime"),
+  ).toBeTrue();
+  const other = {
+    ...thread,
+    id: crypto.randomUUID(),
+    content: "New thread",
+    replies: [],
+  };
+  scan.accept({ comments: [other] });
+  const doc = selectedBody();
+  const result = scan.finish({ ...doc, title: "Edited" }, accountId);
+  if (result.status !== "ok") throw new Error("Missing updated body");
+  expect(result.title).toBe("Edited");
+  expect(result.incremental).toBeTrue();
+  expect(result.reusedBody).toBeUndefined();
+  expect(result.passages.filter((p) => p.kind)).toHaveLength(3);
+  expect(result.passages.filter((p) => !p.kind)).toEqual(doc.passages);
+});
+
+test("Google thread edits, replies, deletions, resolution and reopening are independent of body changes", () => {
+  const removed = { ...thread, id: crypto.randomUUID() };
+  const resolved = { ...thread, id: crypto.randomUUID() };
+  const untouched = {
+    ...thread,
+    id: crypto.randomUUID(),
+    content: "Longer review. ".repeat(330),
+    replies: [],
+  };
+  const previous = imported([thread, removed, resolved, untouched]);
+  const scan = driveDiscussionScan(selected, previous, readAt + 1000);
+  const added = {
+    ...reply,
+    id: crypto.randomUUID(),
+    content: "Use the newer source.",
+  };
+  scan.accept({
+    comments: [
+      { id: removed.id, modifiedTime, deleted: true },
+      { ...resolved, resolved: true },
+      {
+        ...thread,
+        content: "Edited.",
+        replies: [{ ...reply, content: undefined, deleted: true }, added],
+      },
+    ],
+  });
+  const changed = scan.finish(current, accountId);
+  if (changed.status !== "ok") throw new Error("Expected a discussion update");
+  expect(changed.incremental).toBe(true);
+  expect(changed.passages.filter((p) => !p.kind)).toEqual(
+    previous.passages.filter((p) => !p.kind),
+  );
+  const messages = changed.passages.filter((p) => p.kind);
+  expect(messages.map((m) => m.text).sort()).toEqual(
+    ["Edited.", added.content, untouched.content].sort(),
+  );
+  expect(messages.find((m) => m.messageId === added.id)?.reply).toBe(true);
+  const reopened = driveDiscussionScan(selected, changed, readAt + 2000);
+  reopened.accept({
+    comments: [
+      {
+        ...resolved,
+        replies: [{ ...reply, action: "reopen", content: undefined }],
+      },
+    ],
+  });
+  const final = reopened.finish(current, accountId);
+  if (final.status !== "ok") throw new Error("Expected reopened discussion");
+  expect(
+    final.passages
+      .filter((p) => p.discussionId === selected.id + "/" + resolved.id)
+      .map((p) => p.text),
+  ).toEqual([resolved.content]);
+});
+
+test("A missing, invalid or future Google comment checkpoint triggers a complete list and clears absent discussions", () => {
+  const previous = imported([thread]);
+  for (const commentsSince of [
+    undefined,
+    "invalid",
+    new Date(readAt + 1000).toISOString(),
+  ]) {
+    const scan = driveDiscussionScan(
+      selected,
+      { ...previous, commentsSince },
+      readAt,
+    );
+    expect(new URL(scan.next()!).searchParams.has("startModifiedTime")).toBe(
+      false,
+    );
+    scan.accept({ comments: [] });
+    const result = scan.finish(current, accountId);
+    if (result.status !== "ok")
+      throw new Error("Expected absent comments to be removed");
+    expect(result.passages).toEqual(previous.passages.filter((p) => !p.kind));
+  }
+});
+
+test("Incomplete or ambiguous comment pages cannot advance a Google checkpoint", () => {
+  const scan = driveDiscussionScan(selected, undefined, readAt);
+  const first = { comments: [], nextPageToken: "repeat" };
+  scan.accept(first);
+  expect(() => scan.accept(first)).toThrow("Repeated");
+  expect(() => scan.finish(selectedBody(), accountId)).toThrow();
+  expect(() => imported([thread, { ...thread, content: "Conflict" }])).toThrow(
+    "Ambiguous",
+  );
+  expect(imported([{ ...thread, resolved: undefined }]).passages).toEqual(
+    imported([thread]).passages,
+  );
+  expect(() => imported([{ ...thread, content: undefined }])).toThrow(
+    "Incomplete",
+  );
+  expect(() =>
+    imported([{ ...thread, replies: [{ ...reply, content: undefined }] }]),
+  ).toThrow("Incomplete");
+  expect(() => imported([{ ...thread, replies: null }])).toThrow();
+  const cleaned = imported([
+    { ...thread, content: "api_key=example-test-key", replies: [] },
+  ]);
+  expect(cleaned.passages.at(-1)?.text).toBe("[redacted]");
+});
 
 test("A selected document keeps the accepted text, nested headings, tabs, list depth, tables and links across renames", () => {
   const result = googleDocument(

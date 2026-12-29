@@ -242,6 +242,83 @@ test("A discussion and its replies remain feedback even when quoting an approved
   ]);
   expect(edit[1]?.location).toBe(first[1]?.location);
   expect(edit[1]?.text).toBe("Corrected.");
+  const other = {
+    ...comment,
+    id: crypto.randomUUID(),
+    discussion_id: crypto.randomUUID(),
+  };
+  const batch = notionFeedback(target, [comment, comment, other, reply]);
+  expect(batch.map((item) => item.reply ?? false)).toEqual([
+    false,
+    false,
+    true,
+  ]);
+  expect(batch[0]?.discussionId).toBe(batch[2]?.discussionId);
+  expect(batch[0]?.discussionId).not.toBe(batch[1]?.discussionId);
+  expect(batch[2]?.messageId).toBe(compact(reply.id));
+  expect(batch[2]?.stage).toBe("discussion");
+});
+
+test("A known comment webhook reuses only unaffected discussions on unchanged pages, including split replies", () => {
+  const account = crypto.randomUUID();
+  const item = page({ type: "workspace", workspace: true });
+  const node = notionSelection(item, item.id, { kind: "root" });
+  if (node?.object !== "page") throw Error("Missing root");
+  const pageId = compact(item.id);
+  const path = [notionTitle(node)];
+  const url = "https://www.notion.so/" + pageId;
+  const a = compact(crypto.randomUUID());
+  const b = compact(crypto.randomUUID());
+  const addresses = new Map([
+    [pageId, { url, headingPath: path }],
+    [a, { url: url + "#" + a, headingPath: path }],
+    [b, { url: url + "#" + b, headingPath: path }],
+  ]);
+  const comment = {
+    object: "comment",
+    id: crypto.randomUUID(),
+    parent: { type: "block_id", block_id: a },
+    discussion_id: crypto.randomUUID(),
+    rich_text: [{ plain_text: "How long?" }],
+  };
+  const reply = {
+    ...comment,
+    id: crypto.randomUUID(),
+    rich_text: [{ plain_text: "An answer in detail. ".repeat(500) }],
+  };
+  const messages = notionFeedback(a, [comment, reply]).map((entry) => ({
+    ...entry,
+    ...addresses.get(a),
+  }));
+  const first = notionPageCache(account, pageId, false, undefined);
+  first.save(node, path, [{ key: a }, { key: b }]);
+  const scan = (selected: typeof node, notionCommentTargets?: string[]) => {
+    const cache = notionPageCache(account, pageId, false, {
+      accountId: account,
+      externalId: pageId,
+      modifiedAt: item.last_edited_time,
+      passages: sourcePassages(messages),
+      notion: first.notion,
+      notionCommentTargets,
+    });
+    cache.read(selected, path);
+    return cache.feedback(addresses);
+  };
+  const incremental = scan(node, [b]);
+  expect(incremental.has(b)).toBe(false);
+  expect(incremental.get(pageId)).toEqual([]);
+  expect(incremental.get(a)).toEqual(messages);
+  expect(scan(node, [pageId, a]).has(a)).toBe(false);
+  expect(scan(node).size).toBe(0);
+  expect(scan(node, []).size).toBe(0);
+  expect(scan(node, [compact(crypto.randomUUID())]).size).toBe(0);
+  const newer = {
+    ...node,
+    last_edited_time: new Date(
+      Date.parse(item.last_edited_time) + 1000,
+    ).toISOString(),
+  };
+  expect(scan(newer, [b]).size).toBe(0);
 });
 
 test("Rich text properties keep every supplied mention and reject another field's items", () => {

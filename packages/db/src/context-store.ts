@@ -91,6 +91,7 @@ export async function storeDocuments(
         reads: Snapshot[];
         key?: string;
         existing?: SourceRow;
+        pollAt?: string;
       },
 ) {
   const now = new Date();
@@ -183,6 +184,9 @@ export async function storeDocuments(
         "reads" in batch && "cursor" in item
           ? {
               drive: batch.connection.drive,
+              comments: batch.connection.comments,
+              commentsSince: item.commentsSince,
+              discussions: batch.existing?.sync?.discussions,
               notion: item.notion,
               reconciledAt: item.incremental
                 ? batch.existing?.sync?.reconciledAt
@@ -212,18 +216,43 @@ export async function storeDocuments(
           batch.key,
         );
       record.nextAt = nextContextSync(now, record.sync?.reconciledAt);
+      if (batch.pollAt && "incremental" in item && item.incremental)
+        record.nextAt = new Date(
+          Math.min(record.nextAt.getTime(), Date.parse(batch.pollAt)),
+        );
     }
     updates.push(record);
-    if (existing?.hash === hash) {
+    const equivalent =
+      existing && "reads" in batch && existing.hash !== hash
+        ? await tx
+            .select({ id: documents.id })
+            .from(documents)
+            .where(
+              and(
+                eq(documents.id, existing.id),
+                eq(documents.title, title),
+                sql`${documents.url} is not distinct from ${url}`,
+                sql`${documents.author} is not distinct from ${author}`,
+                eq(documents.passages, passages),
+              ),
+            )
+        : [];
+    if (existing && (existing.hash === hash || equivalent.length)) {
       if (
         "reads" in batch &&
-        ((modifiedAt &&
-          (!existing.modifiedAt || existing.modifiedAt < modifiedAt)) ||
+        (equivalent.length > 0 ||
+          (modifiedAt &&
+            (!existing.modifiedAt || existing.modifiedAt < modifiedAt)) ||
           (provider === "google-docs" && !modifiedAt && existing.modifiedAt))
       )
         await tx
           .update(documents)
-          .set({ modifiedAt })
+          .set({
+            hash,
+            modifiedAt:
+              modifiedAt ??
+              (provider === "google-docs" ? null : existing.modifiedAt),
+          })
           .where(eq(documents.id, existing.id));
       continue;
     }

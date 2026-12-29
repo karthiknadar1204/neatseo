@@ -18,6 +18,7 @@ export type ContextFilter = {
 export function contextSourceScope(source: ContextSource) {
   switch (source.provider) {
     case "google-docs":
+      if (source.comments) return "Selected document, comments and replies";
       return source.drive
         ? "Selected document with Drive change tracking"
         : "Selected document";

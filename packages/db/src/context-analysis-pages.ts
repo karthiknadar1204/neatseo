@@ -21,6 +21,7 @@ function identity(s: SourceRow) {
       s.accountId,
       s.sync?.descendants,
       s.sync?.drive,
+      ...(s.sync?.comments ? ["comments"] : []),
     ]),
   );
 }

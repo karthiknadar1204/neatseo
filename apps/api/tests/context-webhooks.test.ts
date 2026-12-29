@@ -172,3 +172,51 @@ test("A Notion block comment and an older move delivery trigger a fresh read, in
     data.facts.filter((f) => f.status === "suggested").map((f) => f.text),
   ).toEqual(["Current details."]);
 });
+
+test("Signed comment updates coalesce by parent and preserve polling, while a missing parent forces discovery", async () => {
+  const context = await project();
+  const page = randomUUID();
+  const block = randomUUID();
+  const root = page.replaceAll("-", "");
+  const target = block.replaceAll("-", "");
+  const before = snapshot(root, "https://www.notion.so/" + root);
+  before.eventIds = [root, target];
+  await context.connect(
+    "notion",
+    { userId: owner.id, accountId: randomUUID() },
+    [before],
+  );
+  const source = (await context.get()).sources.find(
+    (s) => s.provider === "notion",
+  );
+  if (!source) throw Error("Missing source");
+  async function deliver(type: string, parent?: { type: string; id: string }) {
+    const payload = notionRequest({
+      id: randomUUID(),
+      type,
+      entity: { id: randomUUID(), type: "comment" },
+      data: { page_id: page, parent, discussion_id: randomUUID() },
+    });
+    expect((await app.request("/notion", payload)).status).toBe(200);
+  }
+  async function claim(id: string) {
+    const [job] = await dueContext(db, id);
+    if (!job) throw Error("Missing context job");
+    const lease = await claimContext(db, job, vault);
+    if (!lease) throw Error("Missing context lease");
+    return lease;
+  }
+  await deliver("comment.created", { id: block, type: "block" });
+  const first = await claim(source.id);
+  expect(first.previous?.notionCommentTargets).toEqual([target]);
+  await deliver("comment.updated", { id: block, type: "block" });
+  await deliver("comment.deleted", { id: page, type: "page" });
+  const second = await claim(source.id);
+  expect(second.previous?.notionCommentTargets).toEqual([target, root]);
+  await finishContext(db, second, { ...before, incremental: true });
+  const current = (await context.get()).sources.find((s) => s.id === source.id);
+  expect(current?.nextAt).toBe(source.nextAt);
+  await deliver("comment.updated");
+  const discovery = await claim(source.id);
+  expect(discovery.previous).toBeUndefined();
+});

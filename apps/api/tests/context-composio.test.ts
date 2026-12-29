@@ -4,6 +4,7 @@ import {
   contextProviders,
   contextScopesAllowed,
   disconnectContext,
+  hasComments,
   hasDrive,
   readContext,
   startContextConnection,
@@ -65,6 +66,54 @@ test("Drive tracking requires a separate configuration and an explicit read-only
       true,
     ),
   ).toBeFalse();
+});
+
+test("comments require a separate, explicitly selected Drive read-only grant", () => {
+  const docs = crypto.randomUUID();
+  const drive = crypto.randomUUID();
+  const env = {
+    COMPOSIO_GOOGLE_DOCS_AUTH_CONFIG_ID: docs,
+    COMPOSIO_GOOGLE_DRIVE_AUTH_CONFIG_ID: drive,
+  };
+  for (const id of [docs, drive, "", "../invalid"])
+    expect(
+      hasComments({ ...env, COMPOSIO_GOOGLE_COMMENTS_AUTH_CONFIG_ID: id }),
+    ).toBeFalse();
+  expect(
+    hasComments({
+      ...env,
+      COMPOSIO_GOOGLE_COMMENTS_AUTH_CONFIG_ID: crypto.randomUUID(),
+    }),
+  ).toBeTrue();
+  const credentials = {
+    scopes: [
+      "documents.readonly",
+      "userinfo.email",
+      "https://www.googleapis.com/auth/drive.readonly",
+    ],
+  };
+  expect(
+    contextScopesAllowed("google-docs", credentials, true, true),
+  ).toBeTrue();
+  expect(contextScopesAllowed("google-docs", credentials, true)).toBeFalse();
+  expect(
+    contextScopesAllowed("google-docs", credentials, false, true),
+  ).toBeFalse();
+  expect(contextScopesAllowed("notion", undefined, true, true)).toBeFalse();
+  for (const extra of [
+    "documents",
+    "drive",
+    "drive.file",
+    "drive.metadata.readonly",
+  ])
+    expect(
+      contextScopesAllowed(
+        "google-docs",
+        { ...credentials, user_scopes: [extra] },
+        true,
+        true,
+      ),
+    ).toBeFalse();
 });
 
 test("only read-only document grants can start a connection", () => {

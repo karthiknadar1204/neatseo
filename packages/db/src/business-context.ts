@@ -232,7 +232,7 @@ export function businessContext(
         });
         return view(tx, false);
       }),
-    processing: (id: string, route: ModelRoute | null) =>
+    processing: (id: string, route: ModelRoute | null, discussions?: boolean) =>
       write(async (tx) => {
         const source = required(
           (await readSources(tx, scope)).find(
@@ -247,11 +247,29 @@ export function businessContext(
             !sameRoute(route, await contextRoute(tx, scope)))
         )
           rejectChange();
-        if (route ? sameRoute(source.sync?.ai, route) : !source.sync?.ai)
+        if (
+          discussions &&
+          (!route || (source.provider !== "notion" && !source.sync?.comments))
+        )
+          rejectChange();
+        const sameModel = !!route && sameRoute(source.sync?.ai, route);
+        if (
+          route
+            ? sameModel && !!source.sync?.discussions === !!discussions
+            : !source.sync?.ai
+        )
           return false;
         const until = source.sync?.retryUntil;
         const waiting = until && until > Date.now();
         const existing = source.sync?.analysis;
+        const retained =
+          existing && sameModel
+            ? Object.fromEntries(
+                Object.entries(existing.results).filter(
+                  ([id]) => !id.startsWith("d:"),
+                ),
+              )
+            : {};
         await tx
           .update(sources)
           .set({
@@ -261,8 +279,9 @@ export function businessContext(
             sync: {
               ...source.sync,
               ai: route ?? undefined,
+              discussions: discussions || undefined,
               checkpoint: undefined,
-              analysis: existing && { ...existing, results: {} },
+              analysis: existing && { ...existing, results: retained },
               analysisRetry: !!route,
             },
           })
@@ -436,6 +455,7 @@ export async function signalContext(
   provider: "notion",
   eventId: string,
   locations: string[],
+  commentTargets?: string[],
 ) {
   if (!locations.length || !eventId) return [];
   const targets = sql.join(
@@ -456,13 +476,33 @@ export async function signalContext(
         if (previous.includes(receipt)) return false;
         const now = new Date();
         const waiting = s.failures > 0 && s.nextAt && s.nextAt > now;
+        const targets = commentTargets?.filter(
+          (id) => id === s.externalId || s.sync?.eventIds?.includes(id),
+        );
+        const pollAt =
+          s.sync?.pollAt ??
+          (s.status === "current" ? s.nextAt?.toISOString() : undefined);
+        const targeted =
+          targets?.length &&
+          !s.sync?.forceFull &&
+          pollAt &&
+          Date.parse(pollAt) > now.getTime();
         await tx
           .update(sources)
           .set({
             sync: {
               ...s.sync,
               checkpoint: undefined,
-              forceFull: true,
+              forceFull: !targeted,
+              notionCommentTargets: targeted
+                ? [
+                    ...new Set([
+                      ...(s.sync?.notionCommentTargets ?? []),
+                      ...targets,
+                    ]),
+                  ]
+                : undefined,
+              pollAt: targeted ? pollAt : undefined,
               receipts: [...previous.slice(-127), receipt],
             },
             generation: s.generation + 1,
@@ -495,7 +535,7 @@ async function contextLease(
     const [doc] = await tx
       .select({
         modifiedAt: contextDocuments.modifiedAt,
-        ...(s.provider === "notion"
+        ...(s.provider === "notion" || s.sync?.comments
           ? { passages: contextDocuments.passages }
           : {}),
       })
@@ -512,6 +552,12 @@ async function contextLease(
         accountId: s.accountId,
         externalId: s.externalId,
         modifiedAt: doc.modifiedAt?.toISOString() ?? null,
+        title: s.title,
+        commentsSince: s.sync?.commentsSince,
+        notionCommentTargets:
+          s.sync?.pollAt && Date.parse(s.sync.pollAt) > Date.now()
+            ? s.sync.notionCommentTargets
+            : undefined,
         passages: doc.passages ?? [],
         notion: s.sync?.notion,
       };
@@ -592,6 +638,7 @@ export async function finishContext(
             ...s.sync,
             requests: (s.sync?.requests ?? 0) + (result.requests ?? 0),
             lastRead: "unchanged",
+            commentsSince: result.commentsSince,
             checkpoint: undefined,
             issues: undefined,
             retryUntil: undefined,
@@ -616,7 +663,8 @@ export async function finishContext(
       snapshot?.status === "ok" &&
       !mismatch &&
       !stale &&
-      (!snapshot.incremental || (s.provider === "notion" && lease.previous))
+      (!snapshot.incremental ||
+        ((s.provider === "notion" || s.sync?.comments) && lease.previous))
     ) {
       const rows = await readSources(tx, scope);
       const saved = await storeDocuments(tx, scope, s.ownerId, rows, {
@@ -624,6 +672,9 @@ export async function finishContext(
         connection: lease.connection,
         reads: [snapshot],
         existing: s,
+        pollAt: lease.previous?.notionCommentTargets
+          ? s.sync?.pollAt
+          : undefined,
       });
       await reconcileFacts(tx, scope, saved, await localContext(tx, scope));
       return;
@@ -669,6 +720,7 @@ export async function finishContext(
               ? { ...s.sync.analysis, results: {} }
               : s.sync?.analysis,
           ai: denied ? undefined : s.sync?.ai,
+          discussions: denied ? undefined : s.sync?.discussions,
           checkpoint: denied || withhold ? undefined : s.sync?.checkpoint,
           issues: partial ? result.issues : undefined,
           retryUntil: requested || quota ? nextAt?.getTime() : undefined,

@@ -29,6 +29,16 @@ const config = {
 };
 const identifier = /^[\w-]{1,200}$/;
 const driveKey = "COMPOSIO_GOOGLE_DRIVE_AUTH_CONFIG_ID";
+const commentsKey = "COMPOSIO_GOOGLE_COMMENTS_AUTH_CONFIG_ID";
+export function hasComments(env: Env) {
+  const id = env[commentsKey]?.trim();
+  return (
+    !!id &&
+    identifier.test(id) &&
+    id !== env[driveKey]?.trim() &&
+    id !== env[config["google-docs"].key]?.trim()
+  );
+}
 export function hasDrive(env: Env) {
   return (
     identifier.test(env[driveKey]?.trim() ?? "") &&
@@ -60,6 +70,7 @@ export function contextScopesAllowed(
   provider: ContextProvider,
   credentials: Record<string, unknown> | undefined,
   drive?: boolean,
+  comments?: boolean,
 ) {
   const scopes = [credentials?.scopes, credentials?.user_scopes]
     .flat()
@@ -67,18 +78,21 @@ export function contextScopesAllowed(
       typeof value === "string" ? value.split(/[,\s]+/) : [],
     )
     .filter(Boolean);
-  if (provider === "notion") return scopes.length === 0;
+  if (provider === "notion") return !drive && !comments && scopes.length === 0;
   const google = scopes.map((scope) =>
     scope.replace(/^https:\/\/www\.googleapis\.com\/auth\//, ""),
   );
   return (
-    google.includes("drive.metadata.readonly") === !!drive &&
+    (!comments || !!drive) &&
+    google.includes("drive.readonly") === !!comments &&
+    google.includes("drive.metadata.readonly") === (!!drive && !comments) &&
     google.includes("documents.readonly") &&
     (google.includes("userinfo.email") || google.includes("email")) &&
     google.every((s) =>
       [
         "documents.readonly",
         "drive.metadata.readonly",
+        "drive.readonly",
         "userinfo.email",
         "email",
         "openid",
@@ -93,9 +107,15 @@ async function authorizedConfig(
   provider: ContextProvider,
   signal: AbortSignal,
   drive?: boolean,
+  comments?: boolean,
 ) {
-  if (drive && (provider !== "google-docs" || !hasDrive(env))) return null;
-  const id = env[drive ? driveKey : config[provider].key]?.trim();
+  if (comments && (!drive || !hasComments(env))) return null;
+  if (drive && (provider !== "google-docs" || (!comments && !hasDrive(env))))
+    return null;
+  const id =
+    env[
+      comments ? commentsKey : drive ? driveKey : config[provider].key
+    ]?.trim();
   if (!id || !identifier.test(id)) return null;
   const auth = await client.authConfigs.get(id, { signal });
   if (
@@ -104,7 +124,7 @@ async function authorizedConfig(
     auth.authScheme !== "OAUTH2" ||
     (provider === "notion" && auth.isComposioManaged !== false) ||
     auth.toolkit.slug.toLowerCase() !== config[provider].toolkit ||
-    !contextScopesAllowed(provider, auth.credentials, drive)
+    !contextScopesAllowed(provider, auth.credentials, drive, comments)
   )
     return null;
   return id;
@@ -116,6 +136,7 @@ export async function startContextConnection(
   userId: string,
   callbackUrl: string,
   drive?: boolean,
+  comments?: boolean,
 ): Promise<{ url: string; accountId: string }> {
   try {
     const callback = URL.parse(callbackUrl);
@@ -134,7 +155,14 @@ export async function startContextConnection(
       throw unavailable();
     const signal = AbortSignal.timeout(15_000);
     const client = sdk(env);
-    const id = await authorizedConfig(client, env, provider, signal, drive);
+    const id = await authorizedConfig(
+      client,
+      env,
+      provider,
+      signal,
+      drive,
+      comments,
+    );
     if (!id) throw unavailable();
     const request = await client.connectedAccounts.link(
       userId,
@@ -183,6 +211,7 @@ async function active(
   accountId: string,
   signal: AbortSignal,
   drive?: boolean,
+  comments?: boolean,
 ) {
   const item = await ownedAccount(client, userId, accountId, signal);
   if (
@@ -195,7 +224,7 @@ async function active(
     return false;
   return (
     item.authConfig.id ===
-    (await authorizedConfig(client, env, provider, signal, drive))
+    (await authorizedConfig(client, env, provider, signal, drive, comments))
   );
 }
 
@@ -205,6 +234,7 @@ export async function connectionActive(
   userId: string,
   accountId: string,
   drive?: boolean,
+  comments?: boolean,
 ): Promise<boolean> {
   try {
     return await active(
@@ -215,6 +245,7 @@ export async function connectionActive(
       accountId,
       AbortSignal.timeout(15_000),
       drive,
+      comments,
     );
   } catch {
     return false;
@@ -237,7 +268,9 @@ export async function disconnectContext(
           item.toolkit.slug.toLowerCase() === config[p].toolkit &&
           (env[config[p].key]?.trim() === item.authConfig.id ||
             (p === "google-docs" &&
-              env[driveKey]?.trim() === item.authConfig.id)),
+              [env[driveKey]?.trim(), env[commentsKey]?.trim()].includes(
+                item.authConfig.id,
+              ))),
       )
     )
       throw unavailable();
@@ -275,6 +308,7 @@ export async function readContext(
         accountId,
         signal,
         options?.drive,
+        options?.comments,
       ))
     )
       return { status: "denied" };
@@ -282,12 +316,17 @@ export async function readContext(
       location,
       async (endpoint, body) => {
         const target = new URL(endpoint);
+        const selectedComments =
+          location.provider === "google-docs" &&
+          options?.comments &&
+          target.pathname === "/drive/v3/files/" + location.id + "/comments";
         const googleDrive =
           provider === "google-docs" &&
           options?.drive &&
           target.host === "www.googleapis.com" &&
           (target.pathname === "/drive/v3/changes" ||
             target.pathname === "/drive/v3/changes/startPageToken" ||
+            selectedComments ||
             (location.provider === "google-docs" &&
               target.pathname === "/drive/v3/files/" + location.id));
         const query =
@@ -366,7 +405,7 @@ export async function readContext(
           throw unavailable();
         if (
           result.status === 400 &&
-          driveChanges &&
+          (driveChanges || selectedComments) &&
           target.searchParams.has("pageToken")
         )
           throw new ReadError({ status: "missing" });

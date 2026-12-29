@@ -52,6 +52,11 @@ export const contextSources = pgTable(
     cursor: text("cursor"),
     sync: jsonb("sync").$type<{
       descendants?: boolean;
+      comments?: boolean;
+      discussions?: boolean;
+      commentsSince?: string;
+      notionCommentTargets?: string[];
+      pollAt?: string;
       notion?: ContextNotionState;
       reconciledAt?: string;
       lastRead?: ContextSource["lastRead"];

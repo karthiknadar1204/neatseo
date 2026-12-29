@@ -5,7 +5,11 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod/mini";
 import type { WorkflowControl } from "./workflows";
 
-type Delivery = { eventId: string; locations: string[] };
+type Delivery = {
+  eventId: string;
+  locations: string[];
+  commentTargets?: string[];
+};
 const subscription = z.strictObject({
   verification_token: z.string().check(z.minLength(1), z.maxLength(1024)),
 });
@@ -14,7 +18,9 @@ const notionId = z
   .check(
     z.regex(/^(?:[a-f\d]{32}|[a-f\d]{8}(?:-[a-f\d]{4}){3}-[a-f\d]{12})$/i),
   );
-const parent = z.nullish(z.object({ id: z.nullish(notionId) }));
+const parent = z.nullish(
+  z.object({ id: z.nullish(notionId), type: z.nullish(z.string()) }),
+);
 const notion = z.object({
   id: notionId,
   type: z.string().check(z.regex(/^(page|database|data_source|comment)\./)),
@@ -44,12 +50,26 @@ function notionDelivery(payload: unknown): Delivery | null {
     data?.previous_parent?.id,
     data?.new_parent?.id,
   ];
+  const compact = (value: string) => value.replaceAll("-", "").toLowerCase();
   const locations = new Set(
-    ids.flatMap((value) =>
-      value ? [value.replaceAll("-", "").toLowerCase()] : [],
-    ),
+    ids.flatMap((value) => (value ? [compact(value)] : [])),
   );
-  return { eventId: id, locations: [...locations] };
+  const target = data?.parent;
+  const commentTargets =
+    ["comment.created", "comment.updated", "comment.deleted"].includes(
+      item.type,
+    ) &&
+    (target?.type === "block" || target?.type === "page") &&
+    target.id &&
+    data?.page_id &&
+    (target.type === "block" || compact(target.id) === compact(data.page_id))
+      ? [compact(target.id)]
+      : undefined;
+  return {
+    eventId: id,
+    locations: [...locations],
+    commentTargets,
+  };
 }
 
 function verified(secret: string, body: Buffer, headers: Headers) {
@@ -93,6 +113,7 @@ export function contextWebhooks(
       "notion",
       delivery.eventId,
       delivery.locations,
+      delivery.commentTargets,
     );
     for (const id of sources)
       void workflows

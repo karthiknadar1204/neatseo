@@ -124,27 +124,53 @@ function links(parts: RichText) {
   return links.length ? { links } : {};
 }
 
+function discussionPassage(
+  discussionId: string,
+  messageId: string,
+  reply: boolean,
+  text: string,
+  links: Passage["links"],
+): Passage {
+  return {
+    location: discussionId + "/" + messageId,
+    text,
+    kind: "feedback",
+    stage: "discussion",
+    discussionId,
+    messageId,
+    ...(reply && { reply }),
+    ...(links && { links }),
+  };
+}
+
 export function notionFeedback(target: string, items: unknown[]): Passage[] {
   const entries = new Map<string, Passage>();
+  const discussions = new Set<string>();
   for (const value of items) {
     const parsed = comment.safeParse(value);
     if (!parsed.success || !belongsTo(parsed.data.parent, target))
       throw new PartialPage(null);
     const item = parsed.data;
+    const discussionId = compact(target) + "/" + compact(item.discussion_id);
+    const messageId = compact(item.id);
+    const location = discussionId + "/" + messageId;
+    const reply = discussions.has(discussionId);
+    discussions.add(discussionId);
     if (item.original_content_deleted) continue;
-    const location = [target, item.discussion_id, item.id]
-      .map(compact)
-      .join("/");
     const text = plain(item.rich_text);
     if (entries.has(location) && entries.get(location)?.text !== text)
       throw new PartialPage(null);
-    if (text.trim())
-      entries.set(location, {
+    if (text.trim() && !entries.has(location))
+      entries.set(
         location,
-        text,
-        kind: "feedback",
-        ...links(item.rich_text),
-      });
+        discussionPassage(
+          discussionId,
+          messageId,
+          reply,
+          text,
+          links(item.rich_text).links,
+        ),
+      );
   }
   return [...entries.values()];
 }
@@ -484,6 +510,51 @@ function restoredBlocks(passages: ContextBaseline["passages"]) {
   return blocks;
 }
 
+function restoredFeedback(
+  previous: ContextBaseline | undefined,
+  unchanged: Set<string>,
+  targets: Map<string, Address>,
+) {
+  const stored = new Map<string, Passage[]>();
+  const affected = previous?.notionCommentTargets?.map(compact);
+  if (!previous || !affected?.length || affected.some((id) => !targets.has(id)))
+    return stored;
+  const updated = new Set(affected);
+  for (const id of unchanged)
+    if (!updated.has(id) && targets.has(id)) stored.set(id, []);
+  for (const entry of previous.passages) {
+    if (entry.kind !== "feedback") continue;
+    const [location, part] = entry.location.split(" · part ");
+    const target = location?.split("/")[0];
+    if (!target) return new Map<string, Passage[]>();
+    const messages = stored.get(target);
+    if (!messages) continue;
+    const { discussionId, messageId, reply, text, links } = entry;
+    const address = targets.get(target);
+    if (
+      !address ||
+      address.url !== entry.url ||
+      !discussionId ||
+      !messageId ||
+      location !== discussionId + "/" + messageId
+    ) {
+      stored.delete(target);
+      continue;
+    }
+    const last = messages.at(-1);
+    if (part && part !== "1") {
+      if (last?.location !== location) stored.delete(target);
+      else last.text += text;
+      continue;
+    }
+    messages.push({
+      ...discussionPassage(discussionId, messageId, !!reply, text, links),
+      ...address,
+    });
+  }
+  return stored;
+}
+
 export function notionPageCache(
   accountId: string,
   externalId: string,
@@ -498,6 +569,7 @@ export function notionPageCache(
       ? previous
       : undefined;
   const indexed = restoredBlocks(active?.passages ?? []);
+  const unchanged = new Set<string>();
   function version(node: Page, path: string[], blocks: BlockRef[]) {
     return createHash("sha256")
       .update(
@@ -537,9 +609,14 @@ export function notionPageCache(
       passage: indexed.get(pageUrl(pageId) + "#" + key),
     }));
     if (version(node, path, blocks) !== prior.version) return;
+    unchanged.add(pageId);
+    for (const block of blocks) unchanged.add(block.key);
     return blocks;
   }
-  return { notion, read, save };
+  function feedback(targets: Map<string, Address>) {
+    return restoredFeedback(active, unchanged, targets);
+  }
+  return { notion, read, save, feedback };
 }
 
 async function traverse(
@@ -686,9 +763,12 @@ async function traverse(
 
   await branch("Selection", compact(root.id), () => visit(root, []));
   const addresses = [...targets.entries()];
+  const stored = cache.feedback(targets);
   for (let offset = 0; offset < addresses.length; offset += 3) {
     const comments = await Promise.all(
       addresses.slice(offset, offset + 3).map(async ([key, address]) => {
+        const existing = stored.get(key);
+        if (existing) return existing;
         let feedback: Passage[] = [];
         await branch("Comments", key, async () => {
           const entries = notionFeedback(key, await list("comments", key));

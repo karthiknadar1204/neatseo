@@ -62,6 +62,7 @@ export function contextWorkflows(
           accountId,
           {
             drive: lease.connection.drive,
+            comments: lease.connection.comments,
             pages: contextPages(database, lease.job, key),
             cursor: lease.cursor,
             previous: lease.previous,

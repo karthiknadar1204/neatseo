@@ -25,15 +25,23 @@ test("unresolved comments and replies retain distinct stable identities and rema
     rich_text: [{ plain_text: "Only for beta testers." }],
   };
   const [a, b] = notionFeedback(page, [first, reply, reply]);
+  const discussionId = [page, discussion].join("/").replaceAll("-", "");
   expect(a).toEqual({
     location: [page, discussion, first.id].join("/").replaceAll("-", ""),
     text: "Launch on Friday?",
     kind: "feedback",
+    stage: "discussion",
+    discussionId,
+    messageId: first.id.replaceAll("-", ""),
   });
   expect(b).toEqual({
     location: [page, discussion, reply.id].join("/").replaceAll("-", ""),
     text: "Only for beta testers.",
     kind: "feedback",
+    stage: "discussion",
+    discussionId,
+    messageId: reply.id.replaceAll("-", ""),
+    reply: true,
   });
   expect(
     notionFeedback(page, [{ ...reply, original_content_deleted: true }]),

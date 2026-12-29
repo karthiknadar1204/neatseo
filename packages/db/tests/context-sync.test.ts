@@ -319,6 +319,174 @@ test("Drive advances an unchanged cursor without a new version and manual checks
   ).toBe(false);
 });
 
+test("Drive keeps the thread and both cursors across comment-only changes, no changes and failed reads", async () => {
+  const service = await project();
+  const doc = snapshot("google-docs", "Every course includes a workbook.");
+  const since = (minutes: number) =>
+    new Date(Date.now() - minutes * 60_000).toISOString();
+  const root = randomUUID();
+  const thread = doc.externalId + "/" + root;
+  const comment = {
+    kind: "feedback" as const,
+    stage: "discussion" as const,
+    location: thread,
+    discussionId: thread,
+    messageId: root,
+    text: "Is delivery included?",
+  };
+  const initial = {
+    ...doc,
+    author: null,
+    cursor: randomUUID(),
+    commentsSince: since(30),
+    passages: [...doc.passages, comment],
+  };
+  await service.connect(
+    "google-docs",
+    { ...connection(), drive: true, comments: true },
+    [initial],
+  );
+  const { id, reconciledAt } = required(
+    (await service.get()).sources.find((s) => s.provider === "google-docs"),
+  );
+  const read = async () => {
+    await service.control(id, "sync");
+    return start(id);
+  };
+  const lease = await read();
+  expect(lease.cursor).toBe(initial.cursor);
+  expect(lease.previous).toMatchObject({
+    title: doc.title,
+    modifiedAt: doc.modifiedAt,
+    commentsSince: initial.commentsSince,
+    passages: initial.passages,
+  });
+  const messageId = randomUUID();
+  const reply = {
+    ...comment,
+    location: thread + "/" + messageId,
+    messageId,
+    reply: true,
+    text: "Delivery is included.",
+  };
+  const updated = {
+    ...initial,
+    cursor: randomUUID(),
+    commentsSince: since(20),
+    passages: [...initial.passages, reply],
+  };
+  await finishContext(api, lease, { ...updated, incremental: true });
+  const view = await service.get();
+  expect(view.sources.find((s) => s.id === id)).toMatchObject({
+    status: "current",
+    lastRead: "incremental",
+    reconciledAt,
+    count: 3,
+  });
+  expect(view.facts.find((f) => f.text === reply.text)).toMatchObject({
+    status: "feedback",
+  });
+  const next = await read();
+  expect(next.cursor).toBe(updated.cursor);
+  expect(next.previous).toMatchObject({
+    modifiedAt: doc.modifiedAt,
+    commentsSince: updated.commentsSince,
+    passages: updated.passages,
+  });
+  const checkpoint = { cursor: randomUUID(), commentsSince: since(10) };
+  await finishContext(api, next, {
+    ...checkpoint,
+    status: "unchanged",
+    accountId: doc.accountId,
+    externalId: doc.externalId,
+    modifiedAt: doc.modifiedAt,
+  });
+  const failed = await read();
+  expect(failed.cursor).toBe(checkpoint.cursor);
+  expect(failed.previous).toMatchObject({
+    commentsSince: checkpoint.commentsSince,
+    passages: updated.passages,
+  });
+  await finishContext(api, failed, {
+    ...updated,
+    status: "partial",
+    cursor: randomUUID(),
+    commentsSince: since(5),
+    passages: [],
+  });
+  const [stored] =
+    await admin`select cursor,sync->>'commentsSince' as "commentsSince" from context_sources where id=${id}`;
+  expect(stored).toMatchObject(checkpoint);
+  await admin`update context_sources set next_at=now() where id=${id}`;
+  const full = await start(id);
+  expect(full.previous).toBeUndefined();
+  expect(full.cursor).toBe(checkpoint.cursor);
+  await finishContext(api, full, {
+    ...updated,
+    cursor: randomUUID(),
+    commentsSince: since(1),
+    passages: updated.passages.map(({ text, location, ...rest }) => ({
+      text,
+      location,
+      ...rest,
+    })),
+  });
+  const [versions] =
+    await admin`select count(*)::int as count from context_documents where source_id=${id}`;
+  expect(versions.count).toBe(2);
+  expect((await service.get()).sources.find((s) => s.id === id)).toMatchObject({
+    status: "current",
+    lastRead: "full",
+    count: 3,
+  });
+});
+
+test("Notion comment webhooks coalesce block targets without delaying the hourly poll", async () => {
+  const service = await project();
+  const page = snapshot("notion", "Weekly classes.");
+  const first = randomUUID().replaceAll("-", "");
+  const second = randomUUID().replaceAll("-", "");
+  const blocks = [first, second];
+  const item = {
+    ...page,
+    eventIds: [page.externalId, ...blocks],
+    notion: {
+      descendants: false,
+      pages: { [page.externalId]: { version: randomUUID(), blocks } },
+    },
+  };
+  await service.connect("notion", connection(), [item]);
+  const { id, nextAt } = required(
+    (await service.get()).sources.find((s) => s.provider === "notion"),
+  );
+  const deliver = (eventId: string, target: string) =>
+    signalContext(api, "notion", eventId, [page.externalId, target], [target]);
+  expect(await deliver(randomUUID(), first)).toEqual([id]);
+  const superseded = await start(id);
+  expect(superseded.previous?.notionCommentTargets).toEqual([first]);
+  const event = randomUUID();
+  expect(await deliver(event, second)).toEqual([id]);
+  expect(await deliver(event, second)).toEqual([]);
+  expect(await deliver(randomUUID(), first)).toEqual([id]);
+  await finishContext(api, superseded, item);
+  const lease = await start(id);
+  expect(lease.previous).toMatchObject({
+    notionCommentTargets: blocks,
+    passages: page.passages,
+  });
+  await finishContext(api, lease, { ...item, incremental: true });
+  expect((await service.get()).sources.find((s) => s.id === id)).toMatchObject({
+    status: "current",
+    lastRead: "incremental",
+    nextAt,
+  });
+  await admin`update context_sources set next_at=now() where id=${id}`;
+  const poll = await start(id);
+  expect(poll.previous?.notion).toEqual(item.notion);
+  expect(poll.previous?.notionCommentTargets).toBeUndefined();
+  await finishContext(api, poll, item);
+});
+
 test("Notion retains unchanged blocks during comment updates and discards the baseline after pause, notification or expiry", async () => {
   const service = await project();
   const page = snapshot("notion", "Subscriptions can be paused.");

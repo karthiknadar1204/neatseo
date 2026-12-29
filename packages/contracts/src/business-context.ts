@@ -24,6 +24,7 @@ export const contextReviewDetail = z.strictObject({
   comparedId: z.optional(resourceId),
 });
 export type ContextDetail = z.infer<typeof contextReviewDetail> & {
+  discussion?: boolean;
   relationship?:
     | "new"
     | "duplicate"
@@ -52,8 +53,12 @@ export type ContextConnection = {
   userId: string;
   accountId: string;
   drive?: boolean;
+  comments?: boolean;
 };
 export type ContextStructure = {
+  discussionId?: string;
+  messageId?: string;
+  reply?: boolean;
   surrounding?: string;
   language?: string;
   headingPath?: string[];
@@ -112,6 +117,10 @@ export type ContextNotionState = {
   pages: Record<string, { version: string; blocks: string[] }>;
 };
 export type ContextBaseline = {
+  commentsSince?: string;
+  title?: string;
+  author?: string | null;
+  notionCommentTargets?: string[];
   accountId: string;
   externalId: string;
   modifiedAt: string | null;
@@ -121,6 +130,7 @@ export type ContextBaseline = {
 export type ContextRead =
   | {
       status: "unchanged";
+      commentsSince?: string;
       accountId: string;
       externalId: string;
       cursor: string | null;
@@ -129,6 +139,7 @@ export type ContextRead =
     }
   | {
       status: "ok" | "partial";
+      commentsSince?: string;
       notion?: ContextNotionState;
       incremental?: boolean;
       requests?: number;
@@ -162,6 +173,8 @@ export type ContextRead =
 export type ContextStatus =
   "current" | "syncing" | "partial" | "paused" | "retry" | "reconnect";
 export type ContextSource = {
+  comments?: boolean;
+  discussions?: boolean;
   ai?: ModelRoute;
   requests?: number;
   analysis?: Omit<ContextAnalysis, "results">;
@@ -184,6 +197,7 @@ export type ContextSource = {
   lastRead?: "full" | "incremental" | "unchanged";
 };
 export type ContextEvidence = ContextStructure & {
+  messageIndex?: number;
   documentId: string;
   id: string;
   sourceId: string;
@@ -239,6 +253,8 @@ export type BusinessContext = Omit<
   pending?: ContextProvider;
   authorizing?: ContextProvider;
   driveAvailable?: boolean;
+  commentsAvailable?: boolean;
+  comments?: boolean;
   drive?: boolean;
   canConnect: boolean;
   sources: ContextSource[];
@@ -293,6 +309,7 @@ export const contextCommand = z.discriminatedUnion("action", [
   }),
   z.strictObject({
     action: z.literal("processing"),
+    discussions: z.optional(z.boolean()),
     id: resourceId,
     route: z.nullable(route),
   }),
