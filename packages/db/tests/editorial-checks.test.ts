@@ -1,7 +1,11 @@
 import { expect, test } from "bun:test";
-import type { ArticlePlan, EvidenceSheet } from "@repo/contracts";
+import {
+  modelTask,
+  type ArticlePlan,
+  type EvidenceSheet,
+} from "@repo/contracts";
 import { pageSource, siteContext } from "../src/article-evidence-sources";
-import { formatArticle } from "../src/article-writer-text";
+import { articleRequest, formatArticle } from "../src/article-writer-text";
 import {
   editorialChecks,
   editorialSignature,
@@ -16,6 +20,7 @@ import {
   numberSupported,
 } from "../src/editorial-check-numbers";
 import type { EditorialContext } from "../src/editorial-context";
+import { hasMissingSection, sectionRepair } from "../src/editorial-sections";
 import { removeUnresolved } from "../src/editorial-judge-repair";
 import { inventory, url } from "./inventory-fixture";
 
@@ -848,4 +853,111 @@ test("a descriptive citation to the wrong pricing page is corrected before numer
   expect(
     checked.draft.citations.some((c) => c.factIds.includes("f2")),
   ).toBeTrue();
+});
+
+test("a linked section keeps its body and position even when another heading masks a missing section", () => {
+  const ctx = context();
+  const page = ctx.input.pages[0]!;
+  ctx.input.target = page.url;
+  ctx.plan.targetUrl = page.url;
+  ctx.plan.mode = "edit";
+  page.linkedSections = [
+    "Lesson schedule",
+    "Class length",
+    "Speaking confidence",
+  ];
+  const missing =
+    "A local instructor can suggest how long to practice a single phrase. Use your next conversation to see where you still hesitate before increasing the length of the session.";
+  page.text += " Speaking confidence " + missing;
+  ctx.draft.markdown += "\n\n```md\n## Speaking confidence\n```";
+  expect(codes(ctx)).toContain("heading_hierarchy");
+  expect(hasMissingSection(ctx)).toBe(true);
+  const repair = sectionRepair(ctx)!;
+  expect(modelTask.parse(repair.task).state).toMatchObject({
+    existingPage: { text: page.text, linkedSections: page.linkedSections },
+    sections: [{ id: "section_3", heading: "Speaking confidence" }],
+  });
+  const result = repair.apply("@@section_3\n" + missing);
+  const restored = { ...ctx, draft: result.draft };
+  expect(result.draft.markdown).toContain(
+    "## Speaking confidence\n\n" + missing,
+  );
+  expect(result.draft.markdown).toContain("## Study practice\n\n" + practice);
+  expect(result.draft.markdown).toContain("```md\n## Speaking confidence\n```");
+  expect(hasMissingSection(restored)).toBe(false);
+  expect(codes(restored)).not.toContain("heading_hierarchy");
+  expect(sectionRepair(restored)).toBeNull();
+});
+
+test("restoring order keeps extra sections and needs no generation", () => {
+  const ctx = context();
+  const page = ctx.input.pages[0]!;
+  ctx.input.target = page.url;
+  page.linkedSections = ["Study practice", "Class length"];
+  const repair = sectionRepair(ctx)!;
+  expect(repair.task).toBeNull();
+  const result = repair.apply("");
+  expect(
+    [...result.draft.markdown.matchAll(/^## (.+)$/gm)].map((m) => m[1]),
+  ).toEqual(["Study practice", "Class length", "Lesson schedule"]);
+  expect(hasMissingSection({ ...ctx, draft: result.draft })).toBe(false);
+});
+
+test("missing, partial, thin or unsafe linked section repairs cannot replace an existing revision", () => {
+  const ctx = context();
+  const page = ctx.input.pages[0]!;
+  ctx.input.target = page.url;
+  page.linkedSections = [
+    "Class length",
+    "Conversation practice",
+    "Flexibility",
+  ];
+  const repair = sectionRepair(ctx)!;
+  for (const reply of [
+    "",
+    "@@section_2\n" + practice,
+    "@@section_2\n" + practice + "\n@@section_3\nJust a sentence.",
+    "@@section_2\n" +
+      practice +
+      "\n@@section_3\n## Another section\n" +
+      practice,
+  ]) {
+    expect(repair.apply(reply)).toEqual({ draft: ctx.draft, fixes: [] });
+  }
+  page.exact = false;
+  expect(sectionRepair(ctx)).toBeNull();
+  expect(codes(ctx)).toContain("heading_hierarchy");
+});
+
+test("optional layout choices cannot suppress a published question section", () => {
+  const ctx = context();
+  const page = ctx.input.pages[0]!;
+  ctx.input.target = page.url;
+  ctx.plan.targetUrl = page.url;
+  ctx.plan.mode = "edit";
+  const heading = "Questions about evening lessons";
+  page.linkedSections = [...ctx.plan.sections.map((s) => s.heading), heading];
+  ctx.plan.sections.push({ ...ctx.plan.sections[0]!, heading });
+  const request = articleRequest(ctx.input, ctx.evidence, ctx.plan);
+  expect(request.state.plan.layout.faq).toBe(false);
+  expect(request.state.existingPage?.linkedSections).toEqual(
+    page.linkedSections,
+  );
+  expect(request.instructions).toContain(
+    "Retain every existing linked section",
+  );
+  const article = formatArticle(
+    ctx.draft.markdown +
+      "\n\n## " +
+      heading +
+      "\n\n**When should I practice?**\n\n" +
+      practice,
+    ctx.input,
+    ctx.evidence,
+    ctx.plan,
+  );
+  expect(article.markdown).toContain("## " + heading);
+  expect(
+    hasMissingSection({ ...ctx, draft: { ...ctx.draft, ...article } }),
+  ).toBe(false);
 });

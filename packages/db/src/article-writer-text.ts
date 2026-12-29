@@ -74,8 +74,8 @@ export function articleRequest(
         ? "For product claims cite an actual site ID such as [S1]. Link each relevant guide or tool once, in the one section where the reader needs it, using the exact supplied URL and page title. Keep product details in this section. Skip indexes and the homepage for this link."
         : "Omit links and references to this site's pages.",
       layout.faq
-        ? "Finish with a localized FAQ H2 followed by each approved question verbatim on its own line in bold, a blank line, then two to four sentences answering it with new details and the appropriate citations."
-        : "Omit an FAQ section.",
+        ? "Use an existing linked question section when present, otherwise finish with a localized FAQ H2. Include each approved question verbatim on its own line in bold, a blank line, then two to four sentences answering it with new details and the appropriate citations."
+        : "Omit any optional FAQ appendix. Retain every existing linked section, including a published question section, at its original position.",
     ].join("\n"),
     state: {
       ...articleContext(input, sheet),

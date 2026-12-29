@@ -15,6 +15,7 @@ import {
   proseLines,
   verifyNumbers,
 } from "./editorial-check-numbers";
+import { misplacedSections } from "./editorial-sections";
 import { checkOriginality } from "./editorial-check-originality";
 import { canonicalLinks, checkLinks } from "./editorial-check-links";
 import {
@@ -270,13 +271,14 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
   const linked = input.pages.find(
     (p) => p.url === input.target,
   )?.linkedSections;
-  if (linked && h2s.length < linked.length)
+  const misplaced = misplacedSections(ctx);
+  if (linked && misplaced.length)
     report(
       "heading_hierarchy",
       "Restore the " +
         linked.length +
         " linked sections of the original article in their original order.",
-      linked.slice(h2s.length).join(" · ").slice(0, 300),
+      misplaced.join(" · ").slice(0, 300),
     );
   const [start, ...sections] = sectionBlocks(visible);
   for (const section of sections) {
