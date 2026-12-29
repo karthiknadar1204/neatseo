@@ -21,6 +21,75 @@ const errors = {
   INVALID_INPUT: "Check the research settings and try again.",
 };
 
+export function ResumeResearch({
+  path,
+  finishedAt,
+  refresh,
+}: {
+  path: string;
+  finishedAt: string;
+  refresh: () => void;
+}) {
+  const [review, show] = useState(false);
+  const { error, pending, run, clearError } = useMutation();
+  function close() {
+    show(false);
+    clearError();
+  }
+  function resume() {
+    run(async (send) => {
+      await send(
+        path,
+        "POST",
+        { confirmed: true, finishedAt },
+        {
+          ...errors,
+          RESEARCH_NOT_READY:
+            "This run can no longer resume. Refresh research to see the latest status.",
+        },
+      );
+      close();
+      refresh();
+    });
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-3">
+      <Button size="sm" variant="outline" onClick={() => show(true)}>
+        Resume research
+      </Button>
+      <span className="text-sm text-muted-foreground">
+        Continue from the last saved step.
+      </span>
+      {review && (
+        <Modal
+          title="Resume research?"
+          confirmation
+          pending={pending}
+          close={close}
+        >
+          <DialogDescription>
+            Neatseo will reuse completed requests. Your providers may charge for
+            the remaining work.
+          </DialogDescription>
+          {error && (
+            <p role="alert" className="text-sm text-destructive">
+              {error}
+            </p>
+          )}
+          <div className="flex justify-end gap-2">
+            <Button variant="outline" disabled={pending} onClick={close}>
+              Cancel
+            </Button>
+            <Button disabled={pending} onClick={resume}>
+              {pending ? "Resuming…" : "Resume research"}
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
 type Props = {
   path: string;
   schedule: ResearchDashboard["schedule"];

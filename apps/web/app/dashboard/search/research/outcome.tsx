@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/table";
 import { projectHref } from "../../../routes";
 import { amount } from "../performance";
+import { ResumeResearch } from "./controls";
 
 export type Run = ResearchDashboard["runs"][number];
 
@@ -44,7 +45,17 @@ export function partial(run: ResearchReport) {
   return limits(run).length > 0;
 }
 
-export function Outcome({ run, base }: { run: Run; base: string }) {
+export function Outcome({
+  run,
+  base,
+  path,
+  refresh,
+}: {
+  run: Run;
+  base: string;
+  path: string | null;
+  refresh: () => void;
+}) {
   const gaps = limits(run);
   const approved = run.candidates.filter((c) => c.status === "approved").length;
   const pending = run.candidates.filter((c) => c.status === "pending").length;
@@ -60,6 +71,14 @@ export function Outcome({ run, base }: { run: Run; base: string }) {
         <p role="status" className="max-w-prose text-sm text-muted-foreground">
           {notes.join(" ")}
         </p>
+      )}
+      {path && run.canResume && run.status === "failed" && run.finishedAt && (
+        <ResumeResearch
+          key={run.id + run.finishedAt}
+          path={path + "/" + run.id + "/resume"}
+          finishedAt={run.finishedAt}
+          refresh={refresh}
+        />
       )}
       {recorded && (
         <Card className="grid min-w-0 grid-cols-1 gap-4 px-4 tabular-nums md:grid-cols-[2fr_3fr] md:gap-6 md:px-6">

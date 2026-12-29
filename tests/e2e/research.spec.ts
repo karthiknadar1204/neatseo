@@ -1,6 +1,8 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
+import { env } from "node:process";
 import { expect, test } from "@playwright/test";
-import { baseURL, startApi, withSession } from "./api.js";
+import { baseURL, startApi, vault, withSession } from "./api.js";
 import { fitsPhone, project, fixture } from "./traffic-fixtures.js";
 
 const headers = { Origin: baseURL };
@@ -119,6 +121,105 @@ test("30A · Research checks readiness and keeps disabled settings without provi
         .getByRole("navigation", { name: "Search views" })
         .getByRole("link", { name: "Search Console" }),
     ).toHaveAttribute("aria-current", "page");
+  });
+});
+
+test("30 · Research requests confirmation before resuming and preserves the checkpoint when workers are offline", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { workspaceId, projectId, id, finishedAt } = JSON.parse(
+      execFileSync(
+        "bun",
+        [
+          "--no-env-file",
+          "-e",
+          `
+          import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
+          import { openDatabase, workspaceService } from "./src";
+          import { prepareResearchResume } from "./tests/research-resume-fixture";
+          const { user, vault } = JSON.parse(await Bun.stdin.text());
+          const config = readDatabaseConfig(process.env);
+          const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+          for (const url of [config.DATABASE_URL, DATABASE_URL_UNPOOLED]) {
+            if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname))
+              throw new Error("Research recovery tests require local PostgreSQL");
+          }
+          const db = openDatabase(config);
+          const admin = openDatabase({ DATABASE_URL: DATABASE_URL_UNPOOLED, DATABASE_POOL_MAX: 1 });
+          try {
+            const team = workspaceService(db, user);
+            const workspaceId = (await team.createWorkspace("Research")).id;
+            const projectId = (await team.createProject(workspaceId, "School")).id;
+            const scope = { workspaceId, projectId };
+            const run = await prepareResearchResume(db, admin, user, scope, vault);
+            console.log(JSON.stringify({ ...scope, ...run }));
+          } finally {
+            await Promise.all([db.close(), admin.close()]);
+          }
+        `,
+        ],
+        {
+          cwd: new URL("../../packages/db/", import.meta.url),
+          encoding: "utf8",
+          input: JSON.stringify({ user, vault }),
+          env: {
+            PATH: env.PATH,
+            DATABASE_URL: env.DATABASE_URL,
+            DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED,
+          },
+        },
+      ),
+    );
+    const path = `/api/v1/workspaces/${workspaceId}/projects/${projectId}/research`;
+    const endpoint = `${path}/${id}/resume`;
+    const requests: unknown[] = [];
+    page.on("request", (request) => {
+      if (
+        request.method() === "POST" &&
+        new URL(request.url()).pathname === endpoint
+      )
+        requests.push(request.postDataJSON());
+    });
+    async function checkRecovery() {
+      const response = await page.request.get(path);
+      await expect(response).toBeOK();
+      expect((await response.json()).runs).toMatchObject([
+        { id, status: "failed", finishedAt, canResume: true },
+      ]);
+    }
+    await checkRecovery();
+    await page.goto(
+      `/queue?workspace=${workspaceId}&project=${projectId}&section=research`,
+    );
+    const resume = page.getByRole("button", {
+      name: "Resume research",
+      exact: true,
+    });
+    const dialog = page.getByRole("dialog", { name: "Resume research?" });
+    await resume.click();
+    await expect(dialog).toContainText("reuse completed requests");
+    await dialog.getByRole("button", { name: "Cancel" }).click();
+    await expect(dialog).toBeHidden();
+    await expect(resume).toBeVisible();
+    expect(requests).toHaveLength(0);
+    await page.getByRole("link", { name: "Run details" }).click();
+    await expect(page).toHaveURL(/report=details/);
+    await resume.click();
+    const pending = page.waitForResponse(
+      (response) =>
+        response.request().method() === "POST" &&
+        new URL(response.url()).pathname === endpoint,
+    );
+    await dialog.getByRole("button", { name: "Resume research" }).click();
+    const response = await pending;
+    expect(response.status()).toBe(409);
+    expect(requests).toEqual([{ confirmed: true, finishedAt }]);
+    await expect(dialog.getByRole("alert")).toContainText(
+      "research worker is unavailable",
+    );
+    await checkRecovery();
   });
 });
 

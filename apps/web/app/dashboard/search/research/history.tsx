@@ -152,9 +152,11 @@ export function RunDetails({
   run,
   base,
   back,
-  tracePath,
+  path,
+  refresh,
 }: {
-  tracePath: string | null;
+  path: string | null;
+  refresh: () => void;
   run: Run;
   base: string;
   back: string;
@@ -203,7 +205,7 @@ export function RunDetails({
           </p>
         )}
       </header>
-      <Outcome run={run} base={base} />
+      <Outcome run={run} base={base} path={path} refresh={refresh} />
       <section className="grid gap-4">
         <h2>How the search narrowed</h2>
         <Facts
@@ -270,7 +272,10 @@ export function RunDetails({
           </ul>
         </section>
       )}
-      <ProviderActivity run={run} tracePath={tracePath} />
+      <ProviderActivity
+        run={run}
+        tracePath={path && path + "/" + run.id + "/trace"}
+      />
     </article>
   );
 }

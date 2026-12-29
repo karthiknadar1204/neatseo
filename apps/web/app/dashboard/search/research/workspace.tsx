@@ -248,7 +248,8 @@ export function Workspace({ path, base, data, refresh }: Props) {
     query.delete("trace");
     return (
       <RunDetails
-        tracePath={data.canManage ? path + "/" + run.id + "/trace" : null}
+        path={data.canManage ? path : null}
+        refresh={refresh}
         run={run}
         base={base}
         back={projectHref(base, "/queue", query)}
@@ -389,7 +390,12 @@ export function Workspace({ path, base, data, refresh }: Props) {
                 Comparison only. The results below did not change your ideas.
               </p>
             )}
-            <Outcome run={run} base={base} />
+            <Outcome
+              run={run}
+              base={base}
+              path={data.canManage ? path : null}
+              refresh={refresh}
+            />
             {!!run.visibility?.length && (
               <ResearchContext
                 insights={run.visibility}
