@@ -115,7 +115,7 @@ test("59C · one approval starts the recommended channels now and repeats weekly
       expect(Math.round(Number(await cap.inputValue()) * 1_000_000)).toBe(
         quote.cost.total * 5,
       );
-      await expect(drawer).toContainText("background access");
+      await expect(drawer).toContainText("when you’re away");
       await page.setViewportSize({ width: 390, height: 844 });
       await fitsPhone(page);
       expect(changes).toEqual([]);
@@ -158,11 +158,16 @@ test("59C · one approval starts the recommended channels now and repeats weekly
       await drawer.getByRole("button", { name: "Pause", exact: true }).click();
       await expect(drawer).toContainText("paused");
       await drawer
-        .getByRole("button", { name: "Disable scheduled access" })
+        .getByRole("button", { name: "Turn off automatic checks" })
         .click();
+      await expect(drawer).toContainText("Automatic checks are off");
+      const beforeReview = changes.length;
+      await drawer.getByRole("button", { name: "Review & resume" }).click();
       await expect(
-        drawer.getByRole("button", { name: "Enable scheduled access" }),
+        drawer.getByRole("button", { name: /Resume ·/ }),
       ).toBeVisible();
+      await expect(drawer).toContainText("when you’re away");
+      expect(changes).toHaveLength(beforeReview);
       await page.keyboard.press("Escape");
       await page.reload();
       await page

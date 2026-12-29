@@ -78,7 +78,7 @@ const labels: Record<Panel, [string, string]> = {
   ],
   schedules: [
     "Check schedules",
-    "See what runs next, review skipped checks and manage recurring spend.",
+    "Only active schedules run automatically. Review timing, costs and past checks here.",
   ],
   submitted: [
     "Check queued",
@@ -306,7 +306,6 @@ function Session({
             base={base}
             path={path}
             set={set}
-            scheduled={scheduled}
             onSaved={onSaved}
             done={(href) => {
               onSaved();

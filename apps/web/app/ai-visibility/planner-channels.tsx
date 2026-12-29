@@ -39,7 +39,6 @@ type Props = {
   path: string;
   set: QuestionSet;
   automated?: boolean;
-  scheduled: boolean;
   onSaved: () => void;
   done: (resultHref: string | null) => void;
 };
@@ -103,7 +102,6 @@ function Channels({
   automated,
   access,
   base,
-  scheduled,
   onSaved,
   done,
 }: Props & Data) {
@@ -350,7 +348,6 @@ function Channels({
             path={path}
             quote={quote}
             settings={settings}
-            scheduled={scheduled}
             onSaved={onSaved}
             automated={automated}
             done={() => (automated ? showResults(quote) : done(null))}

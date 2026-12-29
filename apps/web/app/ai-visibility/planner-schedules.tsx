@@ -25,12 +25,7 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { useMutation } from "../dashboard/mutation";
-import {
-  decimal,
-  localDate,
-  observations,
-  usd,
-} from "../dashboard/providers/format";
+import { decimal, localDate, usd } from "../dashboard/providers/format";
 import { Choice, Field } from "./planner-fields";
 import { loadPlan, QuotedRoutes } from "./planner-quote";
 
@@ -38,8 +33,7 @@ const messages: Record<string, string> = {
   SITE_VERIFICATION_REQUIRED: "Verify this website before scheduling checks.",
   GLOBAL_PAUSE:
     "The project is paused. Resume automation in project settings before scheduling checks.",
-  MONITORING_REQUIRED:
-    "Enable scheduled access for this project to run checks while you’re away.",
+  MONITORING_REQUIRED: "Permission to run automatic checks changed.",
   MONITORING_RETIRED:
     "Retired schedule. Approve a new plan to start monitoring.",
   SCHEDULE_PAUSED: "This schedule is paused.",
@@ -51,6 +45,8 @@ const messages: Record<string, string> = {
   QUOTE_EXPIRED:
     "This quote expired. Return to channels and preview the new cost.",
   APPROVAL_CHANGED: "Settings have changed. Review a new plan.",
+  AUTHORIZATION_CHANGED: "Recheck your provider connections before resuming.",
+  ACCESS_REVOKED: "Access was removed. Check your provider connections.",
   SCHEDULE_CANCELED: "This schedule was canceled.",
 };
 const days = [
@@ -67,61 +63,35 @@ function reason(code: string) {
 }
 function cadence(rule: Timing) {
   if (rule.weekday !== null) return "Every " + days[rule.weekday];
-  if (rule.intervalDays) return "Every " + rule.intervalDays + " days";
+  if (rule.intervalDays && rule.intervalDays > 1)
+    return "Every " + rule.intervalDays + " days";
   return "Daily";
 }
 type Common = { path: string; scheduled: boolean; onSaved: () => void };
-function Access({
-  path,
-  scheduled,
-  onSaved,
-  settings,
-  update,
-}: Common & { settings: CheckSettings; update: (s: CheckSettings) => void }) {
-  const { error, pending, run } = useMutation();
-  if (settings.scheduleReady) return null;
-  const active =
-    scheduled && settings.scheduleBlocked !== "MONITORING_REQUIRED";
-  function grant() {
-    run(async (send) => {
-      await send(path, "PATCH", { scheduled: true });
-      update(checkSettings.parse(await loadPlan(path + "/check-settings")));
-      onSaved();
-    });
-  }
+function schedulingAllowed(settings: CheckSettings) {
   return (
-    <div className="grid gap-2 rounded-lg border p-4">
-      <p>{settings.scheduleBlocked && reason(settings.scheduleBlocked)}</p>
-      {!active && settings.scheduleBlocked === "MONITORING_REQUIRED" && (
-        <>
-          <p className="text-xs text-muted-foreground">
-            This allows the background service to run approved schedules. Each
-            paid schedule needs your separate approval.
-          </p>
-          <Button variant="outline" disabled={pending} onClick={grant}>
-            Enable scheduled access
-          </Button>
-        </>
-      )}
-      {error && (
-        <p role="alert" className="text-destructive">
-          {error}
-        </p>
-      )}
-    </div>
+    settings.scheduleReady || settings.scheduleBlocked === "MONITORING_REQUIRED"
+  );
+}
+
+function PermissionNotice() {
+  return (
+    <p className="rounded-lg bg-muted/60 px-3 py-2 text-sm">
+      This lets Neatseo run approved checks for this project when you’re away.
+      Other paused schedules stay paused.
+    </p>
   );
 }
 
 export function Recurring({
   path,
-  scheduled,
   onSaved,
   settings,
   quote,
   automated,
   requestKey,
   done,
-}: Common & {
+}: Omit<Common, "scheduled"> & {
   settings: CheckSettings;
   automated?: boolean;
   quote: SpendQuote;
@@ -156,8 +126,7 @@ export function Recurring({
   );
   const [changedLimit, setLimit] = useState<string>();
   const [discover, setDiscover] = useState(!!automated);
-  const grantAccess =
-    automated && current.scheduleBlocked === "MONITORING_REQUIRED";
+  const grantAccess = current.scheduleBlocked === "MONITORING_REQUIRED";
   const { pending, error, run } = useMutation();
   const rule = timing.safeParse({
     cadence: frequency,
@@ -202,20 +171,12 @@ export function Recurring({
       done();
     });
   }
-  if (!current.scheduleReady && !grantAccess)
+  if (!schedulingAllowed(current))
     return (
-      <>
-        <Access
-          {...{ path, scheduled, onSaved }}
-          settings={current}
-          update={setCurrent}
-        />
-        {automated && (
-          <p className="text-xs text-muted-foreground">
-            Choose One time above to check now without a schedule.
-          </p>
-        )}
-      </>
+      <p className="rounded-lg border p-3">
+        {current.scheduleBlocked && reason(current.scheduleBlocked)} Choose One
+        time to run a single check.
+      </p>
     );
   return (
     <>
@@ -311,12 +272,7 @@ export function Recurring({
           </span>
         </label>
       )}
-      {grantAccess && (
-        <p className="rounded-lg border p-3 text-sm">
-          Approving also enables background access to run approved schedules for
-          this project.
-        </p>
-      )}
+      {grantAccess && <PermissionNotice />}
       {limit && !enough && (
         <p role="alert">
           Allow at least {usd(quote.cost.total)} to cover one check.
@@ -399,18 +355,23 @@ export function Schedules({
 
   function change(s: Schedule, action: "pause" | "resume" | "cancel") {
     run(async (send) => {
-      await send(
-        path + "/schedules/" + s.id,
-        "PATCH",
-        action === "resume"
-          ? { action, monthlyLimitMicros: s.monthlyLimitMicros }
-          : { action },
-        messages,
-      );
-      inspect(undefined);
-      setCancel(undefined);
-      reload((n) => n + 1);
-      onSaved();
+      if (action === "resume" && needsPermission)
+        await send(path, "PATCH", { scheduled: true });
+      try {
+        await send(
+          path + "/schedules/" + s.id,
+          "PATCH",
+          action === "resume"
+            ? { action, monthlyLimitMicros: s.monthlyLimitMicros }
+            : { action },
+          messages,
+        );
+        inspect(undefined);
+        setCancel(undefined);
+      } finally {
+        reload((n) => n + 1);
+        onSaved();
+      }
     });
   }
   function details(s: Schedule) {
@@ -440,87 +401,114 @@ export function Schedules({
       </p>
     );
   if (!data) return <Skeleton className="h-32" />;
+  const active = data.items.some((s) => s.status === "active");
+  const hasPaused = data.items.some((s) => s.status === "paused");
+  const needsPermission =
+    data.settings.scheduleBlocked === "MONITORING_REQUIRED";
+  const maySchedule = schedulingAllowed(data.settings);
+  const blocked = data.settings.scheduleBlocked;
+  const hasPermission =
+    data.settings.scheduleReady || (!needsPermission && scheduled);
   return (
     <>
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="font-medium">
-          {data.items.length ? "Scheduled checks" : "No schedules yet"}
+          {!data.items.length
+            ? "No schedules yet"
+            : active && data.settings.scheduleReady
+              ? "Scheduled checks"
+              : "No upcoming checks"}
         </h3>
         <Button variant="outline" size="sm" onClick={plan}>
           Plan a check
         </Button>
       </div>
-      {!data.items.length && (
+      {!maySchedule && blocked ? (
+        <p className="rounded-lg border p-3">{reason(blocked)}</p>
+      ) : !data.items.length ? (
         <p className="text-muted-foreground">
-          Choose a saved set, preview its cost, then change Frequency to
-          Recurring.
+          Choose Schedule on a question set to review the timing and cost.
         </p>
-      )}
-      <Access
-        {...{ path, scheduled, onSaved }}
-        settings={data.settings}
-        update={(settings) => setData({ ...data, settings })}
-      />
+      ) : needsPermission ? (
+        <p className="text-sm text-muted-foreground">
+          Automatic checks are off.
+          {hasPaused && " Review a paused schedule to restart it."}
+        </p>
+      ) : null}
       {error && (
         <p role="alert" className="text-destructive">
           {error}
         </p>
       )}
-      {data.settings.scheduleReady &&
-        !data.items.some((s) => s.status === "active") && (
-          <Button
-            variant="outline"
-            disabled={pending}
-            onClick={() =>
-              run(async (send) => {
-                await send(path, "PATCH", { scheduled: false });
-                reload((n) => n + 1);
-                onSaved();
-              })
-            }
-          >
-            Disable scheduled access
-          </Button>
-        )}
       {data.items.map((s) => {
         const latest = s.occurrences[0]?.progress;
         const legacy =
           s.monthlyLimitMicros === null || s.reason === "MONITORING_RETIRED";
+        const paused = s.status === "paused" && !legacy;
+        const running =
+          s.status === "active" && data.settings.scheduleReady && !legacy;
+        const reviewing = review?.id === s.id;
         return (
           <section
-            className="grid min-w-0 gap-3 rounded-xl border p-4"
+            className="grid min-w-0 gap-4 rounded-xl border p-4"
             key={s.id}
           >
             <div className="flex flex-wrap items-center justify-between gap-2">
-              <h4 className="font-medium">
-                Set {s.setVersion} · {cadence(s.timing)} at {s.timing.time} ·{" "}
-                {s.timing.timeZone}
-              </h4>
-              <Badge className="capitalize" variant="secondary">
-                {legacy ? "Retired" : s.status}
+              <div className="grid gap-1">
+                <h4 className="font-medium">
+                  {cadence(s.timing)} at {s.timing.time} {s.timing.timeZone}
+                </h4>
+                <p className="text-xs text-muted-foreground">
+                  Question set {s.setVersion} · {s.markets.join(", ")}
+                </p>
+              </div>
+              <Badge
+                className="capitalize"
+                variant={running ? "default" : "secondary"}
+              >
+                {legacy
+                  ? "Retired"
+                  : !running && s.status === "active"
+                    ? "Blocked"
+                    : s.status}
               </Badge>
             </div>
-            <p className="text-muted-foreground">
-              {s.targets.join(", ")} · {s.markets.join(", ")} ·{" "}
-              {observations(s.planned)} · {usd(s.capMicros)} estimated per run
-            </p>
-            {s.monthlyLimitMicros !== null && (
-              <p>
-                {usd(s.spentMicros)} of {usd(s.monthlyLimitMicros)} spent or
-                reserved this month
-              </p>
+            <div className="grid gap-1">
+              <p className="text-xs text-muted-foreground">Saved channels</p>
+              <p>{s.targets.join(", ")}</p>
+            </div>
+            <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/50 p-3 text-sm tabular-nums">
+              <div>
+                <dt className="text-xs text-muted-foreground">
+                  Estimate per run
+                </dt>
+                <dd className="font-medium">{usd(s.capMicros)}</dd>
+                <dd className="text-xs text-muted-foreground">
+                  {s.planned} {s.planned === 1 ? "request" : "requests"}
+                </dd>
+              </div>
+              <div>
+                <dt className="text-xs text-muted-foreground">This month</dt>
+                <dd className="font-medium">
+                  {usd(s.spentMicros)}
+                  {s.monthlyLimitMicros !== null &&
+                    " of " + usd(s.monthlyLimitMicros)}
+                </dd>
+                <dd className="text-xs text-muted-foreground">
+                  Spent or reserved
+                </dd>
+              </div>
+            </dl>
+            {running && s.nextDueAt && (
+              <p>Next check · {localDate(s.nextDueAt, s.timing.timeZone)}</p>
             )}
-            {s.timing.discoverQuestions && (
+            {s.timing.discoverQuestions && running && (
               <p className="text-xs text-muted-foreground">
-                {s.status === "active"
-                  ? "Weekly question suggestions enabled. Your writing model bills these separately."
-                  : "Weekly question suggestions are off while this schedule is inactive."}
+                Weekly question suggestions are on and billed separately by your
+                writing model.
               </p>
             )}
-            {s.nextDueAt && (
-              <p>Next · {localDate(s.nextDueAt, s.timing.timeZone)}</p>
-            )}
-            {s.reason && <p>{reason(s.reason)}</p>}
+            {s.reason && s.reason !== blocked && <p>{reason(s.reason)}</p>}
             {latest && latest.pending > 0 && (
               <div className="grid gap-1.5 text-xs" role="status">
                 <span>
@@ -573,14 +561,26 @@ export function Schedules({
                 </AccordionItem>
               </Accordion>
             )}
-            {review?.id === s.id && (
+            {reviewing && (
               <>
-                <QuotedRoutes quote={review.quote} set={review.set} />
-                {s.status === "paused" && !legacy && (
-                  <p>
-                    Resuming starts at the next available time. Missed checks
-                    are skipped.
-                  </p>
+                <QuotedRoutes quote={review.quote} set={review.set} saved />
+                {paused && maySchedule && (
+                  <div className="grid gap-2">
+                    <p>
+                      First check after resuming ·{" "}
+                      {localDate(
+                        nextDates(s.timing, new Date(), 1)[0]!,
+                        s.timing.timeZone,
+                      )}
+                    </p>
+                    {s.timing.discoverQuestions && (
+                      <p className="text-xs text-muted-foreground">
+                        Weekly question suggestions will also resume, billed
+                        separately by your writing model.
+                      </p>
+                    )}
+                    {needsPermission && <PermissionNotice />}
+                  </div>
                 )}
               </>
             )}
@@ -594,25 +594,26 @@ export function Schedules({
                   Pause
                 </Button>
               )}
-              {review?.id !== s.id ? (
+              {!reviewing ? (
                 <Button
                   variant="outline"
                   disabled={pending}
                   onClick={() => details(s)}
                 >
-                  Review schedule
+                  {paused && maySchedule ? "Review & resume" : "View details"}
                 </Button>
               ) : (
                 <Button variant="ghost" onClick={() => inspect(undefined)}>
                   Hide details
                 </Button>
               )}
-              {s.status === "paused" &&
+              {paused &&
+                maySchedule &&
                 s.monthlyLimitMicros !== null &&
-                !legacy &&
-                review?.id === s.id && (
+                reviewing && (
                   <Button
-                    disabled={pending || !data.settings.scheduleReady}
+                    className="h-auto min-h-8 max-w-full whitespace-normal"
+                    disabled={pending}
                     onClick={() => change(s, "resume")}
                   >
                     Resume · {usd(s.monthlyLimitMicros)}/month
@@ -649,6 +650,28 @@ export function Schedules({
           </section>
         );
       })}
+      {hasPermission && !active && (
+        <div className="flex flex-wrap items-center justify-between gap-3 border-t pt-4">
+          <p className="min-w-44 flex-1 text-xs text-muted-foreground">
+            Neatseo can run approved checks when you’re away. Paused schedules
+            stay paused.
+          </p>
+          <Button
+            variant="outline"
+            size="sm"
+            disabled={pending}
+            onClick={() =>
+              run(async (send) => {
+                await send(path, "PATCH", { scheduled: false });
+                reload((n) => n + 1);
+                onSaved();
+              })
+            }
+          >
+            Turn off automatic checks
+          </Button>
+        </div>
+      )}
     </>
   );
 }

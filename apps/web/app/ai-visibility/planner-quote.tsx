@@ -1,5 +1,6 @@
 import {
   estimatedInputTokens,
+  supplierLabels,
   type ProviderTarget,
   type QuestionSet,
   type SpendQuote,
@@ -32,11 +33,38 @@ export function QuotedRoutes({
   quote,
   set,
   compact,
+  saved,
 }: {
   quote: SpendQuote;
   set: QuestionSet;
   compact?: boolean;
+  saved?: boolean;
 }) {
+  if (saved) {
+    const providers = [...new Set(quote.targets.map((t) => t.supplier))];
+    const mixed = providers.some((supplier) => supplier !== "dataforseo");
+    return (
+      <div className="grid gap-2 rounded-lg border px-3 pt-3">
+        <p className="font-medium">
+          {providers.map((supplier) => supplierLabels[supplier]).join(" · ")}
+        </p>
+        {mixed && (
+          <p className="text-xs text-muted-foreground">
+            This schedule keeps its original providers. Plan a new check to use
+            only DataForSEO for answers.
+          </p>
+        )}
+        <Accordion>
+          <AccordionItem>
+            <AccordionTrigger>Saved questions and costs</AccordionTrigger>
+            <AccordionContent>
+              <RouteDetails quote={quote} set={set} />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      </div>
+    );
+  }
   const apps = quote.targets.filter((t) => t.channel === "app");
   const models = quote.targets.filter((t) => t.channel === "api");
   const estimate = models.length > 0 && (
