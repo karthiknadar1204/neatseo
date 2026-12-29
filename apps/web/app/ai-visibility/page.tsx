@@ -26,6 +26,10 @@ export default async function Page({
   const { days, market, track, kind, target } = strings;
   const parsed = visibilityQuery.safeParse({
     days,
+    sources:
+      strings.tab?.toLowerCase() === "citations"
+        ? (strings.sources ?? "selected")
+        : undefined,
     market,
     track,
     kind,

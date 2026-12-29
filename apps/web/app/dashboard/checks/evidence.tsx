@@ -101,7 +101,7 @@ function Source({
 }
 
 const inline =
-  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|!?\[([^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)/gi;
+  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|!?\[(\[\d+\]|[^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)|(\[Highlight (?:start|end)\] ?|\u2060[^\n[\]]+(?=\[\[\d+\]\]\())/gi;
 
 const blocks = /^(#{1,6}[ \t]+)([^\r\n]+)|^([-*+] )(?=\S)/gm;
 
@@ -164,17 +164,29 @@ export function AnswerText({
     const parts: ReactNode[] = [];
     let cursor = from;
     for (const match of text.slice(from, to).matchAll(inline)) {
-      const [token, bold, code, link, url] = match;
+      const [token, bold, code, link, url, marker] = match;
       const start = from + match.index;
       const end = start + token.length;
+      parts.push(marked(cursor, start));
+      cursor = end;
+      if (marker) {
+        parts.push(
+          <span key={start} className={css.syntax}>
+            {marker}
+          </span>,
+        );
+        continue;
+      }
       const labelStart = start + (bold || token.startsWith("![") ? 2 : 1);
       const labelEnd = labelStart + (bold ?? code ?? link!).length;
-      parts.push(marked(cursor, start));
       const label = marked(labelStart, labelEnd);
       let content: ReactNode = label;
       if (bold) content = <strong>{label}</strong>;
       if (code) content = <code>{label}</code>;
-      if (url && !cited) content = <Source url={url} label={label} />;
+      if (url && !cited)
+        content = (
+          <Source url={url} label={label} citation={link?.startsWith("[")} />
+        );
       parts.push(
         <Fragment key={start}>
           <span className={css.syntax}>{text.slice(start, labelStart)}</span>
@@ -182,7 +194,6 @@ export function AnswerText({
           <span className={css.syntax}>{text.slice(labelEnd, end)}</span>
         </Fragment>,
       );
-      cursor = end;
     }
     parts.push(marked(cursor, to));
     return parts;

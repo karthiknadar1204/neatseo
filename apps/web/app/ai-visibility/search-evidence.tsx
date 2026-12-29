@@ -256,7 +256,12 @@ function Results({
   );
 }
 
-export function SearchEvidence({ base, path, from, to, market }: Props) {
+export function useSearchEvidence({
+  path,
+  from,
+  to,
+  market,
+}: Omit<Props, "base">) {
   const query = new URLSearchParams({ from, to });
   if (market) query.set("market", market);
   const url = path + "/google/visibility?" + query;
@@ -282,6 +287,17 @@ export function SearchEvidence({ base, path, from, to, market }: Props) {
       });
     return () => controller.abort();
   }, [url, retry]);
+  return {
+    data: response?.url === url ? response.data : undefined,
+    reload: () => {
+      setResponse(undefined);
+      setRetry((x) => x + 1);
+    },
+  };
+}
+
+export function SearchEvidence({ base, path, from, to, market }: Props) {
+  const { data, reload } = useSearchEvidence({ path, from, to, market });
   return (
     <section
       aria-label="Google visibility and referrals"
@@ -294,15 +310,15 @@ export function SearchEvidence({ base, path, from, to, market }: Props) {
           site across all markets.
         </p>
       </div>
-      {response?.url !== url ? (
+      {data === undefined ? (
         <Skeleton
           className="h-44 w-full"
           role="status"
           aria-label="Loading search and referral data"
         />
-      ) : response.data ? (
+      ) : data ? (
         <Results
-          results={response.data}
+          results={data}
           base={base}
           from={from}
           to={to}
@@ -311,14 +327,7 @@ export function SearchEvidence({ base, path, from, to, market }: Props) {
       ) : (
         <div className="flex flex-wrap items-center gap-3 text-sm" role="alert">
           Search and referral data couldn’t load.
-          <Button
-            variant="outline"
-            size="sm"
-            onClick={() => {
-              setResponse(undefined);
-              setRetry((x) => x + 1);
-            }}
-          >
+          <Button variant="outline" size="sm" onClick={reload}>
             Try again
           </Button>
         </div>

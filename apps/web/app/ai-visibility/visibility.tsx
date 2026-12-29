@@ -7,12 +7,13 @@ import {
   type VisibilitySample,
   type Workspace,
 } from "@repo/contracts";
-import { RefreshCw, Telescope } from "lucide-react";
+import { RefreshCw, Telescope, SlidersHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
 import { SectionNav } from "../dashboard/section-nav";
 import { useRefresh } from "../dashboard/refresh";
+import { Citations } from "./citations";
 import { Planner } from "./planner";
 import { Choice } from "./planner-fields";
 import { SearchEvidence } from "./search-evidence";
@@ -43,6 +44,10 @@ export function Visibility({
   const [check, setCheck] = useState<string>();
   const selected = data.selected;
   const current = tabs.find((t) => t.toLowerCase() === tab) ?? "Overview";
+  const [showFilters, toggleFilters] = useState(false);
+  const citations = current === "Citations";
+  const allApps = citations && query.sources === "apps";
+  const samples = data.sourceSamples ?? data.samples;
   const active = data.channels.reduce((n, r) => n + r.pending, 0);
   useRefresh(active > 0, 6000);
   const reload = () => start(() => router.refresh());
@@ -51,6 +56,7 @@ export function Visibility({
     const filters = new URLSearchParams({ days, tab: section.toLowerCase() });
     for (const [key, value] of Object.entries(params))
       if (value) filters.set(key, value);
+    if (section !== "Citations") filters.delete("sources");
     return projectHref(base, "/ai-visibility", filters);
   };
   const go = (q: VisibilityQuery) =>
@@ -59,7 +65,12 @@ export function Visibility({
     dimension: "target" | "market" | "kind" | "track",
     value: string,
   ) => {
-    const options = data.options.filter((o) => o[dimension] === value);
+    const aggregate = dimension === "target" ? value === "all-apps" : allApps;
+    const options = data.options.filter(
+      (o) =>
+        (!aggregate || o.channel === "app") &&
+        ((dimension === "target" && aggregate) || o[dimension] === value),
+    );
     const same =
       options.find((o) =>
         Object.entries(selected ?? {}).every(
@@ -73,6 +84,7 @@ export function Visibility({
       options[0];
     if (same)
       go({
+        sources: citations ? (aggregate ? "apps" : "selected") : undefined,
         target: same.target,
         market: same.market,
         kind: same.kind,
@@ -80,7 +92,7 @@ export function Visibility({
       });
   };
   const inspect = (s: VisibilitySample) => setCheck(s.checkId);
-  const sample = data.samples.find((s) => s.checkId === check);
+  const sample = samples.find((s) => s.checkId === check);
   const channels = Array.from(
     new Map(
       data.options.map((o) => [
@@ -99,24 +111,27 @@ export function Visibility({
       ]),
     ).values(),
   );
+  const appOptions = data.options.filter((o) => o.channel === "app");
+  if (citations && appOptions.length)
+    channels.unshift({ value: "all-apps", label: "All assistant apps" });
+  const dimensions = allApps ? appOptions : data.options;
   const markets = Array.from(
-    new Set(data.options.map((o) => o.market)),
+    new Set(dimensions.map((o) => o.market)),
     (value) => ({ value, label: value }),
   );
-  const kinds = Array.from(
-    new Set(data.options.map((o) => o.kind)),
-    (value) => ({
-      value,
-      label: value.charAt(0).toUpperCase() + value.slice(1),
-    }),
-  );
+  const kinds = Array.from(new Set(dimensions.map((o) => o.kind)), (value) => ({
+    value,
+    label: value.charAt(0).toUpperCase() + value.slice(1),
+  }));
   const tracks = Array.from(
-    new Set(data.options.map((o) => o.track)),
+    new Set(dimensions.map((o) => o.track)),
     (value) => ({
       value,
       label: value === "monitoring" ? "Fixed baseline" : "Exploratory",
     }),
   );
+  const last = samples[0];
+  const questions = new Set(samples.map((s) => s.promptId)).size;
   return (
     <div className="grid min-w-0 grid-cols-1 gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
@@ -125,7 +140,24 @@ export function Visibility({
             AI visibility
           </h1>
           <p className="mt-1 text-sm text-muted-foreground">
-            See which answers mention your brand and link to your pages.
+            {last ? (
+              <>
+                {questions} {questions === 1 ? "question" : "questions"} · Last
+                checked{" "}
+                {new Date(last.createdAt).toLocaleDateString("en-GB", {
+                  timeZone: data.timeZone,
+                  day: "numeric",
+                  month: "short",
+                })}
+              </>
+            ) : (
+              "See which answers mention your brand and link to your pages."
+            )}
+            {active > 0 && (
+              <span role="status" className="ml-2 text-primary">
+                {active} in progress
+              </span>
+            )}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -152,13 +184,41 @@ export function Visibility({
         links={tabs.map((label) => ({
           label,
           active: label === current,
-          href: url(selected ?? query, label),
+          href: url(
+            {
+              ...selected,
+              sources:
+                label === "Citations"
+                  ? (query.sources ??
+                    (!query.target && appOptions.length ? "apps" : "selected"))
+                  : undefined,
+            },
+            label,
+          ),
         }))}
       />
-      <div className="grid min-w-0 gap-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div className="w-32">
+      <div className="grid gap-2">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="grid gap-1">
+            <h2 className="text-xl font-medium tracking-tight">
+              {citations ? "Cited sources" : current}
+            </h2>
+            <p className="text-xs text-muted-foreground">
+              {data.from} – {data.to} · {data.timeZone}
+            </p>
+          </div>
+          <div className="flex min-w-0 flex-wrap items-center gap-2">
+            {selected && (
+              <Choice
+                compact
+                label="Channel"
+                options={channels}
+                value={allApps ? "all-apps" : selected.target}
+                change={(v) => select("target", v)}
+              />
+            )}
             <Choice
+              compact
               label="Period"
               value={days}
               options={["7", "30", "90"].map((value) => ({
@@ -166,20 +226,33 @@ export function Visibility({
                 label: "Last " + value + " days",
               }))}
               change={(d) =>
-                go({ ...selected, days: d as VisibilityQuery["days"] })
+                go({
+                  ...selected,
+                  sources: query.sources,
+                  days: d as VisibilityQuery["days"],
+                })
               }
             />
+            {selected && (
+              <Button
+                variant="outline"
+                aria-expanded={showFilters}
+                onClick={() => toggleFilters(!showFilters)}
+              >
+                <SlidersHorizontal />
+                Filters
+              </Button>
+            )}
+            {!selected && data.options.length > 0 && (
+              <Button variant="outline" onClick={() => go({})}>
+                Clear filters
+              </Button>
+            )}
           </div>
-          {selected && (
-            <>
-              <div className="min-w-0 max-w-full sm:min-w-52">
-                <Choice
-                  label="Channel"
-                  options={channels}
-                  value={selected.target}
-                  change={(v) => select("target", v)}
-                />
-              </div>
+        </div>
+        {selected &&
+          (showFilters ? (
+            <div className="flex flex-wrap gap-3 sm:justify-end">
               <Choice
                 label="Market"
                 options={markets}
@@ -198,24 +271,16 @@ export function Visibility({
                 value={selected.track}
                 change={(v) => select("track", v)}
               />
-            </>
-          )}
-          {!selected && data.options.length > 0 && (
-            <Button variant="outline" onClick={() => go({})}>
-              Clear filters
-            </Button>
-          )}
-        </div>
-        <p className="text-xs text-muted-foreground">
-          {data.from} – {data.to} · {data.timeZone}
-          {active > 0 && (
-            <span role="status" className="ml-2 text-foreground">
-              {active} in progress · Refreshing automatically
-            </span>
-          )}
-        </p>
+            </div>
+          ) : (
+            <p className="text-xs text-muted-foreground">
+              {selected.market} ·{" "}
+              {kinds.find((k) => k.value === selected.kind)?.label} ·{" "}
+              {tracks.find((t) => t.value === selected.track)?.label}
+            </p>
+          ))}
       </div>
-      {!data.samples.length ? (
+      {!samples.length ? (
         <div className="grid justify-items-center gap-3 rounded-xl border border-dashed px-5 py-10 text-center">
           <Telescope className="size-6 text-muted-foreground" />
           <h2 className="font-medium">No samples in this view</h2>
@@ -227,6 +292,15 @@ export function Visibility({
                 : "Your workspace owner can start a check. Results appear here once a question runs."}
           </p>
         </div>
+      ) : citations ? (
+        <Citations
+          key={JSON.stringify(query)}
+          data={data}
+          samples={samples}
+          inspect={inspect}
+          base={base}
+          path={path}
+        />
       ) : (
         <>
           {current === "Overview" && <Summary data={data} />}

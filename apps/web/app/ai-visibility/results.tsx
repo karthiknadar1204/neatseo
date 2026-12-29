@@ -5,7 +5,7 @@ import {
   type VisibilityQuery,
   type VisibilitySample,
 } from "@repo/contracts";
-import { ArrowUpRight, ChevronRight } from "lucide-react";
+import { ChevronRight } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
@@ -20,6 +20,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useMutation } from "../dashboard/mutation";
+import { VisibilityChart } from "./visibility-chart";
 import { time } from "../dashboard/providers/format";
 
 type Props = { data: VisibilityData };
@@ -122,6 +123,7 @@ export function Summary({ data }: Props) {
           </span>
         )}
       </div>
+      <VisibilityChart data={data} />
       <div className="grid gap-4 border-b pb-5 sm:grid-cols-2">
         <div className="grid content-start gap-1">
           <h2 className="font-medium">Recommendation</h2>
@@ -360,66 +362,11 @@ function Competitors({ data, inspect }: Props & Inspect) {
     </Table>
   );
 }
-function Citations({ data, inspect }: Props & Inspect) {
-  const rows = data.samples.filter((s) => s.citations);
-  const pages = new Map<
-    string,
-    { owner: string | null; checks: VisibilitySample[] }
-  >();
-  for (const s of rows)
-    for (const { url, owner } of s.pages) {
-      const item = pages.get(url) ?? { owner, checks: [] };
-      item.checks.push(s);
-      pages.set(url, item);
-    }
-  if (!pages.size)
-    return (
-      <p className="text-sm text-muted-foreground">
-        {!rows.length
-          ? "No eligible data · No complete citation captures. Individual answers may still include links."
-          : "No pages were cited in the complete captures."}
-      </p>
-    );
-  return (
-    <div className="grid min-w-0 divide-y rounded-xl border">
-      {[...pages]
-        .sort((a, b) => b[1].checks.length - a[1].checks.length)
-        .map(([url, { owner, checks }]) => (
-          <div
-            className="flex flex-wrap items-center justify-between gap-2 p-4"
-            key={url}
-          >
-            <div className="grid min-w-0 flex-1 gap-1">
-              <span className="text-xs text-muted-foreground">
-                {owner ?? "Other source"}
-              </span>
-              <a
-                href={url}
-                target="_blank"
-                rel="noreferrer"
-                className="break-all hover:underline"
-              >
-                {url} <ArrowUpRight className="inline size-3" />
-              </a>
-            </div>
-            <Button
-              size="sm"
-              variant="outline"
-              onClick={() => inspect(checks[0]!)}
-            >
-              {checks.length} of {rows.length} · Latest answer
-            </Button>
-          </div>
-        ))}
-    </div>
-  );
-}
 export function Results({
   data,
   section,
   inspect,
 }: Props & Inspect & { section: string }) {
-  const [limit, more] = useState(section === "Overview" ? 4 : 15);
   return (
     <section className="grid min-w-0 gap-4 text-sm">
       {section === "Competitors" && (
@@ -428,7 +375,6 @@ export function Results({
           <CitedDomains data={data} inspect={inspect} />
         </>
       )}
-      {section === "Citations" && <Citations data={data} inspect={inspect} />}
       {section === "Questions" && (
         <div className="grid gap-2">
           <h2 className="text-base font-medium">Mentions by topic</h2>
@@ -458,15 +404,30 @@ export function Results({
           ))}
         </div>
       )}
+      <AnswerHistory
+        samples={data.samples}
+        inspect={inspect}
+        initial={section === "Overview" ? 4 : 15}
+      />
+    </section>
+  );
+}
+export function AnswerHistory({
+  samples,
+  inspect,
+  initial,
+}: Inspect & { samples: VisibilitySample[]; initial: number }) {
+  const [limit, more] = useState(initial);
+  return (
+    <section className="grid min-w-0 gap-3">
       <h2 className="text-base font-medium">
         Answer history{" "}
         <span className="text-sm font-normal text-muted-foreground">
-          · {data.samples.length}{" "}
-          {data.samples.length === 1 ? "sample" : "samples"}
+          · {samples.length} {samples.length === 1 ? "sample" : "samples"}
         </span>
       </h2>
       <div className="divide-y overflow-hidden rounded-xl border">
-        {data.samples.slice(0, limit).map((s) => (
+        {samples.slice(0, limit).map((s) => (
           <button
             key={s.checkId}
             className="flex w-full cursor-pointer items-center gap-3 p-4 text-left transition hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset"
@@ -492,7 +453,8 @@ export function Results({
                   </span>
                 )}
                 <span>
-                  {time(s.createdAt)} · v{s.revision} · Sample {s.repeat}
+                  {s.assistant} · {time(s.createdAt)} · v{s.revision} · Sample{" "}
+                  {s.repeat}
                 </span>
               </span>
             </span>
@@ -500,7 +462,7 @@ export function Results({
           </button>
         ))}
       </div>
-      {limit < data.samples.length && (
+      {limit < samples.length && (
         <Button variant="outline" onClick={() => more(limit + 15)}>
           Show more answers
         </Button>

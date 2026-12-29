@@ -11,16 +11,18 @@ export function Choice({
   label,
   value,
   options,
+  compact,
   change,
 }: {
   label: string;
   value: string;
+  compact?: boolean;
   options: { value: string; label: string }[];
   change: (v: string) => void;
 }) {
   return (
     <div className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
-      {label}
+      {!compact && label}
       <Select
         value={value}
         items={options}

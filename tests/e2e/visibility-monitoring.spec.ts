@@ -49,6 +49,10 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
     await expect(
       page.getByRole("region", { name: "Visibility measurements" }),
     ).toContainText("Brand mentions");
+    await page.getByRole("tab", { name: "Site citations" }).click();
+    await expect(
+      page.getByRole("slider", { name: "Site citations by date" }),
+    ).toBeVisible();
     await select(page, "Period", "Last 7 days");
     await expect(page).toHaveURL((url) => url.searchParams.get("days") === "7");
     for (const name of ["Questions", "Competitors", "Citations"]) {
@@ -72,6 +76,26 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
         await expect(page.getByRole("row", { name: /Orbit/ })).toBeVisible();
     }
     await page.reload();
+    const cited = page.getByRole("region", { name: "Citation report" });
+    await expect(cited).toContainText("Your share of citations");
+    await cited.getByRole("tab", { name: /Sites/ }).click();
+    await cited
+      .getByRole("textbox", { name: "Search citations" })
+      .fill("reports.invalid");
+    await cited
+      .getByRole("button", { name: "reports.invalid", exact: true })
+      .click();
+    await expect(
+      cited.getByRole("link", { name: /reports\.invalid\/accounting/ }),
+    ).toBeVisible();
+    await cited
+      .getByRole("textbox", { name: "Search citations" })
+      .fill("not-in-sources.example");
+    await expect(cited).toContainText("No results");
+    await cited.getByRole("tab", { name: /Your pages/ }).click();
+    const download = page.waitForEvent("download");
+    await cited.getByRole("button", { name: "Export CSV" }).click();
+    expect((await download).suggestedFilename()).toContain("owned");
     await expect(
       page.getByRole("link", { name: /reports.invalid\/accounting/ }),
     ).toBeVisible();
