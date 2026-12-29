@@ -4,6 +4,7 @@ import { readSlack } from "./context-slack";
 export { notionFeedback, notionBlock, notionBatch } from "./context-notion";
 import type { ContextProvider, ContextRead } from "@repo/contracts";
 import { z } from "zod/mini";
+import type { contextPages } from "@repo/db";
 
 const notionId =
   /(?:^|-)([a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
@@ -104,15 +105,21 @@ export function contextReadFailure(
   reason: string,
   retryAfter: string | null,
 ): Failure {
-  if (
+  const quota =
     status === 429 ||
-    status >= 500 ||
-    /quota|rate[_ ]?limit|resource_exhausted/i.test(reason)
-  ) {
-    const seconds = Number(retryAfter);
-    return Number.isSafeInteger(seconds) && seconds > 0
-      ? { status: "retry", retryAfter: seconds }
-      : retry;
+    status === 402 ||
+    /quota|rate[_ ]?limit|resource_exhausted/i.test(reason);
+  if (quota || status >= 500) {
+    const seconds =
+      retryAfter && !/^\d+$/.test(retryAfter)
+        ? Math.ceil((Date.parse(retryAfter) - Date.now()) / 1000)
+        : Number(retryAfter);
+    return {
+      status: "retry",
+      ...(quota && { quota: true }),
+      ...(Number.isSafeInteger(seconds) &&
+        seconds > 0 && { retryAfter: seconds }),
+    };
   }
   if (status === 404 || status === 410 || reason === "thread_not_found")
     return missing;
@@ -152,6 +159,7 @@ export type Client = (
   body?: Record<string, unknown>,
 ) => Promise<unknown>;
 export type ReadOptions = {
+  pages?: ReturnType<typeof contextPages>;
   cursor?: string | null;
   drive?: boolean;
   descendants?: boolean;
@@ -200,6 +208,59 @@ export function contextText(text: string) {
       "[redacted]",
     );
 }
+type Passage = Extract<ContextRead, { passages: unknown }>["passages"][number];
+
+export function sourcePassages(items: Passage[]) {
+  const roots = new Map<string, string>();
+  return items.flatMap((item, index) => {
+    const previous = items[index - 1];
+    let surrounding: string | undefined;
+    if (item.threadRoot) {
+      surrounding = roots.get(item.threadRoot);
+      if (item.structure === "Slack message")
+        roots.set(item.threadRoot, item.text);
+    } else if (
+      previous &&
+      !previous.kind &&
+      !item.kind &&
+      JSON.stringify(item.headingPath) ===
+        JSON.stringify(previous.headingPath) &&
+      !/^(heading[ _]|table)/i.test(previous.structure ?? "")
+    ) {
+      surrounding = previous.text;
+    }
+    const passage = surrounding
+      ? {
+          ...item,
+          surrounding: surrounding.slice(-500).replace(/^\p{Cs}/u, ""),
+        }
+      : item;
+    if (item.text.length <= 4000) return [passage];
+    const parts: Passage[] = [];
+    let text = "";
+    for (const { segment } of new Intl.Segmenter(undefined, {
+      granularity: "sentence",
+    }).segment(item.text)) {
+      if (text && text.length + segment.length > 4000) {
+        parts.push({
+          ...passage,
+          text,
+          location: item.location + " · part " + (parts.length + 1),
+        });
+        text = "";
+      }
+      text += segment;
+    }
+    if (text)
+      parts.push({
+        ...passage,
+        text,
+        location: item.location + " · part " + (parts.length + 1),
+      });
+    return parts;
+  });
+}
+
 export async function readContextLocation(
   scope: Scope,
   get: Client,
@@ -231,8 +292,13 @@ export async function readContextLocation(
         }),
       }))
       .filter((p) => p.text.trim());
+    result.passages = sourcePassages(result.passages);
     if (scope.provider === "slack" && scope.ts)
-      result.eventIds = result.passages.map((p) => p.location);
+      result.eventIds = [
+        ...new Set(
+          result.passages.map((p) => p.location.split(" · part ")[0]!),
+        ),
+      ];
     result.title = contextText(result.title)
       .slice(0, 256)
       .replace(/\p{Cs}$/u, "");
@@ -244,7 +310,14 @@ export async function readContextLocation(
       Buffer.byteLength(JSON.stringify(result.passages)) > 4 * 1024 * 1024 ||
       result.passages.reduce((n, p) => n + p.text.length, 0) > 200000
     )
-      return { ...result, status: "partial", passages: [] };
+      return {
+        ...result,
+        status: "partial",
+        passages: [],
+        issues: [
+          "This selection exceeds the import limit. Choose a smaller section or thread.",
+        ],
+      };
     return result;
   } catch (error) {
     return error instanceof ReadError ? error.result : retry;

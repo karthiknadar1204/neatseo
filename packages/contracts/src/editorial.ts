@@ -13,6 +13,7 @@ export type EditorialIssue = {
 };
 export type EditorialClaim = {
   quote?: string;
+  section?: string;
   text: string;
   verdict: "supported" | "contradicted" | "weak" | "unjudged" | "reasoning";
   reason: string;
@@ -29,7 +30,25 @@ export type EditorialReport = {
   scores: Record<string, number>;
   fixes: string[];
 };
+export type EditorialSupport = {
+  rules: string;
+  template?: string;
+  routes: import("./model-routing").ModelRoute[];
+  uses: {
+    section: string;
+    quote: string;
+    owner: boolean;
+    fact?: {
+      key: string;
+      id: string;
+      validUntil?: string;
+      proofs: { documentId: string; index: number }[];
+    };
+  }[];
+  stale?: string[];
+};
 export type EditorialRevision = {
+  support?: EditorialSupport;
   revision: number;
   at: string;
   slug?: string;

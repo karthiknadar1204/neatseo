@@ -1,7 +1,13 @@
 import { Composio } from "@composio/core";
-import type { ContextProvider, ContextRead } from "@repo/contracts";
+import {
+  object,
+  type ContextProvider,
+  type ContextRead,
+} from "@repo/contracts";
 import {
   checkedContextPayload,
+  contextReadFailure,
+  ReadError,
   contextLocation,
   readContextLocation,
   type ReadOptions,
@@ -267,6 +273,8 @@ export async function readContext(
   const location = contextLocation(provider, url);
   if (!location || !userId.trim() || !identifier.test(accountId))
     return { status: "invalid" };
+  let requests = 0;
+  let revision = "";
   try {
     const client = sdk(env);
     const signal = AbortSignal.timeout(95_000);
@@ -282,7 +290,7 @@ export async function readContext(
       ))
     )
       return { status: "denied" };
-    return await readContextLocation(
+    const snapshot = await readContextLocation(
       location,
       async (endpoint, body) => {
         const target = new URL(endpoint);
@@ -310,30 +318,65 @@ export async function readContext(
           name,
           value,
         }));
-        const result = await client.tools.proxyExecute(
-          {
-            connectedAccountId: accountId,
-            userId,
-            endpoint: target.origin + target.pathname,
-            method:
-              endpoint === "https://slack.com/api/auth.test" || query
-                ? "POST"
-                : "GET",
-            body,
-            parameters:
-              provider === "notion"
-                ? [
-                    ...parameters,
-                    {
-                      in: "header",
-                      name: "Notion-Version",
-                      value: "2025-09-03",
-                    },
-                  ]
-                : parameters,
-          },
-          { signal },
-        );
+        const list =
+          provider === "slack"
+            ? [
+                "/api/conversations.history",
+                "/api/conversations.replies",
+              ].includes(target.pathname)
+            : provider === "notion"
+              ? target.searchParams.has("page_size") || query
+              : googleDrive && target.pathname === "/drive/v3/changes";
+        const version = list ? revision || location.url : null;
+        const checkpoint = await options?.pages?.read(endpoint, body, version);
+        if (checkpoint?.page !== undefined) return checkpoint.page;
+        if (!options?.pages) requests++;
+        const result = await client.tools
+          .proxyExecute(
+            {
+              connectedAccountId: accountId,
+              userId,
+              endpoint: target.origin + target.pathname,
+              method:
+                endpoint === "https://slack.com/api/auth.test" || query
+                  ? "POST"
+                  : "GET",
+              body,
+              parameters:
+                provider === "notion"
+                  ? [
+                      ...parameters,
+                      {
+                        in: "header",
+                        name: "Notion-Version",
+                        value: "2025-09-03",
+                      },
+                    ]
+                  : parameters,
+            },
+            { signal },
+          )
+          .catch((error: unknown) => {
+            if (
+              object(error) &&
+              (error.status === 429 || error.status === 402)
+            ) {
+              const raw =
+                error.headers instanceof Headers
+                  ? error.headers.get("retry-after")
+                  : object(error.headers)
+                    ? error.headers["retry-after"]
+                    : null;
+              throw new ReadError(
+                contextReadFailure(
+                  429,
+                  "quota",
+                  typeof raw === "string" ? raw : null,
+                ),
+              );
+            }
+            throw error;
+          });
         if (
           (result.status === 404 || result.status === 410) &&
           ["/v1/userinfo", "/v1/users/me", "/api/auth.test"].includes(
@@ -342,15 +385,39 @@ export async function readContext(
         )
           throw unavailable();
         const headers = new Headers(result.headers);
-        return checkedContextPayload(
+        const data = checkedContextPayload(
           result.status,
           result.data,
           headers.get("retry-after"),
         );
+        if (
+          provider === "notion" &&
+          !list &&
+          object(data) &&
+          typeof data.last_edited_time === "string"
+        )
+          revision += data.last_edited_time;
+        if (checkpoint?.id) {
+          const selected =
+            googleDrive &&
+            object(data) &&
+            Array.isArray(data.changes) &&
+            location.provider === "google-docs"
+              ? {
+                  ...data,
+                  changes: data.changes.filter(
+                    (c: unknown) => object(c) && c.fileId === location.id,
+                  ),
+                }
+              : data;
+          await options?.pages?.save(checkpoint.id, selected);
+        }
+        return data;
       },
       options ?? {},
     );
+    return requests ? { ...snapshot, requests } : snapshot;
   } catch {
-    return { status: "retry" };
+    return requests ? { status: "retry", requests } : { status: "retry" };
   }
 }

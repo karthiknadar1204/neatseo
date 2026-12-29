@@ -166,6 +166,15 @@ export async function storeDocuments(
               descendants: item.descendants,
               eventIds: item.eventIds,
               receipts: source?.sync?.receipts,
+              operations: batch.existing?.sync?.operations,
+              requests: (source?.sync?.requests ?? 0) + (item.requests ?? 0),
+              ai: batch.existing?.sync?.ai,
+              analysis:
+                batch.existing?.sync?.analysis ??
+                (source?.sync?.analysis
+                  ? { ...source.sync.analysis, results: {} }
+                  : undefined),
+              analysisRetry: batch.existing?.sync?.analysisRetry,
             }
           : null,
     };
@@ -211,7 +220,12 @@ export async function storeDocuments(
   if ("local" in batch) {
     const { verified, websiteScope, complete } = batch.local;
     for (const source of prior) {
-      if (connected(source) || seen.has(location(source))) continue;
+      if (
+        connected(source) ||
+        source.sync?.statement ||
+        seen.has(location(source))
+      )
+        continue;
       const doc = current.get(source.id);
       if (
         source.provider !== "owner" &&

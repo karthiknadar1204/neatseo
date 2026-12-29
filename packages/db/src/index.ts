@@ -207,3 +207,4 @@ export {
 export { discoveryService } from "./discovery-service";
 export {runDiscoveryJob,dueDiscoveryProjects} from "./discovery-jobs";
 export {businessContext,claimContext,dueContext,finishContext,signalContext} from "./business-context";
+export * from "./context-analysis";

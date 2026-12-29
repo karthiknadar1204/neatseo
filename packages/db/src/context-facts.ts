@@ -2,6 +2,9 @@ import { randomUUID } from "node:crypto";
 import type {
   BusinessContext,
   ContextEvidence,
+  ContextDecision,
+  ContextDetail,
+  ModelRoute,
   ContextFact,
   ContextPassage,
   ContextReference,
@@ -20,8 +23,22 @@ import {
   type SourceRow,
 } from "./context-schema";
 import { connected, contextDigest } from "./context-store";
+import { contextClaims } from "./context-analysis-claims";
+import {
+  claimKey,
+  claimDetail,
+  comparisons,
+  validStatus,
+  rejectChange as changed,
+} from "./context-relations";
+import { readableSource as visible, proofSet } from "./context-public";
+import {
+  contextArticleReferences,
+  recheckContextArticles,
+} from "./context-dependencies";
+import { decideFact } from "./context-review";
 import { matches, type ProviderScope } from "./provider-targets";
-import { type Tx, WorkspaceError } from "./tenant";
+import type { Tx } from "./tenant";
 
 function statement(p: ContextPassage) {
   return contextDigest([
@@ -37,6 +54,7 @@ function statement(p: ContextPassage) {
   ]);
 }
 type Group = {
+  detail?: ContextDetail;
   proofs: Proof[];
   provided: boolean;
   feedback: boolean;
@@ -52,52 +70,68 @@ function groupDocuments(
     const source = bySource.get(doc.sourceId);
     if (!source || doc.retiredAt) continue;
     doc.passages.forEach((p, index) => {
-      const key =
-        p.kind === "feedback"
-          ? contextDigest([source.id, p.location])
-          : statement(p);
-      const group = groups.get(key) ?? {
-        proofs: [],
-        provided: false,
-        feedback: p.kind === "feedback",
-        uses: [],
-      };
-      const proof = { documentId: doc.id, index };
-      group.proofs.push(proof);
-      group.provided ||= source.provider === "owner";
-      if (!connected(source) && p.kind === "fact") {
-        for (const ref of references) {
-          if (doc.url !== ref.sourceUrl || p.text !== ref.quote) continue;
-          const { articleId, revision, section } = ref;
-          group.uses.push({ ...proof, articleId, revision, section });
+      const extracted = contextClaims(source, p);
+      for (const claim of extracted ?? [undefined]) {
+        const key = claim
+          ? claimKey(claim)
+          : source.sync?.statement
+            ? source.externalId
+            : p.kind === "feedback"
+              ? contextDigest([source.id, p.location])
+              : statement(p);
+        const group: Group = groups.get(key) ?? {
+          detail: claim
+            ? claimDetail(claim)
+            : source.sync?.statement
+              ? {
+                  reason: source.sync.statement.reason,
+                  relatedId: source.sync.statement.comparedId,
+                  relationship: source.sync.statement.comparedId
+                    ? "updated"
+                    : "new",
+                }
+              : undefined,
+          proofs: [],
+          provided: false,
+          feedback: p.kind === "feedback",
+          uses: [],
+        };
+        const proof = { documentId: doc.id, index };
+        if (
+          !group.proofs.some(
+            (p) => p.documentId === doc.id && p.index === index,
+          )
+        )
+          group.proofs.push(proof);
+        group.provided ||=
+          source.provider === "owner" && !source.sync?.statement;
+        if (!connected(source) && p.kind === "fact") {
+          for (const ref of references) {
+            if (doc.url !== ref.sourceUrl || p.text !== ref.quote) continue;
+            const { articleId, revision, section } = ref;
+            group.uses.push({ ...proof, articleId, revision, section });
+          }
         }
+        groups.set(key, group);
       }
-      groups.set(key, group);
     });
   }
   return groups;
 }
 export type Decision = {
   id: string;
-  decision: "approve" | "reject";
+  decision: ContextDecision;
+  detail?: ContextDetail;
+  route?: ModelRoute;
   actor: CurrentUser;
 };
-function changed(): never {
-  throw new WorkspaceError(409, "CONTEXT_CHANGED");
-}
 const proofKey = (p: Proof) => p.documentId + "-" + p.index;
-const visible = (s: SourceRow) =>
-  !connected(s) ||
-  (!!s.sealed &&
-    !s.sync?.withhold &&
-    s.status !== "reconnect" &&
-    (s.failures === 0 || s.status === "partial"));
 
 function passageKey(docs: Map<string, DocumentRow>, proof: Proof) {
   const doc = docs.get(proof.documentId);
   const entry = doc?.passages[proof.index];
   if (!doc || !entry) return proofKey(proof);
-  return contextDigest([doc.sourceId, entry.location, entry.text]);
+  return contextDigest([doc.sourceId, entry.location, entry.text, entry.stage]);
 }
 
 function nextVersion(
@@ -106,7 +140,6 @@ function nextVersion(
   group: Group | undefined,
   old: FactRow | undefined,
   now: Date,
-  decision: Decision | undefined,
   docs: Map<string, DocumentRow>,
 ): FactRow | null {
   if (!group && (!old || old.status === "withdrawn")) return null;
@@ -123,36 +156,28 @@ function nextVersion(
         uses.map((u) => [proofKey(u), u.articleId, u.revision, u.section]),
       ]);
   if (
-    decision &&
-    (!same ||
-      !group ||
-      group.provided ||
-      group.feedback ||
-      old?.status === "withdrawn")
+    same &&
+    !!group ===
+      (old.status !== "withdrawn" || old.detail?.decision === "withdraw")
   )
-    changed();
-  if (!decision && same && !!group === (old.status !== "withdrawn"))
     return null;
   const previous = new Set(old?.proofs.map((proof) => passageKey(docs, proof)));
   const retained =
     old &&
-    (old.status === "approved" || old.status === "rejected") &&
+    old.decidedAt &&
     group &&
     !group.provided &&
     proofs.some((p) => previous.has(passageKey(docs, p)))
       ? old
       : null;
-  const status = decision
-    ? decision.decision === "approve"
-      ? "approved"
-      : "rejected"
-    : !group
-      ? "withdrawn"
-      : group.feedback
-        ? "feedback"
-        : group.provided
-          ? "provided"
-          : (retained?.status ?? "suggested");
+  const status = !group
+    ? "withdrawn"
+    : group.feedback
+      ? "feedback"
+      : group.provided
+        ? "provided"
+        : (retained?.status ??
+          (group.detail?.uncertain ? "requested" : "suggested"));
   return {
     ...scope,
     id: randomUUID(),
@@ -163,9 +188,10 @@ function nextVersion(
     uses,
     createdAt: now,
     retiredAt: null,
-    reviewerId: decision?.actor.id ?? retained?.reviewerId ?? null,
-    reviewer: decision?.actor.name ?? retained?.reviewer ?? null,
-    decidedAt: decision ? now : (retained?.decidedAt ?? null),
+    detail: retained?.detail ?? group?.detail ?? null,
+    reviewerId: retained?.reviewerId ?? null,
+    reviewer: retained?.reviewer ?? null,
+    decidedAt: retained?.decidedAt ?? null,
   };
 }
 
@@ -206,15 +232,7 @@ export async function reconcileFacts(
   }
   for (const key of new Set([...current.keys(), ...groups.keys()])) {
     const old = current.get(key);
-    const next = nextVersion(
-      scope,
-      key,
-      groups.get(key),
-      old,
-      now,
-      decision && old?.id === decision.id ? decision : undefined,
-      byDoc,
-    );
+    const next = nextVersion(scope, key, groups.get(key), old, now, byDoc);
     if (!next) continue;
     if (old) {
       retire.push(old.id);
@@ -222,13 +240,47 @@ export async function reconcileFacts(
     }
     insert.push(next);
   }
+  const rows = [...insert, ...history];
+  const { available, claims } = proofSet(rows, byDoc, bySource);
+  let related = comparisons(
+    rows.filter((r) => available.has(r.key)),
+    claims,
+    now,
+  );
+  if (decision) {
+    const row = rows.find((r) => !r.retiredAt && r.id === decision.id);
+    if (!row || !available.has(row.key)) changed();
+    const next = decideFact(row, rows, related.get(row.key), decision, now);
+    for (const item of next) {
+      const before = rows.find((r) => r.id === item.previous);
+      if (!before || before.retiredAt) changed();
+      before.retiredAt = now;
+      retire.push(before.id);
+      insert.push(item);
+      rows.unshift(item);
+    }
+    related = comparisons(
+      rows.filter((r) => available.has(r.key)),
+      claims,
+      now,
+    );
+  }
   if (retire.length)
     await tx
       .update(facts)
       .set({ retiredAt: now })
       .where(inArray(facts.id, retire));
   if (insert.length) await tx.insert(facts).values(insert);
-  return present([...insert, ...history], byDoc, bySource, local.references);
+  if (insert.length) await recheckContextArticles(tx, scope);
+  return present(
+    rows,
+    byDoc,
+    bySource,
+    local.references,
+    related,
+    await contextArticleReferences(tx, scope),
+    now,
+  );
 }
 
 function present(
@@ -236,20 +288,24 @@ function present(
   byDoc: Map<string, DocumentRow>,
   bySource: Map<string, SourceRow>,
   references: ContextReference[],
+  relations: ReturnType<typeof comparisons>,
+  affected: Map<string, ContextReference[]>,
+  now: Date,
 ) {
-  const activity: BusinessContext["activity"] = [];
+  const activity: Omit<BusinessContext["activity"][number], "id">[] = [];
   const counts = new Map<string, number>();
   for (const doc of byDoc.values()) {
     const source = bySource.get(doc.sourceId);
     if (!source || !visible(source)) continue;
     if (!doc.retiredAt) counts.set(doc.sourceId, doc.passages.length);
     activity.push({
+      documentId: doc.id,
+      status: "imported",
       at: doc.importedAt.toISOString(),
       title: "Imported " + doc.title,
       detail:
         doc.passages.length +
-        (doc.passages.length === 1 ? " passage" : " passages") +
-        " · No model call",
+        (doc.passages.length === 1 ? " passage" : " passages"),
       sourceId: doc.sourceId,
       factId: null,
     });
@@ -259,9 +315,22 @@ function present(
     if (!connected(s) && !counts.has(s.id)) continue;
     const { id, provider, account, status, error } = s;
     const title = visible(s) ? s.title : "Access unavailable";
+    const analysis = s.sync?.analysis;
     sources.push({
       id,
       provider,
+      ai: s.sync?.ai,
+      requests: s.sync?.requests,
+      analysis:
+        analysis && visible(s)
+          ? {
+              status: analysis.status,
+              rules: analysis.rules,
+              model: analysis.model,
+              pending: analysis.pending,
+              receipts: analysis.receipts,
+            }
+          : undefined,
       title,
       account,
       status,
@@ -279,11 +348,27 @@ function present(
     if (connected(s) && s.attemptedAt)
       activity.push({
         at: s.attemptedAt.toISOString(),
+        status,
         title,
         detail: error ?? "Connection status · " + status,
         sourceId: id,
         factId: null,
       });
+    if (analysis && visible(s))
+      for (const receipt of analysis.receipts)
+        activity.push({
+          at: receipt.at,
+          status: receipt.status,
+          title: "Claim extraction · " + title,
+          detail:
+            receipt.model +
+            " · " +
+            receipt.count +
+            " passages · " +
+            receipt.status,
+          sourceId: id,
+          factId: null,
+        });
   }
   const output: ContextFact[] = [];
   const versions = new Map<string, ContextVersion[]>();
@@ -298,11 +383,14 @@ function present(
       passage ??= entry;
       evidence.push({
         id: proofKey(proof),
+        documentId: doc.id,
         sourceId: doc.sourceId,
         provider: source.provider,
         title: doc.title,
         url: entry.url ?? doc.url,
         headingPath: entry.headingPath,
+        surrounding: entry.surrounding,
+        language: entry.language,
         links: entry.links,
         structure: entry.structure,
         stage: entry.stage,
@@ -315,33 +403,38 @@ function present(
       });
     }
     if (!passage) continue;
-    const version = {
+    const relation = row.retiredAt ? undefined : relations.get(row.key);
+    const detail: ContextDetail = {
+      relationship: evidence.length > 1 ? "duplicate" : "new",
+      ...row.detail,
+      ...relation,
+    };
+    const version: ContextVersion = {
       id: row.id,
-      text: passage.claim ?? passage.text,
-      status: row.status,
+      text: detail.proposal ?? passage.claim ?? passage.text,
+      detail,
+      status: row.retiredAt
+        ? row.status
+        : relation?.relationship === "conflicting"
+          ? "disputed"
+          : relation?.uncertain && !row.decidedAt
+            ? "requested"
+            : validStatus(row, now),
       at: row.createdAt.toISOString(),
       reviewer: row.reviewer,
       evidence,
     };
     const older = versions.get(row.key) ?? [];
     versions.set(row.key, older);
-    if (
-      row.decidedAt?.getTime() === row.createdAt.getTime() ||
-      row.status === "withdrawn"
-    ) {
-      activity.push({
-        at: version.at,
-        title:
-          row.status === "approved"
-            ? "Approved"
-            : row.status === "rejected"
-              ? "Rejected"
-              : "Evidence withdrawn",
-        detail: version.text,
-        factId: row.id,
-        sourceId: null,
-      });
-    }
+    activity.push({
+      at: version.at,
+      title: version.status[0]!.toUpperCase() + version.status.slice(1),
+      status: version.status,
+      detail: version.text,
+      factId: row.id,
+      sourceId: evidence[0]?.sourceId ?? null,
+      documentId: evidence[0]?.documentId,
+    });
     if (row.retiredAt) {
       older.push(version);
       continue;
@@ -355,6 +448,16 @@ function present(
           evidence.some((e) => e.id === proofKey(u) && r.quote === e.text),
       ),
     );
+    for (const a of affected.get(row.key) ?? [])
+      if (
+        !articles.some(
+          (r) =>
+            r.articleId === a.articleId &&
+            r.revision === a.revision &&
+            r.section === a.section,
+        )
+      )
+        articles.push(a);
     for (const a of articles)
       activity.push({
         at: version.at,
@@ -367,15 +470,26 @@ function present(
       ...version,
       history: older,
       kind: passage.kind ?? "fact",
-      product: passage.product ?? null,
-      market: passage.market ?? null,
-      language: passage.language ?? null,
+      product: detail.product ?? passage.product ?? null,
+      market: detail.market ?? passage.market ?? null,
+      language: detail.language ?? passage.language ?? null,
       articles,
     });
   }
   return {
     facts: output,
     sources: sources.sort((a, b) => a.title.localeCompare(b.title)),
-    activity: activity.sort((a, b) => b.at.localeCompare(a.at)),
+    activity: activity
+      .map((e) => ({
+        ...e,
+        id: contextDigest([
+          e.at,
+          e.factId,
+          e.sourceId,
+          e.documentId,
+          e.factId ? e.detail : null,
+        ]),
+      }))
+      .sort((a, b) => b.at.localeCompare(a.at)),
   };
 }

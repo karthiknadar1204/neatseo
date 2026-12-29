@@ -74,7 +74,7 @@ function list(data: BusinessContext, attempt: Attempt | undefined) {
     data.authorizing = attempt.provider;
   return data;
 }
-function release(connections: ContextConnection[]) {
+export function release(connections: ContextConnection[]) {
   return Promise.all(
     connections.map(({ userId, accountId }) =>
       disconnectContext(process.env, userId, accountId).catch(() => {
@@ -89,7 +89,11 @@ function previewProof(
   url: string,
   result: Extract<ContextRead, { passages: unknown }>,
 ) {
-  return sign(binding, [attempt.state, url, { ...result, cursor: null }]);
+  return sign(binding, [
+    attempt.state,
+    url,
+    { ...result, cursor: null, requests: undefined },
+  ]);
 }
 async function read(
   attempt: Attempt,
@@ -296,7 +300,17 @@ export function contextRoutes(
       return c.json(list(await store.refresh(), attempt));
     if (command.action === "review")
       return c.json(
-        list(await store.review(command.id, command.decision), attempt),
+        list(
+          await store.review(command.id, command.decision, command.detail),
+          attempt,
+        ),
+      );
+    if (command.action === "statement")
+      return c.json(
+        list(
+          await store.statement(command.text, command.reason, command.id),
+          attempt,
+        ),
       );
     if (command.action === "cancel") {
       await store.authorize();
@@ -336,8 +350,13 @@ export function contextRoutes(
       return c.json({ ...data, skipped: results.length - saved.length });
     }
     const { id, action } = command;
-    await release(await store.control(id, action));
-    if (action === "resume" || action === "sync") {
+    if (action === "processing") await store.processing(id, command.route);
+    else await release(await store.control(id, action));
+    if (
+      action === "resume" ||
+      action === "sync" ||
+      (action === "processing" && command.route)
+    ) {
       await workflows
         ?.context?.(id)
         .catch(() =>

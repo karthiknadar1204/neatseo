@@ -1,5 +1,8 @@
 import type {
   BusinessContext,
+  ContextDetail,
+  ContextDecision,
+  ModelRoute,
   ContextConnection,
   ContextProvider,
   ContextRead,
@@ -13,6 +16,9 @@ import {
   type SourceRow,
 } from "./context-schema";
 import { localContext } from "./context-local";
+import { executionPlan } from "./automation";
+import { rejectChange, sameRoute } from "./context-relations";
+import { recheckContextArticles } from "./context-dependencies";
 import {
   accountFor,
   connected,
@@ -72,6 +78,23 @@ export function businessContext(
 ) {
   const { workspaceId, projectId } = scope;
   const { scoped } = tenant(database, actor);
+  async function extractor(tx: Tx) {
+    const selected = await executionPlan(tx, scope, "extractor").catch(
+      (error: unknown) => {
+        if (
+          error instanceof WorkspaceError &&
+          error.code === "CONNECTION_UNAVAILABLE"
+        )
+          return null;
+        throw error;
+      },
+    );
+    if (selected)
+      return {
+        supplier: selected.primary.supplier,
+        model: selected.primary.model,
+      };
+  }
   const write = <T>(run: (tx: Tx) => Promise<T>) =>
     scoped(workspaceId, projectId, "write", async (tx, role) => {
       owner(role);
@@ -90,8 +113,16 @@ export function businessContext(
       refresh,
     });
     const { site, company, description, products, audiences, verified } = local;
-    const data = await reconcileFacts(tx, scope, rows, local, decision);
+    const route = await extractor(tx);
+    const data = await reconcileFacts(
+      tx,
+      scope,
+      rows,
+      local,
+      decision && { ...decision, route },
+    );
     return {
+      route,
       site,
       company,
       description,
@@ -140,8 +171,120 @@ export function businessContext(
         );
       }),
     refresh: () => write((tx) => view(tx, true)),
-    review: (id: string, decision: "approve" | "reject") =>
-      write((tx) => view(tx, false, { id, decision, actor })),
+    review: (id: string, decision: ContextDecision, detail?: ContextDetail) =>
+      write((tx) => view(tx, false, { id, decision, actor, detail })),
+    requestReview: (id: string, reason: string) =>
+      write(async (tx) => {
+        const fact = (await view(tx, false)).facts.find((f) => f.id === id);
+        if (
+          !fact ||
+          !["suggested", "requested", "disputed"].includes(fact.status)
+        )
+          rejectChange();
+        return view(tx, false, {
+          id,
+          decision: "request",
+          actor,
+          detail: { reason, comparedId: fact.detail?.relatedId },
+        });
+      }),
+    statement: (text: string, reason: string, id?: string) =>
+      write(async (tx) => {
+        const existing = await view(tx, false);
+        if (
+          id &&
+          !existing.facts.some(
+            (f) =>
+              f.id === id &&
+              !["provided", "withdrawn", "feedback", "superseded"].includes(
+                f.status,
+              ),
+          )
+        )
+          rejectChange();
+        const externalId = contextDigest([
+          "statement",
+          actor.id,
+          text,
+          reason,
+          id,
+        ]);
+        const now = new Date();
+        const [entry] = await tx
+          .insert(sources)
+          .values({
+            ...scope,
+            provider: "owner",
+            ownerId: actor.id,
+            accountId: "",
+            externalId,
+            title: "Owner statement",
+            status: "current",
+            generation: 1,
+            failures: 0,
+            succeededAt: now,
+            attemptedAt: now,
+            sync: { statement: { reason, comparedId: id } },
+          })
+          .onConflictDoNothing()
+          .returning({ id: sources.id });
+        if (!entry) return existing;
+        await tx.insert(contextDocuments).values({
+          ...scope,
+          sourceId: entry.id,
+          title: "Owner statement",
+          hash: externalId,
+          author: actor.name,
+          importedAt: now,
+          modifiedAt: now,
+          passages: [{ text, location: "Submitted for review", kind: "fact" }],
+        });
+        return view(tx, false);
+      }),
+    processing: (id: string, route: ModelRoute | null) =>
+      write(async (tx) => {
+        const source = required(
+          (await readSources(tx, scope)).find(
+            (s) => s.id === id && connected(s),
+          ),
+        );
+        if (
+          route &&
+          (!source.sealed ||
+            source.sync?.withhold ||
+            ["paused", "reconnect"].includes(source.status) ||
+            !sameRoute(route, await extractor(tx)))
+        )
+          rejectChange();
+        if (!route && !source.sync?.ai) return;
+        const until = source.sync?.retryUntil;
+        const waiting = until && until > Date.now();
+        const changed = !sameRoute(source.sync?.ai, route ?? undefined);
+        const existing = source.sync?.analysis;
+        await tx
+          .update(sources)
+          .set({
+            generation: source.generation + 1,
+            status: route && !waiting ? "syncing" : source.status,
+            nextAt: route && !waiting ? new Date() : source.nextAt,
+            sync: {
+              ...source.sync,
+              ai: route ?? undefined,
+              checkpoint: undefined,
+              analysis:
+                existing && changed ? { ...existing, results: {} } : existing,
+              analysisRetry: !!route,
+            },
+          })
+          .where(eq(sources.id, id));
+        if (changed)
+          await reconcileFacts(
+            tx,
+            scope,
+            await readSources(tx, scope),
+            await localContext(tx, scope),
+          );
+      }),
     connect: (
       provider: ContextProvider,
       connection: ContextConnection,
@@ -166,12 +309,25 @@ export function businessContext(
         await reconcileFacts(tx, scope, saved, local);
         return released(rows, saved, key);
       }),
-    control: (id: string, action: "sync" | "pause" | "resume" | "disconnect") =>
+    control: (
+      id: string,
+      action: "sync" | "pause" | "resume" | "disconnect",
+      operationId?: string,
+      confirmCharges?: boolean,
+    ) =>
       write(async (tx) => {
         const rows = await readSources(tx, scope);
         const source = required(
           rows.find((row) => row.id === id && connected(row)),
         );
+        const operations = source.sync?.operations ?? [];
+        if (operationId && operations.includes(operationId)) return [];
+        if (
+          source.sync?.ai &&
+          (action === "sync" || action === "resume") &&
+          confirmCharges === false
+        )
+          throw new WorkspaceError(409, "CONTEXT_CONSENT_REQUIRED");
         if (action === "disconnect") {
           const saved = rows.filter((s) => s !== source);
           await discardSource(tx, source);
@@ -187,12 +343,23 @@ export function businessContext(
         const paused = action === "pause";
         const until = source.sync?.retryUntil;
         const waiting = until !== undefined && until > Date.now();
-        if (action === "sync" && (waiting || source.status === "syncing"))
+        const sync = {
+          ...source.sync,
+          operations: operationId
+            ? [...operations.slice(-127), operationId]
+            : operations,
+          analysisRetry: action === "sync" || source.sync?.analysisRetry,
+        };
+        if (action === "sync" && (waiting || source.status === "syncing")) {
+          if (operationId)
+            await tx.update(sources).set({ sync }).where(eq(sources.id, id));
           return [];
+        }
         await tx
           .update(sources)
           .set({
             status: paused ? "paused" : waiting ? "retry" : "syncing",
+            sync,
             generation: source.generation + 1,
             nextAt: paused ? null : waiting ? new Date(until) : new Date(),
             error: waiting ? source.error : null,
@@ -205,11 +372,12 @@ export function businessContext(
   };
 }
 
-type Job = ProviderScope & {
+export type ContextJob = ProviderScope & {
   actorId: string;
   sourceId: string;
   generation: number;
 };
+type Job = ContextJob;
 type Lease = {
   job: Job;
   connection: ContextConnection;
@@ -225,7 +393,7 @@ export async function dueContext(database: Database, sourceId?: string) {
     )
   ).rows;
 }
-function locked<T>(
+export function locked<T>(
   database: Database,
   job: Job,
   run: (tx: Tx, scope: ProviderScope, source: SourceRow) => Promise<T>,
@@ -298,7 +466,11 @@ export async function signalContext(
         await tx
           .update(sources)
           .set({
-            sync: { ...s.sync, receipts: [...previous.slice(-127), receipt] },
+            sync: {
+              ...s.sync,
+              checkpoint: undefined,
+              receipts: [...previous.slice(-127), receipt],
+            },
             generation: s.generation + 1,
             nextAt: waiting ? s.nextAt : now,
             cursor: null,
@@ -406,11 +578,13 @@ export async function finishContext(
         : "Access lost. Reconnect to check this location."
       : withhold
         ? "A branch could not be verified. Content is hidden until access is confirmed."
-        : partial
-          ? "The read was incomplete. Keeping the last complete version."
-          : stale
-            ? "An older copy was ignored."
-            : "The provider was unavailable. A retry is scheduled.";
+        : result.quota
+          ? "The provider reached a quota or rate limit. The next sync will retry automatically."
+          : partial
+            ? "The read was incomplete. Keeping the last complete version."
+            : stale
+              ? "An older copy was ignored."
+              : "The provider was unavailable. A retry is scheduled.";
     await tx
       .update(sources)
       .set({
@@ -420,8 +594,15 @@ export async function finishContext(
         cursor,
         sync: {
           ...s.sync,
+          requests: (s.sync?.requests ?? 0) + (result.requests ?? 0),
+          analysis:
+            (denied || withhold) && s.sync?.analysis
+              ? { ...s.sync.analysis, results: {} }
+              : s.sync?.analysis,
+          ai: denied ? undefined : s.sync?.ai,
+          checkpoint: denied || withhold ? undefined : s.sync?.checkpoint,
           issues: partial ? result.issues : undefined,
-          retryUntil: requested ? nextAt?.getTime() : undefined,
+          retryUntil: requested || result.quota ? nextAt?.getTime() : undefined,
           withhold: denied || withhold || s.sync?.withhold,
         },
         failures,
@@ -439,5 +620,6 @@ export async function finishContext(
         await localContext(tx, scope),
       );
     }
+    if (denied || withhold) await recheckContextArticles(tx, scope);
   });
 }

@@ -234,13 +234,16 @@ test("passages suppress credentials and preserve ordinary multilingual copy", ()
 test("temporary provider errors and rate limits cannot retire a selection", () => {
   expect(contextReadFailure(403, "userRateLimitExceeded", "13")).toEqual({
     status: "retry",
+    quota: true,
     retryAfter: 13,
   });
   expect(contextReadFailure(429, "", "2")).toEqual({
     status: "retry",
+    quota: true,
     retryAfter: 2,
   });
   expect(contextReadFailure(200, "ratelimited", null)).toEqual({
+    quota: true,
     status: "retry",
   });
   expect(contextReadFailure(503, "", "n/a")).toEqual({ status: "retry" });

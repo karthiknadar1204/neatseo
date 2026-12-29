@@ -1,7 +1,9 @@
 import type { Inngest } from "inngest";
 import { resourceId } from "@repo/contracts";
 import {
+  analyzeContext,
   claimContext,
+  contextPages,
   dueContext,
   finishContext,
   type Database,
@@ -39,8 +41,8 @@ export function contextWorkflows(
     },
     async ({ step, event }) => {
       const id = resourceId.parse(event.data.sourceId);
-      await step.run("read-selected-location", async () => {
-        if (!key) return;
+      if (!key) return;
+      const committed = await step.run("read-selected-location", async () => {
         const [job] = await dueContext(database, id);
         if (!job) return;
         const lease = await claimContext(database, job, key);
@@ -54,13 +56,22 @@ export function contextWorkflows(
           accountId,
           {
             drive: lease.connection.drive,
+            pages: contextPages(database, lease.job, key),
             cursor: lease.cursor,
             descendants: lease.descendants,
           },
         );
         await finishContext(database, lease, result, key);
-        return { status: result.status };
+        if (result.status === "ok")
+          return { ...lease.job, generation: lease.job.generation + 1 };
       });
+      if (!committed) return;
+      for (let batch = 1; ; batch++) {
+        const result = await step.run("extract-passages-" + batch, () =>
+          analyzeContext(database, committed, key),
+        );
+        if (!result.more) break;
+      }
     },
   );
   return {

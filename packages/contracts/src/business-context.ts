@@ -129,11 +129,13 @@ export type ContextRead =
       descendants?: boolean;
       issues?: string[];
       withhold?: boolean;
+      quota?: boolean;
       retryAfter?: number;
       cursor: string | null;
     }
   | {
       status: "denied" | "missing" | "retry" | "invalid";
+      quota?: boolean;
       retryAfter?: number;
       requests?: number;
     };

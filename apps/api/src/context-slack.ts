@@ -383,6 +383,7 @@ export async function readSlack(
     const oversized = cursor && Buffer.byteLength(cursor) > 1024 * 1024;
     return {
       ...partial,
+      quota: error.result.quota,
       retryAfter: error.result.retryAfter,
       cursor: oversized ? null : cursor,
       issues: [

@@ -4,6 +4,7 @@ import { item } from "./text";
 
 const optionalDetail = z.nullable(item(160));
 export const contextClaim = z.strictObject({
+  equivalentTo: z.optional(z.nullable(item(64))),
   quote: item(4000),
   subject: item(160),
   property: item(160),
@@ -17,17 +18,26 @@ export const contextClaim = z.strictObject({
   language: optionalDetail,
   effectiveFrom: z.nullable(z.iso.date()),
   effectiveUntil: z.nullable(z.iso.date()),
-  stage: z.nullable(z.enum(["proposal", "plan", "beta", "release", "discussion"])),
+  stage: z.nullable(
+    z.enum(["proposal", "plan", "beta", "release", "discussion"]),
+  ),
   uncertain: z.boolean(),
   negated: z.boolean(),
   replaces: z.boolean(),
 });
-export type ContextClaim = z.infer<typeof contextClaim>;
+export type ContextClaim = Omit<
+  z.infer<typeof contextClaim>,
+  "equivalentTo"
+> & { canonicalValue?: string };
 export const contextExtraction = z.strictObject({
-  passages: z.array(z.strictObject({
-    id: item(64),
-    claims: z.array(contextClaim).check(z.maxLength(16)),
-  })).check(z.maxLength(32)),
+  passages: z
+    .array(
+      z.strictObject({
+        id: item(64),
+        claims: z.array(contextClaim).check(z.maxLength(16)),
+      }),
+    )
+    .check(z.maxLength(32)),
 });
 
 export type ContextReceipt = ModelRoute & {
@@ -36,6 +46,7 @@ export type ContextReceipt = ModelRoute & {
   status: "running" | "complete" | "partial" | "unresolved" | "failed";
   rules: string;
   count: number;
+  inputs: string[];
   responseId: string | null;
   costMicros: number | null;
   reason?: string;

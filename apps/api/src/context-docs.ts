@@ -54,7 +54,12 @@ const run = z.object({
     z.object({
       ...noSuggestions,
       content: z.string(),
-      textStyle: z.optional(z.object({ link: z.optional(link) })),
+      textStyle: z.optional(
+        z.object({
+          link: z.optional(link),
+          locale: z.optional(z.object({ language: z.optional(id) })),
+        }),
+      ),
     }),
   ),
   person: z.optional(
@@ -132,6 +137,7 @@ function destination(scope: Selection, value: z.infer<typeof link>) {
 function paragraphText(scope: Selection, p: z.infer<typeof paragraph>) {
   const links: { text: string; url: string }[] = [];
   let text = "";
+  const languages = new Set<string>();
   for (const item of p.elements) {
     const rich = item.richLink?.richLinkProperties;
     const person = item.person?.personProperties;
@@ -155,12 +161,18 @@ function paragraphText(scope: Selection, p: z.infer<typeof paragraph>) {
       }
       throw new Error("Unknown paragraph element");
     }
+    const locale = item.textRun?.textStyle?.locale?.language;
+    if (locale) languages.add(locale);
     text += content;
     const target = item.textRun?.textStyle?.link ?? (rich && { url: rich.uri });
     const url = target && destination(scope, target);
     if (url && content.trim()) links.push({ text: content.trim(), url });
   }
-  return { text: text.trim(), links };
+  return {
+    text: text.trim(),
+    links,
+    language: languages.size === 1 ? [...languages][0] : undefined,
+  };
 }
 
 function readSection(
@@ -178,7 +190,7 @@ function readSection(
     if (block.sectionBreak) continue;
     const p = block.paragraph;
     if (p) {
-      const { text, links } = paragraphText(scope, p);
+      const { text, links, language } = paragraphText(scope, p);
       if (!text) continue;
       const style = p.paragraphStyle?.namedStyleType;
       const level = Number(/^HEADING_(\d+)$/.exec(style ?? "")?.[1]);
@@ -197,6 +209,7 @@ function readSection(
         location,
         url: headings.at(-1)?.anchor ?? anchor,
         text,
+        ...(language && { language }),
         headingPath: [...path, ...headings.map((h) => h.title)],
         structure: level
           ? "Heading " + level

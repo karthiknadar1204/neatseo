@@ -211,6 +211,8 @@ test("Retrying a rate-limited read retains progress only for its selected accoun
   expect(() =>
     checkedContextPayload(429, { ok: false, error: "ratelimited" }, "75"),
   ).toThrow(
-    expect.objectContaining({ result: { status: "retry", retryAfter: 75 } }),
+    expect.objectContaining({
+      result: { status: "retry", quota: true, retryAfter: 75 },
+    }),
   );
 });
