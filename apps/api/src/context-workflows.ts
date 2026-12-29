@@ -52,8 +52,13 @@ export function contextWorkflows(
           lease.url,
           userId,
           accountId,
+          {
+            drive: lease.connection.drive,
+            cursor: lease.cursor,
+            descendants: lease.descendants,
+          },
         );
-        await finishContext(database, lease, result);
+        await finishContext(database, lease, result, key);
         return { status: result.status };
       });
     },

@@ -1,3 +1,4 @@
+import { contextWebhooks } from "./context-webhooks";
 import { setupRoutes } from "./setup-routes";
 import { setupGithub, type SetupGithub } from "./setup-github";
 import {
@@ -138,6 +139,10 @@ export function authRoutes(
   routes.route(
     "/api/v1/qualification",
     qualificationRoutes(auth.options.secret, auth.options.baseURL),
+  );
+  routes.route(
+    "/api/context-webhooks",
+    contextWebhooks(database, process.env, workflows),
   );
   routes.use("/api/v1/*", protect);
   routes.route("/api/v1", github.routes);

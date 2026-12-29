@@ -4,6 +4,7 @@ import {
   checkedContextPayload,
   contextLocation,
   readContextLocation,
+  type ReadOptions,
 } from "./context-readers";
 
 type Env = Record<string, string | undefined>;
@@ -26,6 +27,13 @@ const config = {
   },
 };
 const identifier = /^[\w-]{1,200}$/;
+const driveKey = "COMPOSIO_GOOGLE_DRIVE_AUTH_CONFIG_ID";
+export function hasDrive(env: Env) {
+  return (
+    identifier.test(env[driveKey]?.trim() ?? "") &&
+    env[driveKey] !== env[config["google-docs"].key]
+  );
+}
 const unavailable = () => new Error("Context connection unavailable");
 
 export function contextProviders(env: Env): ContextProvider[] {
@@ -50,6 +58,7 @@ function sdk(env: Env) {
 export function contextScopesAllowed(
   provider: ContextProvider,
   credentials: Record<string, unknown> | undefined,
+  drive?: boolean,
 ) {
   const scopes = [credentials?.scopes, credentials?.user_scopes]
     .flat()
@@ -69,10 +78,17 @@ export function contextScopesAllowed(
     scope.replace(/^https:\/\/www\.googleapis\.com\/auth\//, ""),
   );
   return (
+    google.includes("drive.metadata.readonly") === !!drive &&
     google.includes("documents.readonly") &&
     (google.includes("userinfo.email") || google.includes("email")) &&
     google.every((s) =>
-      ["documents.readonly", "userinfo.email", "email", "openid"].includes(s),
+      [
+        "documents.readonly",
+        "drive.metadata.readonly",
+        "userinfo.email",
+        "email",
+        "openid",
+      ].includes(s),
     )
   );
 }
@@ -82,8 +98,10 @@ async function authorizedConfig(
   env: Env,
   provider: ContextProvider,
   signal: AbortSignal,
+  drive?: boolean,
 ) {
-  const id = env[config[provider].key]?.trim();
+  if (drive && (provider !== "google-docs" || !hasDrive(env))) return null;
+  const id = env[drive ? driveKey : config[provider].key]?.trim();
   if (!id || !identifier.test(id)) return null;
   const auth = await client.authConfigs.get(id, { signal });
   if (
@@ -92,7 +110,7 @@ async function authorizedConfig(
     auth.authScheme !== "OAUTH2" ||
     (provider === "notion" && auth.isComposioManaged !== false) ||
     auth.toolkit.slug.toLowerCase() !== config[provider].toolkit ||
-    !contextScopesAllowed(provider, auth.credentials)
+    !contextScopesAllowed(provider, auth.credentials, drive)
   )
     return null;
   return id;
@@ -103,6 +121,7 @@ export async function startContextConnection(
   provider: ContextProvider,
   userId: string,
   callbackUrl: string,
+  drive?: boolean,
 ): Promise<{ url: string; accountId: string }> {
   try {
     const callback = URL.parse(callbackUrl);
@@ -121,7 +140,7 @@ export async function startContextConnection(
       throw unavailable();
     const signal = AbortSignal.timeout(15_000);
     const client = sdk(env);
-    const id = await authorizedConfig(client, env, provider, signal);
+    const id = await authorizedConfig(client, env, provider, signal, drive);
     if (!id) throw unavailable();
     const request = await client.connectedAccounts.link(
       userId,
@@ -169,6 +188,7 @@ async function active(
   userId: string,
   accountId: string,
   signal: AbortSignal,
+  drive?: boolean,
 ) {
   const item = await ownedAccount(client, userId, accountId, signal);
   if (
@@ -181,7 +201,7 @@ async function active(
     return false;
   return (
     item.authConfig.id ===
-    (await authorizedConfig(client, env, provider, signal))
+    (await authorizedConfig(client, env, provider, signal, drive))
   );
 }
 
@@ -190,6 +210,7 @@ export async function connectionActive(
   provider: ContextProvider,
   userId: string,
   accountId: string,
+  drive?: boolean,
 ): Promise<boolean> {
   try {
     return await active(
@@ -199,6 +220,7 @@ export async function connectionActive(
       userId,
       accountId,
       AbortSignal.timeout(15_000),
+      drive,
     );
   } catch {
     return false;
@@ -219,7 +241,9 @@ export async function disconnectContext(
       !providers.some(
         (p) =>
           item.toolkit.slug.toLowerCase() === config[p].toolkit &&
-          env[config[p].key]?.trim() === item.authConfig.id,
+          (env[config[p].key]?.trim() === item.authConfig.id ||
+            (p === "google-docs" &&
+              env[driveKey]?.trim() === item.authConfig.id)),
       )
     )
       throw unavailable();
@@ -238,58 +262,94 @@ export async function readContext(
   url: string,
   userId: string,
   accountId: string,
+  options?: ReadOptions,
 ): Promise<ContextRead> {
   const location = contextLocation(provider, url);
   if (!location || !userId.trim() || !identifier.test(accountId))
     return { status: "invalid" };
   try {
     const client = sdk(env);
-    const signal = AbortSignal.timeout(25_000);
-    if (!(await active(client, env, provider, userId, accountId, signal)))
+    const signal = AbortSignal.timeout(95_000);
+    if (
+      !(await active(
+        client,
+        env,
+        provider,
+        userId,
+        accountId,
+        signal,
+        options?.drive,
+      ))
+    )
       return { status: "denied" };
-    return await readContextLocation(location, async (endpoint) => {
-      const target = new URL(endpoint);
-      if (
-        target.protocol !== "https:" ||
-        !config[provider].hosts.includes(target.host)
-      )
-        throw unavailable();
-      const parameters = Array.from(target.searchParams, ([name, value]) => ({
-        in: "query" as const,
-        name,
-        value,
-      }));
-      const result = await client.tools.proxyExecute(
-        {
-          connectedAccountId: accountId,
-          userId,
-          endpoint: target.origin + target.pathname,
-          method:
-            endpoint === "https://slack.com/api/auth.test" ? "POST" : "GET",
-          parameters:
-            provider === "notion"
-              ? [
-                  ...parameters,
-                  { in: "header", name: "Notion-Version", value: "2025-09-03" },
-                ]
-              : parameters,
-        },
-        { signal },
-      );
-      if (
-        (result.status === 404 || result.status === 410) &&
-        ["/v1/userinfo", "/v1/users/me", "/api/auth.test"].includes(
-          target.pathname,
+    return await readContextLocation(
+      location,
+      async (endpoint, body) => {
+        const target = new URL(endpoint);
+        const googleDrive =
+          provider === "google-docs" &&
+          options?.drive &&
+          target.host === "www.googleapis.com" &&
+          (target.pathname === "/drive/v3/changes" ||
+            target.pathname === "/drive/v3/changes/startPageToken" ||
+            (location.provider === "google-docs" &&
+              target.pathname === "/drive/v3/files/" + location.id));
+        const query =
+          provider === "notion" &&
+          /^\/v1\/data_sources\/[a-fA-F0-9-]+\/query$/.test(target.pathname);
+        if (
+          target.protocol !== "https:" ||
+          target.username ||
+          target.password ||
+          (body && !query) ||
+          (!googleDrive && !config[provider].hosts.includes(target.host))
         )
-      )
-        throw unavailable();
-      const headers = new Headers(result.headers);
-      return checkedContextPayload(
-        result.status,
-        result.data,
-        headers.get("retry-after"),
-      );
-    });
+          throw unavailable();
+        const parameters = Array.from(target.searchParams, ([name, value]) => ({
+          in: "query" as const,
+          name,
+          value,
+        }));
+        const result = await client.tools.proxyExecute(
+          {
+            connectedAccountId: accountId,
+            userId,
+            endpoint: target.origin + target.pathname,
+            method:
+              endpoint === "https://slack.com/api/auth.test" || query
+                ? "POST"
+                : "GET",
+            body,
+            parameters:
+              provider === "notion"
+                ? [
+                    ...parameters,
+                    {
+                      in: "header",
+                      name: "Notion-Version",
+                      value: "2025-09-03",
+                    },
+                  ]
+                : parameters,
+          },
+          { signal },
+        );
+        if (
+          (result.status === 404 || result.status === 410) &&
+          ["/v1/userinfo", "/v1/users/me", "/api/auth.test"].includes(
+            target.pathname,
+          )
+        )
+          throw unavailable();
+        const headers = new Headers(result.headers);
+        return checkedContextPayload(
+          result.status,
+          result.data,
+          headers.get("retry-after"),
+        );
+      },
+      options ?? {},
+    );
   } catch {
     return { status: "retry" };
   }

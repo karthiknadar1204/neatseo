@@ -6,6 +6,11 @@ const server = Bun.serve({
   fetch(request, server) {
     if (
       request.method === "POST" &&
+      /\/business-context(?:\/preview)?$/.test(new URL(request.url).pathname)
+    )
+      server.timeout(request, 115);
+    if (
+      request.method === "POST" &&
       new URL(request.url).pathname === "/api/inngest"
     )
       server.timeout(request, 0);

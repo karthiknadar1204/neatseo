@@ -18,6 +18,7 @@ import { id, json } from "./validation";
 import {
   connectionActive,
   contextProviders,
+  hasDrive,
   disconnectContext,
   readContext,
   startContextConnection,
@@ -63,7 +64,11 @@ function equal(a: string, b: string) {
   return x.length === y.length && timingSafeEqual(x, y);
 }
 function list(data: BusinessContext, attempt: Attempt | undefined) {
-  if (data.canConnect) data.providers = contextProviders(process.env);
+  if (data.canConnect) {
+    data.providers = contextProviders(process.env);
+    data.driveAvailable = hasDrive(process.env);
+    data.drive = attempt?.drive;
+  }
   if (data.canConnect && attempt?.ready) data.pending = attempt.provider;
   if (data.canConnect && attempt && !attempt.ready)
     data.authorizing = attempt.provider;
@@ -78,7 +83,21 @@ function release(connections: ContextConnection[]) {
     ),
   );
 }
-async function read(attempt: Attempt, urls: string[]) {
+function previewProof(
+  binding: string,
+  attempt: Attempt,
+  url: string,
+  result: Extract<ContextRead, { passages: unknown }>,
+) {
+  return sign(binding, [attempt.state, url, { ...result, cursor: null }]);
+}
+async function read(
+  attempt: Attempt,
+  urls: string[],
+  descendants: boolean | undefined,
+) {
+  if (descendants && attempt.provider !== "notion")
+    throw new WorkspaceError(400, "INVALID_INPUT");
   const unique = [...new Set(urls)];
   const load = async (url: string) => {
     const result = await readContext(
@@ -87,6 +106,7 @@ async function read(attempt: Attempt, urls: string[]) {
       url,
       attempt.userId,
       attempt.accountId,
+      { drive: attempt.drive, descendants },
     );
     return { url, result };
   };
@@ -140,44 +160,53 @@ export function contextRoutes(
   api.get("/", async (c) =>
     c.json(list(await c.var.store.get(), c.var.attempt)),
   );
-  api.post("/authorize/:provider", json(z.strictObject({})), async (c) => {
-    const { store, attempt, binding, cookieName } = c.var;
-    await store.authorize();
-    const provider = contextProvider.safeParse(c.req.param("provider")).data;
-    if (!provider) return c.json({ code: "INVALID_INPUT" }, 400);
-    if (!contextProviders(process.env).includes(provider)) unavailable();
-    if (attempt?.ready) throw new WorkspaceError(409, "CONTEXT_CHANGED");
-    const state = randomUUID(),
-      userId = randomUUID();
-    const callback = new URL(
-      c.req.path.replace(/\/authorize\/[^/]+$/, "/callback"),
-      origin,
-    );
-    callback.searchParams.set("state", state);
-    const { url, accountId } = await startContextConnection(
-      process.env,
-      provider,
-      userId,
-      callback.href,
-    ).catch(unavailable);
-    const next: Attempt = {
-      provider,
-      userId,
-      accountId,
-      state,
-      ready: false,
-      expires: Date.now() + lifetime * 1000,
-    };
-    await setSignedCookie(
-      c,
-      cookieName,
-      Buffer.from(JSON.stringify(next)).toString("base64url"),
-      binding,
-      { ...cookie, maxAge: lifetime },
-    );
-    if (attempt) await release([attempt]);
-    return c.json({ url });
-  });
+  api.post(
+    "/authorize/:provider",
+    json(z.strictObject({ drive: z.optional(z.boolean()) })),
+    async (c) => {
+      const { store, attempt, binding, cookieName } = c.var;
+      await store.authorize();
+      const provider = contextProvider.safeParse(c.req.param("provider")).data;
+      if (!provider) return c.json({ code: "INVALID_INPUT" }, 400);
+      const { drive } = c.req.valid("json");
+      if (drive && (provider !== "google-docs" || !hasDrive(process.env)))
+        unavailable();
+      if (!contextProviders(process.env).includes(provider)) unavailable();
+      if (attempt?.ready) throw new WorkspaceError(409, "CONTEXT_CHANGED");
+      const state = randomUUID(),
+        userId = randomUUID();
+      const callback = new URL(
+        c.req.path.replace(/\/authorize\/[^/]+$/, "/callback"),
+        origin,
+      );
+      callback.searchParams.set("state", state);
+      const { url, accountId } = await startContextConnection(
+        process.env,
+        provider,
+        userId,
+        callback.href,
+        drive,
+      ).catch(unavailable);
+      const next: Attempt = {
+        provider,
+        drive,
+        userId,
+        accountId,
+        state,
+        ready: false,
+        expires: Date.now() + lifetime * 1000,
+      };
+      await setSignedCookie(
+        c,
+        cookieName,
+        Buffer.from(JSON.stringify(next)).toString("base64url"),
+        binding,
+        { ...cookie, maxAge: lifetime },
+      );
+      if (attempt) await release([attempt]);
+      return c.json({ url });
+    },
+  );
   api.get("/callback", async (c) => {
     c.header("Referrer-Policy", "no-referrer");
     const { attempt, store, binding, workspaceId, projectId, cookieName } =
@@ -207,6 +236,7 @@ export function contextRoutes(
       provider,
       userId,
       accountId,
+      attempt.drive,
     );
     if (!active) {
       deleteCookie(c, cookieName, cookie);
@@ -228,24 +258,32 @@ export function contextRoutes(
     return c.redirect(back.href + "&connect=" + provider, 303);
   });
   api.post("/preview", json(contextPreviewRequest), async (c) => {
-    const { provider, urls } = c.req.valid("json");
+    const { provider, urls, descendants } = c.req.valid("json");
     await c.var.store.authorize();
     const attempt = pending(c.var, provider);
-    const results = await read(attempt, urls);
+    const results = await read(attempt, urls, descendants);
     const items = results.map(
       ({ url, result }): ContextPreview["items"][number] => {
-        if (result.status !== "ok") return { url, status: result.status };
+        if (result.status !== "ok")
+          return {
+            url,
+            status: result.status,
+            retryAfter: result.retryAfter,
+            issues: "issues" in result ? result.issues : undefined,
+          };
         return {
           url,
           status: "ok",
           account: result.account,
           title: result.title,
+          count: result.passages.length,
+          feedback: result.passages.filter((p) => p.kind === "feedback").length,
           sample: result.passages
             .slice(0, 3)
             .map((p) => p.text)
             .join("\n")
             .slice(0, 500),
-          proof: sign(c.var.binding, [attempt.state, url, result]),
+          proof: previewProof(c.var.binding, attempt, url, result),
         };
       },
     );
@@ -272,6 +310,7 @@ export function contextRoutes(
       const results = await read(
         selection,
         command.items.map((i) => i.url),
+        command.descendants,
       );
       const saved: Extract<ContextRead, { status: "ok" | "partial" }>[] = [];
       for (const { url, result } of results) {
@@ -279,14 +318,18 @@ export function contextRoutes(
         if (
           result.status === "ok" &&
           expected &&
-          equal(sign(binding, [selection.state, url, result]), expected.proof)
+          equal(previewProof(binding, selection, url, result), expected.proof)
         )
           saved.push(result);
       }
       if (!saved.length) throw new WorkspaceError(409, "CONTEXT_CHANGED");
       const { userId, accountId } = selection;
       await release(
-        await store.connect(command.provider, { userId, accountId }, saved),
+        await store.connect(
+          command.provider,
+          { userId, accountId, drive: selection.drive },
+          saved,
+        ),
       );
       deleteCookie(c, cookieName, cookie);
       const data = list(await store.get(), undefined);

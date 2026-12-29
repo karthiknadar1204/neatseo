@@ -126,6 +126,16 @@ test("canonical selections can be checked again without sharing query strings or
   const root = "https://acme.slack.com/archives/CAB0123/p1701234567654321";
   const selections = [
     [
+      "slack",
+      "https://acme.slack.com/archives/C123456/",
+      "https://acme.slack.com/archives/C123456",
+    ],
+    [
+      "slack",
+      "https://app.slack.com/client/T1234/C123456",
+      "https://app.slack.com/client/T1234/C123456",
+    ],
+    [
       "google-docs",
       "https://docs.google.com/document/u/2/d/1abCD_ef0123-xx/edit?usp=sharing#heading=h.chapter",
       doc,
@@ -178,7 +188,7 @@ test("invalid hosts, credentials, channel scopes and unsupported Google files ne
       "slack",
       "https://acme.slack.com/archives/C123456/p1701234567654321?thread_ts=not-a-time",
     ],
-    ["slack", "https://acme.slack.com/archives/C123456"],
+    ["slack", "https://acme.slack.com/archives/C123456?thread_ts=123"],
     [
       "slack",
       "https://acme.slack.com.evil.invalid/archives/C123456/p1701234567654321",
