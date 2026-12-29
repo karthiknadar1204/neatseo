@@ -7,6 +7,7 @@ import {
   type TraceItem,
   type TraceSection,
 } from "@repo/contracts";
+import { repairBlocks, sectionBlocks } from "./editorial-judge-sections";
 import { literalFacts, passageJudgment } from "./article-evidence-facts";
 import {
   readJudgment,
@@ -115,7 +116,63 @@ function qualification(items: Fields[], answers: JudgmentAnswers | null) {
   });
 }
 
+function claimChoices(
+  state: Fields,
+  answers: JudgmentAnswers | null,
+): TraceSection[] {
+  const passages = list(state.passages);
+  const items: TraceItem[] = [];
+  for (const [key, label] of [
+    ["support", "Supporting passage"],
+    ["conflict", "Conflicting passage"],
+  ] as const) {
+    const choice = answers?.[key];
+    if (choice?.type !== "choice") continue;
+    const picked = passages.find((p) => p.id === choice.choice);
+    items.push({
+      label,
+      value:
+        choice.choice === "none"
+          ? "None selected"
+          : (field(picked?.quote) ?? "Passage unavailable"),
+      url: sourceUrl(picked?.url),
+      detail: "Confidence " + choice.confidence,
+    });
+  }
+  for (const [key, label] of [
+    ["contradiction", "Contradiction"],
+    ["reasoning", "Advice or reasoning"],
+    ["offer", "Offer mismatch"],
+  ] as const) {
+    const score = answers?.[key];
+    if (score?.type === "noul")
+      items.push({ label, value: String(score.noul) });
+  }
+  if (!items.length)
+    items.push({ label: "No decision recorded", status: "unknown" });
+  return [{ kind: "output", title: "Evidence check", items }];
+}
+
 function judgments(state: Fields, attempt: ModelAttempt): TraceSection[] {
+  if (field(state.claim)) return claimChoices(state, attempt.answers);
+  if (Array.isArray(state.sentences) && state.sentences.length) {
+    const items = state.sentences.map((sentence, index): TraceItem => {
+      const score = attempt.answers?.["claim_" + index];
+      const label = field(sentence) ?? "Sentence " + (index + 1);
+      if (score?.type !== "noul")
+        return { label, value: "No decision recorded", status: "unknown" };
+      return {
+        label,
+        value:
+          score.noul >= 0.5
+            ? "Selected for fact-checking"
+            : "No fact check selected",
+        detail: "Factual claim score " + score.noul,
+      };
+    });
+    return [{ kind: "output", title: "Sentence selection", items }];
+  }
+
   const candidates = list(state.candidates);
   if (candidates.length)
     return [
@@ -164,6 +221,36 @@ function judgments(state: Fields, attempt: ModelAttempt): TraceSection[] {
   return items.length ? [{ kind: "output", title: "Judgments", items }] : [];
 }
 
+function visualSummary(text: string, step: string): TraceSection[] {
+  const items: TraceItem[] = [];
+  if (step === "figures") {
+    for (const block of text.split(/^===[ \t]+FIGURE[ \t]*\r?$/gm).slice(1)) {
+      const metadata = block.split(/<svg\b/i)[0]!;
+      const alt = metadata.match(/^ALT:[ \t]*([^<>\r\n]+)$/im)?.[1];
+      const section = metadata.match(/^SECTION:[ \t]*(\d+)$/im)?.[1];
+      if (alt)
+        items.push({
+          label: field(alt)!,
+          value: section ? "Section " + section : undefined,
+        });
+    }
+  } else if (step === "cover") {
+    const title = text.match(/<title\b[^<>]*>([^<>{}]{1,300})<\/title>/i)?.[1];
+    items.push({
+      label: "Cover illustration",
+      value: title?.replaceAll("&amp;", "&"),
+    });
+  } else items.push({ label: "Cover scene description generated" });
+  if (!items.length)
+    items.push({
+      label:
+        text.trim() === "NONE"
+          ? "No figure proposed"
+          : "No figure description recorded",
+    });
+  return [{ kind: "output", title: "Visual summary", items }];
+}
+
 function generated(
   state: Fields,
   attempt: ModelAttempt,
@@ -171,6 +258,35 @@ function generated(
 ): TraceSection[] {
   if (!attempt.text || attempt.failure) return [];
   if (step.endsWith("-extract")) return extraction(state, attempt);
+  if (["cover", "cover-scene", "figures"].includes(step))
+    return visualSummary(attempt.text, step);
+  if (step === "draft" || step === "draft-shorter") {
+    const markdown = attempt.text
+      .trim()
+      .replace(/^```(?:markdown|md)?[ \t]*\n([\s\S]+)\n```$/i, "$1");
+    const items = sectionBlocks(markdown).flatMap(({ heading, line }) => {
+      const label = field(heading || line.replace(/^# /, ""));
+      return label ? [{ label, value: heading ? "Section" : "Title" }] : [];
+    });
+    if (items.length)
+      return [{ kind: "output", title: "Draft outline", items }];
+  }
+  if (Array.isArray(state.targets)) {
+    const targets = list(state.targets);
+    const items = repairBlocks(attempt.text).flatMap((block) => {
+      const target = targets.find((t) =>
+        block.id ? t.id === block.id : t.heading === block.heading,
+      );
+      const label =
+        field(target?.heading) ||
+        (target?.id === "section_0" ? "Introduction" : null);
+      return label
+        ? [{ label, value: block.body.trim().length + " characters" }]
+        : [];
+    });
+    if (items.length)
+      return [{ kind: "output", title: "Proposed revisions", items }];
+  }
   if (step === "propose" || step === "widen") {
     const items =
       step === "propose"
@@ -230,10 +346,36 @@ export function modelSections(
   };
   add("Keyword", state.keyword);
   add("Intent", state.intent ?? state.searchIntent);
-  add("Market", site.market ?? state.country);
+  add("Market", site.market ?? state.market ?? state.country);
   add("Language", site.language ?? state.language);
   add("Site", site.name);
-  add("Article", object(state.plan) ? state.plan.title : null);
+  add(
+    "Article",
+    object(state.plan) ? state.plan.title : !state.url ? state.title : null,
+  );
+  add("Section", state.section);
+  add("Claim", state.claim);
+  if (field(state.claim))
+    items.push({
+      label: "Passages compared",
+      value: String(list(state.passages).length),
+    });
+  if (step === "propose" || step === "widen") {
+    if (Array.isArray(site.categories))
+      add("Categories", site.categories.map(field).filter(Boolean).join(", "));
+    if (Array.isArray(state.activeTopics))
+      add(
+        "Active topics",
+        state.activeTopics.map(field).filter(Boolean).join(", "),
+      );
+    add(
+      "Recent queries",
+      list(state.observed)
+        .map((row) => field(row.query))
+        .filter(Boolean)
+        .join(", "),
+    );
+  }
   const url = sourceUrl(source?.url ?? state.url);
   const title = field(source?.title ?? state.title);
   if (url) items.push({ label: title || "Source page", url, value: url });
