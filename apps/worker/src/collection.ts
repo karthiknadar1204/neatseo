@@ -6,7 +6,7 @@ import {
   records,
   type ObjectFields,
 } from "./answer-evidence";
-import { collectionTimeoutMs, overviewTimeoutMs } from "./timeouts";
+import { collectionTimeoutMs } from "./timeouts";
 import { markets, observation } from "./collection-evidence";
 import type { Completion, RequestSpec, Submission } from "./openai";
 
@@ -178,8 +178,18 @@ async function collect(
     if (!result || (id !== null && id !== result.id)) return uncertain;
     const status = result.task.status_code;
     if (
+      operation === "submit" &&
+      data.status_code === 20000 &&
+      data.cost === 0 &&
+      result.task.cost === 0 &&
+      count(status) &&
+      status >= 40000
+    )
+      return { state: "rejected", error: "DATAFORSEO_" + status };
+    if (
       operation === "submit" ||
-      (operation === "retrieve" && (status === 40601 || status === 40602))
+      (operation === "retrieve" &&
+        (status === 20100 || status === 40601 || status === 40602))
     ) {
       if (
         data.status_code !== 20000 ||
@@ -225,17 +235,16 @@ export async function submitCollection(
   if (!plan) return { state: "rejected", error: "UNSUPPORTED_PLAN" };
   if (!/^[^:\s]+:\S+$/.test(key))
     return { state: "rejected", error: "PROVIDER_UNAVAILABLE" };
-  const overview = input.route.id === "google-overview";
-  const deadline = overview ? overviewTimeoutMs : collectionTimeoutMs;
-  const signal = AbortSignal.timeout(deadline);
+  const signal = AbortSignal.timeout(collectionTimeoutMs);
+  if (input.route.id === "google-overview")
+    return collect(plan, key, "submit", null, signal);
   const started = performance.now();
   const live = await collect(plan, key, "live", null, signal);
-  if (live.state !== "final" || (!overview && input.route.id !== "google-mode"))
-    return live;
+  if (live.state !== "final" || input.route.id !== "google-mode") return live;
   const data = JSON.parse(live.raw);
   if (
     !retryableSearchFailure(data, data.tasks[0]) ||
-    performance.now() - started > deadline - (overview ? 10000 : deadline / 2)
+    performance.now() - started > collectionTimeoutMs / 2
   )
     return live;
   console.warn(
@@ -247,7 +256,6 @@ export async function submitCollection(
       code: data.tasks[0].status_code,
     }),
   );
-  if (overview) return collect(plan, key, "submit", null, signal);
   await Bun.sleep(2000);
   return collect(plan, key, "live", null, signal);
 }
