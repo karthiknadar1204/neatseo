@@ -112,7 +112,7 @@ test("Inngest resumes a killed worker on either side of provider acceptance and 
     baseUrl: runtime.baseUrl,
   });
   const workflows = createWorkflows(
-    database,
+    { jobs: database, interactive: database },
     vault,
     runtime.settings,
     ledgerStore.provider(),

@@ -1,10 +1,11 @@
 import { afterAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readDatabaseConfig } from "@repo/config";
-import { openDatabase, workflowProvider } from "@repo/db";
+import { openApiDatabases } from "../src/databases";
+import { workflowProvider } from "@repo/db";
 import { createWorkflows } from "../src/workflows";
 
-const api = openDatabase(readDatabaseConfig(process.env));
+const api = openApiDatabases(readDatabaseConfig(process.env));
 const vault = randomBytes(32).toString("base64");
 const revision = { BUILD_REVISION: randomUUID() };
 const dev = { ...revision, INNGEST_DEV: "1" };

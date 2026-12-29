@@ -31,9 +31,10 @@ import {
   workflowRunner,
   observeWorkflows,
   workflowRevision,
-  type Database,
   type WorkflowProvider,
 } from "@repo/db";
+
+import type { ApiDatabases } from "./databases";
 
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
@@ -65,7 +66,7 @@ function message(event: WorkflowEvent) {
   };
 }
 export function createWorkflows(
-  database: Database,
+  { jobs: database, interactive }: ApiDatabases,
   vault: string | undefined,
   env: Environment,
   provider: WorkflowProvider,
@@ -181,7 +182,7 @@ export function createWorkflows(
   });
   let lastPulse = 0;
   const health = async (): Promise<Health> => {
-    const active = await workflowRevision(database, revision);
+    const active = await workflowRevision(interactive, revision);
     if (config.isDev) {
       const url = new URL("/health", config.baseUrl ?? "http://127.0.0.1:8288");
       const res = await fetch(url, {

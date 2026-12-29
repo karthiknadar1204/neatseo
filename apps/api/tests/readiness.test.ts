@@ -1,3 +1,4 @@
+import { openApiDatabases } from "../src/databases";
 import { expect, test } from "bun:test";
 import { once } from "node:events";
 import { connect, createServer, type Socket } from "node:net";
@@ -229,3 +230,47 @@ test("setup session checks recover after a database interruption without signing
     await database.close();
   }
 }, 30000);
+
+test("workflow bursts leave room for concurrent readiness checks inside the API connection budget", async () => {
+  const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "4" });
+  const pools = openApiDatabases(config);
+  const gate = Promise.withResolvers<void>();
+  const busy = Promise.withResolvers<void>();
+  let started = 0;
+  const work = Array.from({ length: 14 }, () =>
+    pools.jobs.db.transaction(async (tx) => {
+      await tx.execute("select 1");
+      if (++started === 2) busy.resolve();
+      await gate.promise;
+    }),
+  );
+  try {
+    await busy.promise;
+    const app = createApp("under-load", pools.interactive);
+    const responses = await Promise.all([
+      app.request(readyPath),
+      app.request(readyPath),
+    ]);
+    expect(responses.map((response) => response.status)).toEqual([200, 200]);
+    expect(started).toBe(2);
+  } finally {
+    gate.resolve();
+    await Promise.all(work);
+    await pools.close();
+  }
+  expect(started).toBe(work.length);
+});
+test("a restricted connection budget shares a single pool and closes it once", async () => {
+  const pools = openApiDatabases(
+    readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "1" }),
+  );
+  try {
+    expect(pools.interactive).toBe(pools.jobs);
+    await Promise.all([
+      pools.interactive.observeBuild("shared"),
+      pools.jobs.observeBuild("shared"),
+    ]);
+  } finally {
+    await pools.close();
+  }
+});

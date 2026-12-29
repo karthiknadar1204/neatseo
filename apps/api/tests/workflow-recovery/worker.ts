@@ -9,7 +9,12 @@ if (!port || !table || !vault)
 const { config, sql } = localDatabase();
 const database = openDatabase(config);
 const provider = ledger(sql, table).provider(stopAfterAcceptance);
-const workflow = createWorkflows(database, vault, process.env, provider);
+const workflow = createWorkflows(
+  { jobs: database, interactive: database },
+  vault,
+  process.env,
+  provider,
+);
 
 Bun.serve({
   port: Number(port),

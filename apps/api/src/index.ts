@@ -8,7 +8,6 @@ import {
   dispatchAssessments,
   dispatchNotifications,
   readSlackConfig,
-  openDatabase,
   workflowProvider,
 } from "@repo/db";
 import { providerWebhooks } from "./provider-webhooks";
@@ -16,10 +15,12 @@ import { siteIngest } from "./site-event-routes";
 import { createApp } from "./app";
 import { dispatchMonitor } from "./dispatch";
 import { authRoutes } from "./auth-routes";
+import { openApiDatabases } from "./databases";
 import { createAuth } from "./auth";
 
 export const config = readApiConfig(process.env);
-export const database = openDatabase(config);
+export const databases = openApiDatabases(config);
+export const database = databases.interactive;
 export const auth = createAuth(readAuthConfig(process.env), database);
 const notifications = deliveryConfig(
   process.env,
@@ -29,14 +30,14 @@ const notifications = deliveryConfig(
 const slack = readSlackConfig(process.env);
 const dispatchers = [
   dispatchMonitor("assessments", () =>
-    dispatchAssessments(database, config.PROVIDER_VAULT_KEY),
+    dispatchAssessments(databases.jobs, config.PROVIDER_VAULT_KEY),
   ),
   dispatchMonitor("reports", () =>
-    dispatchNotifications(database, notifications),
+    dispatchNotifications(databases.jobs, notifications),
   ),
 ];
 export const workflows = createWorkflows(
-  database,
+  databases,
   config.PROVIDER_VAULT_KEY,
   process.env,
   workflowProvider,

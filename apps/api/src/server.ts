@@ -1,5 +1,5 @@
 import { warmContextEncoder } from "@repo/db";
-import app, { config, database } from "./index";
+import app, { config, databases } from "./index";
 
 void warmContextEncoder().catch(() =>
   console.warn(JSON.stringify({ event: "context_keyword_search_only" })),
@@ -33,7 +33,7 @@ console.log(
 
 async function stop() {
   await server.stop();
-  await database.close();
+  await databases.close();
   process.exit(0);
 }
 
