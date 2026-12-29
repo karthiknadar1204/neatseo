@@ -177,6 +177,7 @@ test("a second project requires confirmation and its own proof for the same host
   await expect(first.site.locator("code")).toContainText(["_neatseo." + host]);
   const dns = (await first.state()).domains[0].challenge;
   expect(dns.method).toBe("dns");
+  expect(dns.value).toMatch(/^neatseo-verification=[A-Za-z0-9_-]+$/);
   await button(first.site, "Check verification").click();
   await expect(first.site.getByRole("alert")).toContainText(
     /Monitoring is paused\. We could not (find the correct proof|reach the verification service)/,
@@ -192,6 +193,7 @@ test("a second project requires confirmation and its own proof for the same host
   );
   const file = (await first.state()).domains[0].challenge;
   expect(file.method).toBe("file");
+  expect(file.value).toMatch(/^neatseo-verification=[A-Za-z0-9_-]+$/);
   expect(file.value).not.toBe(dns.value);
   const bounds = await first.site.boundingBox();
   expect(bounds).not.toBeNull();
