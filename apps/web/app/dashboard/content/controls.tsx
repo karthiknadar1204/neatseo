@@ -5,13 +5,14 @@ import {
   type DiscoveryCommand,
   type Improvement,
   type ArticleCommand,
+  type PageTemplateCommand,
   type PublishingSettings,
   type ContentDashboard,
 } from "@repo/contracts";
 import { GitBranch } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useState } from "react";
+import { useState, type ReactNode } from "react";
 import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { DialogDescription } from "@/components/ui/dialog";
@@ -37,11 +38,13 @@ export function Confirm<
     | ContentCommand
     | DiscoveryCommand
     | ArticleCommand
+    | PageTemplateCommand
     | Pick<Improvement, "id" | "fingerprint">,
 >({
   title,
   detail,
   command,
+  children,
   submit,
   error,
   pending,
@@ -51,10 +54,12 @@ export function Confirm<
   title: string;
   detail: string;
   command: C;
+  children?: ReactNode;
 }) {
   return (
     <Modal title={title} pending={pending} close={close} confirmation>
       <DialogDescription>{detail}</DialogDescription>
+      {children}
       {error && <p role="alert">{error}</p>}
       <div className="flex justify-end gap-2">
         <Button variant="outline" disabled={pending} onClick={close}>

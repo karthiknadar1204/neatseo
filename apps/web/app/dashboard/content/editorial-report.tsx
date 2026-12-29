@@ -19,6 +19,12 @@ import { time } from "../providers/format";
 import { Choice } from "../search/keywords/market";
 import { Support } from "./article-reader";
 import { HistoryComparison } from "./revision-comparison";
+import {
+  readyForApproval,
+  StyleReview,
+  styleNames,
+} from "./templates/style-review";
+import { blockNames } from "./templates/labels";
 
 export type Decision = Exclude<EditorialCommand, { action: "edit" }>;
 const verdicts = {
@@ -41,6 +47,26 @@ const decisions = {
   discard: "Discarded",
   automatic: "Automatically approved",
 };
+
+const reviewLabels: Record<string, string> = {
+  template_outline: "Required sections",
+  template_link: "Required link",
+  ...styleNames,
+  unjudged: "Incomplete review",
+  ...Object.fromEntries(
+    Object.entries(blockNames).map(([key, name]) => ["template_" + key, name]),
+  ),
+};
+
+function findingName(key: string) {
+  return (
+    reviewLabels[key] ??
+    key
+      .replace(/([a-z])([A-Z])/g, "$1 $2")
+      .replace(/[_-]/g, " ")
+      .toLowerCase()
+  );
+}
 
 function Report({
   report,
@@ -154,7 +180,7 @@ function Report({
                     {issue.severity === "block" ? "Blocking" : "Warning"}
                   </Badge>
                   <span className="first-letter:uppercase">
-                    {issue.code.replace(/[_-]/g, " ").toLowerCase()}
+                    {findingName(issue.code)}
                   </span>
                   {issue.confidence != null && issue.confidence > 0 && (
                     <span>
@@ -200,10 +226,7 @@ function Report({
                 key={key}
               >
                 <dt className="text-muted-foreground first-letter:uppercase">
-                  {key
-                    .replace(/([a-z])([A-Z])/g, "$1 $2")
-                    .replace(/[_-]/g, " ")
-                    .toLowerCase()}
+                  {findingName(key)}
                 </dt>
                 <dd className="tabular-nums">{Number(value.toFixed(2))}</dd>
               </div>
@@ -393,6 +416,7 @@ export function Checks({
   const current = data.editorial?.revisions.at(-1);
   return (
     <div className="grid min-w-0 gap-6">
+      <StyleReview data={data} />
       {current?.report ? (
         <Report
           report={current.report}
@@ -417,7 +441,7 @@ export function Checks({
           </p>
         </div>
       )}
-      {confirm && data.review === "ready" && (
+      {confirm && readyForApproval(data) && (
         <Button
           variant="outline"
           className="justify-self-start"

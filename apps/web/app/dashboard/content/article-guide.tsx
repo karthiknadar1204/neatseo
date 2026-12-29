@@ -1,4 +1,4 @@
-import type { ArticleDetail } from "@repo/contracts";
+import { activityMessage, type ArticleDetail } from "@repo/contracts";
 import { ArrowRight, BookOpen, ClipboardCheck } from "lucide-react";
 import {
   Accordion,
@@ -8,6 +8,7 @@ import {
 } from "@/components/ui/accordion";
 import { Button } from "@/components/ui/button";
 import { amount } from "../search/performance";
+import { readyForApproval } from "./templates/style-review";
 
 export function ReviewGuide({
   article,
@@ -36,7 +37,7 @@ export function ReviewGuide({
   const unchecked = report?.claims.filter(
     (c) => c.verdict === "unjudged",
   ).length;
-  const ready = article.review === "ready" && !unchecked;
+  const ready = readyForApproval(article) && !unchecked;
   return (
     <div className="mb-5 flex min-w-0 flex-wrap items-center justify-between gap-3 border-b pb-5">
       <div className="grid min-w-0 flex-1 basis-48 gap-1">
@@ -56,7 +57,8 @@ export function ReviewGuide({
                 " Check the supporting evidence and verify the draft again before approval."
               : ready
                 ? "Read the article and check the evidence before approval."
-                : article.reason || "Verify this revision before approval.")}
+                : activityMessage(article.reason) ||
+                  "Verify this revision before approval.")}
         </p>
       </div>
       <Button

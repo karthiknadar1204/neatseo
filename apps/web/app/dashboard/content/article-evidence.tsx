@@ -177,6 +177,9 @@ function WritingGuide({
                   {example.title || example.url}
                 </Reference>
               </h3>
+              {example.reason && (
+                <p className="text-muted-foreground">{example.reason}</p>
+              )}
               <p className="whitespace-pre-wrap">{example.text}</p>
             </section>
           ))}

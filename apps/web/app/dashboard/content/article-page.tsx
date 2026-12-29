@@ -51,6 +51,8 @@ import { Draft, Evidence, Plan, Receipts } from "./article-reader";
 import { activityMessage } from "@repo/contracts";
 import { retryTime, stepTitle } from "@repo/contracts";
 import { ArticleActivity } from "./article-activity";
+import { ArticleTemplate } from "./templates/article-template";
+import { readyForApproval } from "./templates/style-review";
 import { Reference } from "./reference";
 import { ImprovementDetails } from "./improvement-plan";
 import { ArticleStatus, libraryKeys, useLibraryLink } from "./article-rows";
@@ -312,6 +314,7 @@ function Review({
   const { implementation } = data;
   const inProgress = building(implementation);
   const approved = data.review === "approved" && !data.superseded;
+  const ready = readyForApproval(data);
   const showPreview = approved || !!implementation || !!data.publication;
   const verifying = data.stage === "verify";
   const parkedReview =
@@ -432,6 +435,14 @@ function Review({
             className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground"
           >
             <ArticleStatus article={data} />
+            {editable && (
+              <ArticleTemplate
+                article={data}
+                base={base}
+                path={path.replace(/\/articles$/, "/templates")}
+                reload={reload}
+              />
+            )}
             {data.improvement && <ImprovementDetails item={data.improvement} />}
             {!published && implementation && tab !== "preview" && (
               <Button
@@ -693,10 +704,10 @@ function Review({
                   <PanelsTopLeft /> Build preview
                 </Button>
               )}
-              {!approved && (data.review !== "ready" || tab === "review") && (
+              {!approved && (!ready || tab === "review") && (
                 <Button
                   size="sm"
-                  variant={data.review === "ready" ? "outline" : "default"}
+                  variant={ready ? "outline" : "default"}
                   onClick={() =>
                     confirm({
                       action: "verify",
@@ -706,10 +717,10 @@ function Review({
                   }
                 >
                   <ClipboardCheck />
-                  {data.review === "ready" ? "Recheck" : "Verify draft"}
+                  {ready ? "Recheck" : "Verify draft"}
                 </Button>
               )}
-              {data.review === "ready" && (
+              {ready && (
                 <Button
                   size="sm"
                   onClick={() =>

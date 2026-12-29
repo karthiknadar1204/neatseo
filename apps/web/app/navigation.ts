@@ -185,6 +185,15 @@ export function destinations(
     ...(project
       ? [
           ...primary,
+          page(
+            "Templates",
+            FileText,
+            "/articles",
+            "voice audience outline style",
+            {
+              section: "templates",
+            },
+          ),
           page("Website activity", Activity, "/dashboard", "events history", {
             section: "activity",
           }),

@@ -36,7 +36,12 @@ import { useMutation } from "../mutation";
 import { ActivityFeed } from "./activity-feed";
 import { Choice } from "../search/keywords/market";
 import { amount } from "../search/performance";
-import { ArticleStart, WritingSettings, active } from "./article-controls";
+import {
+  ArticleStart,
+  CheckNext,
+  WritingSettings,
+  active,
+} from "./article-controls";
 import { PublishingMode } from "./publishing-mode";
 import { Overview } from "./overview";
 import { Calendar } from "./calendar";
@@ -47,6 +52,9 @@ import { updating } from "./publication-status";
 
 const Articles = dynamic(() => import("./articles").then((m) => m.Articles), {
   loading: () => <Placeholder shape="rows" label="Loading articles" />,
+});
+const Templates = dynamic(() => import("./templates"), {
+  loading: () => <Placeholder shape="rows" label="Loading templates" />,
 });
 const Improvements = dynamic(() => import("./improvements"), {
   loading: () => <Placeholder shape="rows" label="Loading improvements" />,
@@ -785,14 +793,7 @@ function Board({
           save={actions.submit}
         />
       )}
-      {panel === "check" && (
-        <Confirm
-          {...controls}
-          title="Check next idea"
-          command={{ action: "check" }}
-          detail="If the next idea qualifies, this check automatically researches search results and creates a draft. DataForSEO and AI charges may apply. Weekly limits and quiet days still apply."
-        />
-      )}
+      {panel === "check" && next && <CheckNext {...controls} item={next} />}
       {panel === "pause" && <PauseAutomation {...controls} />}
       {panel === "resume" && (
         <Confirm
@@ -857,6 +858,8 @@ export function Content({
   article,
   owner,
 }: Props & { article?: string; owner: boolean }) {
+  const pathname = usePathname();
+  const section = useSearchParams().get("section");
   if (article)
     return (
       <ArticlePage
@@ -868,6 +871,8 @@ export function Content({
         errors={errors}
       />
     );
+  if (pathname === "/articles" && section === "templates")
+    return <Templates path={path + "/templates"} base={base} />;
   return <ContentWorkspace path={path} base={base} project={project} />;
 }
 

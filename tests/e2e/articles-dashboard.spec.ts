@@ -333,3 +333,55 @@ test("50C · Mobile viewers can read existing website pages without duplicate li
     }
   });
 });
+
+test("59E · Preview an outline, reject conflicting guidance and keep the approved version on reload", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const { workspaceId, projectId } = project(user.id);
+    fixture("content-data", workspaceId, projectId, "empty");
+    await page.goto(
+      "/articles?" +
+        new URLSearchParams({ workspace: workspaceId, project: projectId }),
+    );
+    await page.getByRole("link", { name: "Templates", exact: true }).click();
+    const link = (name: string) =>
+      page.getByRole("link", { name, exact: true });
+    for (const name of ["Guide", "Comparison", "Audience page", "Landing page"])
+      await expect(link(name)).toBeVisible();
+    await link("Guide").click();
+    const tab = (name: string) =>
+      page.getByRole("tab", { name, exact: true }).click();
+    await tab("Structure");
+    const headings = page.getByRole("textbox", { name: "Required sections" });
+    const outline = "Choose your lesson\nCheck your schedule\nPractice at home";
+    await headings.fill(outline);
+    await page.getByRole("checkbox", { name: "Lock outline" }).check();
+    await expect(
+      page.getByText("Check your schedule", { exact: true }),
+    ).toBeVisible();
+    await tab("Rules");
+    const excluded = page.getByRole("textbox", { name: "Forbidden phrases" });
+    await excluded.fill("practice at home");
+    const approve = page.getByRole("button", {
+      name: "Approve template",
+      exact: true,
+    });
+    await expect(approve).toBeDisabled();
+    await excluded.fill("immediate mastery");
+    await approve.click();
+    await page
+      .getByRole("button", { name: "Approve version 1", exact: true })
+      .click();
+    await expect(page.getByText("Version 1", { exact: true })).toBeVisible();
+    await page.reload();
+    await page.setViewportSize({ width: 390, height: 844 });
+    await tab("Structure");
+    await expect(headings).toHaveValue(outline);
+    await expect(
+      page.getByRole("checkbox", { name: "Lock outline" }),
+    ).toBeChecked();
+    await fitsPhone(page);
+  });
+});

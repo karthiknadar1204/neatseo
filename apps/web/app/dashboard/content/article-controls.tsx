@@ -1,4 +1,4 @@
-import { pictureAccount } from "@repo/contracts";
+import { pageFormats, pictureAccount, type PageFormat } from "@repo/contracts";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type {
@@ -24,7 +24,8 @@ import {
 import { Label } from "@/components/ui/label";
 import { Modal } from "../modal";
 import { Choice } from "../search/keywords/market";
-import { Confirm } from "./controls";
+import { Confirm, type Controls } from "./controls";
+import { formatNames } from "./templates/labels";
 
 export type ArticleActions = {
   pending: boolean;
@@ -410,6 +411,52 @@ function Target({
 export function active(a: ArticleSummary) {
   return !["parked", "cancelled", "completed"].includes(a.status);
 }
+function FormatChoice({
+  format,
+  chooseFormat,
+}: {
+  format: PageFormat | "auto";
+  chooseFormat: (value: PageFormat | "auto") => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <span className="font-medium">Page format</span>
+      <Choice<PageFormat | "auto">
+        title="Page format"
+        value={format}
+        choose={chooseFormat}
+        options={[
+          { value: "auto", label: "Automatic" },
+          ...pageFormats.map((value) => ({ value, label: formatNames[value] })),
+        ]}
+      />
+    </div>
+  );
+}
+
+export function CheckNext({
+  item,
+  ...controls
+}: Controls & { item: ContentItem }) {
+  const [next] = useState(item);
+  const [format, chooseFormat] = useState<PageFormat | "auto">("auto");
+  return (
+    <Confirm
+      {...controls}
+      title="Check next idea"
+      command={
+        format === "auto"
+          ? { action: "check" }
+          : { action: "check", ideaId: next.id, format }
+      }
+      detail="If the next idea qualifies, this check automatically researches search results and creates a draft. DataForSEO and AI charges may apply. Weekly limits and quiet days still apply."
+    >
+      <p className="font-medium">{next.title}</p>
+      <FormatChoice format={format} chooseFormat={chooseFormat} />
+    </Confirm>
+  );
+}
+
 export function ArticleStart({
   item,
   dashboard,
@@ -423,6 +470,7 @@ export function ArticleStart({
   show: (id: string) => void;
 }) {
   const [url, setUrl] = useState<string | null>(null);
+  const [format, chooseFormat] = useState<PageFormat | "auto">("auto");
   const [confirm, ask] = useState(false);
   const { articles, pages, editable, settings } = dashboard;
   const last = articles.find((a) => a.ideaId === item.id);
@@ -493,6 +541,7 @@ export function ArticleStart({
                 Leave the page empty for a new article.
               </p>
             ))}
+          <FormatChoice format={format} chooseFormat={chooseFormat} />
           <Button
             disabled={pending || (edit && !choice)}
             onClick={() => ask(true)}
@@ -511,8 +560,12 @@ export function ArticleStart({
                 action: "start",
                 ideaId: item.id,
                 target: choice?.url ?? null,
+                ...(format !== "auto" && { format }),
               }}
               detail={[
+                format === "auto"
+                  ? "The writer will select a page format."
+                  : "Page format · " + formatNames[format] + ".",
                 "Research and drafting can use your DataForSEO and AI credits.",
                 hints[settings.mode],
                 dashboard.publishing?.mode === "merge"

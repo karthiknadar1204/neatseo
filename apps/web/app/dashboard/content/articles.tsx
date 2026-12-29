@@ -37,7 +37,7 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
-import { SectionNav } from "../section-nav";
+import { ArticleNav } from "./article-nav";
 import { amount, dateLabel } from "../search/performance";
 import { articleList, filters, orders, pageOf } from "./article-list-state";
 import { ArticleTable, Reviews } from "./article-rows";
@@ -353,21 +353,7 @@ export function Articles({
   return (
     <div className="@container grid min-w-0 gap-5">
       <div className="flex flex-wrap items-center justify-between gap-x-2 gap-y-1 border-b [&>nav]:border-b-0">
-        <SectionNav
-          label="Article views"
-          links={[
-            {
-              label: "Neatseo articles",
-              href: projectHref(base, "/articles"),
-              active: !pages,
-            },
-            {
-              label: "Website pages",
-              href: projectHref(base, "/articles", { section: "pages" }),
-              active: pages,
-            },
-          ]}
-        />
+        <ArticleNav base={base} />
         {data.editable && !pages && (
           <div className="flex items-center gap-1">
             <EditorialPreferences path={path} refresh={refresh} />
