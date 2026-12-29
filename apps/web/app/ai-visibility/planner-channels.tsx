@@ -1,15 +1,12 @@
-import { useEffect, useState } from "react";
+import { useEffect, useEffectEvent, useRef, useState } from "react";
 import Link from "next/link";
 import {
   canRunManualQuote,
   canRunQuote,
   checkSettings,
-  collectionEligible,
   projectHref,
   providerState,
-  quoteInput,
   spendQuote,
-  supportsTarget,
   type CheckSettings,
   type ProviderState,
   type QuestionSet,
@@ -30,12 +27,17 @@ import { observations, route, time, usd } from "../dashboard/providers/format";
 import { useMutation } from "../dashboard/mutation";
 import { Choice } from "./planner-fields";
 import { Recurring } from "./planner-schedules";
-
+import {
+  availableChannels,
+  planFor,
+  recommendChannels,
+} from "./planner-selection";
 import { loadPlan, searchLabel, QuotedRoutes } from "./planner-quote";
 type Props = {
   base: string;
   path: string;
   set: QuestionSet;
+  automated?: boolean;
   scheduled: boolean;
   onSaved: () => void;
   done: (resultHref: string | null) => void;
@@ -97,6 +99,7 @@ function Channels({
   path,
   set,
   settings,
+  automated,
   access,
   base,
   scheduled,
@@ -106,73 +109,54 @@ function Channels({
   const [markets, setMarkets] = useState([
     ...new Set(set.questions.map((q) => q.market)),
   ]);
-  const [selected, select] = useState<string[]>([]);
+  const [selection, select] = useState<string[] | undefined>(
+    automated ? undefined : [],
+  );
   const [keys, setKeys] = useState<Record<string, string>>({});
   const [repeats, setRepeats] = useState("1");
   const [price, setPrice] = useState<{
     quote: SpendQuote;
     requestKey: string;
   }>();
-  const [mode, setMode] = useState("once");
+  const [mode, setMode] = useState(automated ? "schedule" : "once");
   const [error, problem] = useState("");
   const mutation = useMutation();
   const lang = new Intl.Locale(set.questions[0]!.language).language;
-  const options = access.targets.map((target) => {
-    const compatible = access.connections.filter((c) =>
-      supportsTarget(c, target),
-    );
-    const key =
-      compatible.find((c) => c.id === keys[target.id]) ?? compatible[0];
-    const reason = !settings.customerReady
-      ? "Provider keys are unavailable."
-      : !key
-        ? "Verify a compatible project key."
-        : (target.unavailable ??
-          (!target.price
-            ? "Current pricing unavailable."
-            : lang !== "en" || !target.languages.includes(lang)
-              ? "Question language unsupported."
-              : target.channel === "app" &&
-                  set.questions.some(
-                    (q) => !collectionEligible(target.id, q.text),
-                  )
-                ? "Question exceeds the collector’s limits."
-                : !markets.some(
-                      (m) =>
-                        target.markets.includes(m) &&
-                        !target.disabledMarkets.includes(m),
-                    )
-                  ? "Unavailable in the selected markets."
-                  : null));
-    return { target, key, compatible, reason };
-  });
+  const channels = availableChannels(access, settings, set, lang, keys);
+  const options = channels.map((o) => ({
+    ...o,
+    reason:
+      o.reason ??
+      (markets.some((m) => o.markets.includes(m))
+        ? null
+        : "Available in " + o.markets.join(", ") + "."),
+  }));
   const eligible = options.filter((o) => !o.reason);
-  const chosen = eligible.filter((o) => selected.includes(o.target.id));
+  const selected =
+    selection ?? recommendChannels(set.id, lang, markets, channels);
   const blocked = options.filter((o) => o.reason);
   const locales = [
     ...new Set([...markets, ...access.targets.flatMap((t) => t.markets)]),
   ];
-  function preview() {
-    const connectionId = chosen[0]?.key?.id;
-    const overrides = chosen
-      .filter((o) => o.key?.id !== connectionId)
-      .map((o) => [o.target.id, o.key!.id]);
-    const result = quoteInput.safeParse({
-      setId: set.id,
-      connectionId,
-      targetIds: chosen.map((o) => o.target.id),
-      ...(overrides.length && {
-        targetConnections: Object.fromEntries(overrides),
-      }),
-      markets,
-      language: lang,
-      repeats: Number(repeats),
-      inputTokens: 2048,
-      outputTokens: 2048,
-      retries: 0,
-      judgment: false,
-      rendering: false,
-    });
+  const appMarkets = [
+    ...new Set(
+      channels.flatMap((o) =>
+        !o.reason && o.target.channel === "app" ? o.markets : [],
+      ),
+    ),
+  ];
+  const chosen = eligible.filter((o) => selected.includes(o.target.id));
+  function preview(sampleMarkets: string[], ids: string[]) {
+    const routes = ids.flatMap(
+      (id) => channels.find((o) => o.target.id === id && !o.reason) ?? [],
+    );
+    const result = planFor(
+      set.id,
+      lang,
+      sampleMarkets,
+      Number(repeats),
+      routes,
+    );
     if (!result.success) {
       problem(
         "Choose one to eight markets, a channel and one to thirteen repeats.",
@@ -190,6 +174,27 @@ function Channels({
         requestKey: crypto.randomUUID(),
       });
     });
+  }
+  const started = useRef(false);
+  const start = useEffectEvent(() => {
+    if (automated && selected.length) preview(markets, selected);
+  });
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    start();
+  }, []);
+  function showResults(quote: SpendQuote) {
+    const route = quote.coverage.find((entry) => !entry.reason);
+    const first = set.questions[0];
+    const filters = new URLSearchParams({ tab: "overview" });
+    if (route && first) {
+      filters.set("target", route.targetId);
+      filters.set("market", route.market);
+      filters.set("track", first.track);
+      filters.set("kind", first.kind);
+    }
+    done(projectHref(base, "/ai-visibility", filters));
   }
   function runOnce() {
     if (!price) return;
@@ -211,18 +216,44 @@ function Channels({
             "This connection is no longer available. Check your project keys.",
         },
       );
-      const route = quote.coverage.find((entry) => !entry.reason);
-      const first = set.questions[0];
-      const filters = new URLSearchParams({ tab: "overview" });
-      if (route && first) {
-        filters.set("target", route.targetId);
-        filters.set("market", route.market);
-        filters.set("track", first.track);
-        filters.set("kind", first.kind);
-      }
-      done(projectHref(base, "/ai-visibility", filters));
+      showResults(quote);
     });
   }
+  const otherMarkets = automated &&
+    appMarkets.length > 0 &&
+    !eligible.some((o) => o.target.channel === "app") && (
+      <div className="grid justify-items-start gap-2 rounded-lg border p-3">
+        <p>
+          Assistant apps aren’t available in the selected market. You can switch
+          the sample market to include them.
+        </p>
+        {appMarkets.map((market) => (
+          <Button
+            variant="outline"
+            size="sm"
+            key={market}
+            disabled={mutation.pending}
+            onClick={() => {
+              const next = [market];
+              setMarkets(next);
+              select(undefined);
+              setPrice(undefined);
+              preview(next, recommendChannels(set.id, lang, next, channels));
+            }}
+          >
+            Preview {market} instead
+          </Button>
+        ))}
+      </div>
+    );
+  if (automated && !price && mutation.pending)
+    return (
+      <div className="grid gap-3" role="status">
+        Calculating your monitoring plan…
+        <Skeleton className="h-28" />
+        <Skeleton className="h-48" />
+      </div>
+    );
   if (price) {
     const { quote } = price;
     const ready =
@@ -235,7 +266,12 @@ function Channels({
             tabIndex={-1}
             className="font-medium outline-none"
           >
-            Review set {set.version} · {lang.toUpperCase()}
+            {automated
+              ? "Monitor " +
+                set.count +
+                (set.count === 1 ? " question" : " questions")
+              : "Review set " + set.version}{" "}
+            · {lang.toUpperCase()}
           </h3>
           <Button
             size="sm"
@@ -249,18 +285,24 @@ function Channels({
             Edit channels
           </Button>
         </div>
-        <QuotedRoutes quote={quote} set={set} />
-        <p className="text-xs text-muted-foreground">
-          Quote valid until {time(quote.expiresAt)}. Model requests allow{" "}
-          {quote.plan.inputTokens.toLocaleString()} input tokens and{" "}
-          {quote.plan.outputTokens.toLocaleString()} output tokens each.
-        </p>
+        {otherMarkets}
+        <QuotedRoutes quote={quote} set={set} compact={automated} />
+        {!automated && (
+          <p className="text-xs text-muted-foreground">
+            Quote valid until {time(quote.expiresAt)}. Model requests allow{" "}
+            {quote.plan.inputTokens.toLocaleString()} input tokens and{" "}
+            {quote.plan.outputTokens.toLocaleString()} output tokens each.
+          </p>
+        )}
         <Choice
           label="Frequency"
           value={mode}
           options={[
             { value: "once", label: "One time" },
-            { value: "schedule", label: "Recurring" },
+            {
+              value: "schedule",
+              label: automated ? "Start now and repeat" : "Recurring",
+            },
           ]}
           change={(value) => {
             setMode(value);
@@ -296,7 +338,8 @@ function Channels({
             settings={settings}
             scheduled={scheduled}
             onSaved={onSaved}
-            done={() => done(null)}
+            automated={automated}
+            done={() => (automated ? showResults(quote) : done(null))}
           />
         )}
       </>
@@ -323,6 +366,7 @@ function Channels({
           </AccordionContent>
         </AccordionItem>
       </Accordion>
+      {otherMarkets}
       <fieldset className="grid gap-2">
         <legend className="mb-2 font-medium">Markets</legend>
         <div className="flex flex-wrap gap-3">
@@ -331,7 +375,7 @@ function Channels({
               <Checkbox
                 checked={markets.includes(m)}
                 onCheckedChange={(enabled) => {
-                  select([]);
+                  select(automated ? undefined : []);
                   setMarkets(
                     enabled
                       ? [...markets, m]
@@ -453,7 +497,10 @@ function Channels({
           {error || mutation.error}
         </p>
       )}
-      <Button disabled={!chosen.length || mutation.pending} onClick={preview}>
+      <Button
+        disabled={!chosen.length || mutation.pending}
+        onClick={() => preview(markets, selected)}
+      >
         {mutation.pending ? "Calculating…" : "Preview cost"}
       </Button>
     </>

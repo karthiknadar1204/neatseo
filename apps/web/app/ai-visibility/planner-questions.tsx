@@ -8,6 +8,7 @@ import {
   visibilityIdentity,
   visibilitySetInput,
   type QuestionSet,
+  type RivalInput,
   type VisibilityIdentity,
   type VisibilityQuestion,
   type VisibilitySetup,
@@ -231,6 +232,8 @@ type Props = {
   setup: VisibilitySetup;
   path: string;
   initial?: QuestionSet;
+  automated?: boolean;
+  candidates?: RivalInput[];
   identityOnly: boolean;
   saved: (set?: QuestionSet) => void;
 };
@@ -239,6 +242,8 @@ export function QuestionEditor({
   path,
   initial,
   identityOnly,
+  automated,
+  candidates,
   saved,
 }: Props) {
   const { catalog, revision } = setup;
@@ -246,7 +251,10 @@ export function QuestionEditor({
     revision,
     company: catalog.company,
     brandNames: catalog.brandNames ?? { aliases: [], exclusions: [] },
-    competitors: catalog.competitors,
+    competitors: [
+      ...catalog.competitors,
+      ...(candidates ?? []).map((c) => ({ ...c, confirmed: true })),
+    ],
   });
   const [review, setReview] = useState(identityOnly);
   const [track, setTrack] = useState(
@@ -255,7 +263,7 @@ export function QuestionEditor({
   const [rows, setRows] = useState(() =>
     (initial ? fromSet(initial) : setup.suggestions).map((item) => ({
       item,
-      selected: !!initial,
+      selected: !!initial || !!automated,
     })),
   );
   const [active, setActive] = useState<number>();
@@ -335,7 +343,7 @@ export function QuestionEditor({
       setReview(false);
       return;
     }
-    if (!review) {
+    if (!review && !automated) {
       setReview(true);
       return;
     }
@@ -355,6 +363,53 @@ export function QuestionEditor({
         <Identity setup={setup} identity={identity} change={setIdentity} />
       ) : (
         <>
+          {automated && (
+            <section className="grid gap-2 rounded-xl border p-4">
+              <div className="flex items-center justify-between gap-2">
+                <h3 className="font-medium">
+                  {catalog.company} ·{" "}
+                  {new Set(rows.map((r) => r.item.topic)).size} topics
+                </h3>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  onClick={() => setReview(true)}
+                >
+                  Edit brand & competitors
+                </Button>
+              </div>
+              <p className="text-xs text-muted-foreground">
+                Track these competitors in the answers. Uncheck any that don’t
+                fit.
+              </p>
+              <div className="flex flex-wrap gap-2">
+                {identity.competitors.map((c, i) => (
+                  <label
+                    className="inline-flex items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 text-xs"
+                    key={c.id ?? i}
+                  >
+                    <Checkbox
+                      checked={c.confirmed}
+                      onCheckedChange={(confirmed) =>
+                        setIdentity({
+                          ...identity,
+                          competitors: identity.competitors.map((r, j) =>
+                            i === j ? { ...r, confirmed } : r,
+                          ),
+                        })
+                      }
+                    />
+                    {c.name}
+                  </label>
+                ))}
+                {!identity.competitors.length && (
+                  <span className="text-xs text-muted-foreground">
+                    No direct competitors identified.
+                  </span>
+                )}
+              </div>
+            </section>
+          )}
           <div className="grid gap-3 sm:grid-cols-[1.2fr_1fr_0.7fr]">
             <Choice
               label="Question set"
@@ -387,6 +442,24 @@ export function QuestionEditor({
               {initial ? "Set " + initial.version : "Suggested questions"} ·{" "}
               {selected.length} selected
             </h3>
+            {automated && (
+              <Button
+                size="sm"
+                variant="ghost"
+                onClick={() =>
+                  setRows(
+                    rows.map((r) => ({
+                      ...r,
+                      selected: selected.length !== rows.length,
+                    })),
+                  )
+                }
+              >
+                {selected.length === rows.length
+                  ? "Clear selection"
+                  : "Select all"}
+              </Button>
+            )}
             <Button variant="outline" size="sm" onClick={add}>
               <Plus />
               Write a question
@@ -426,13 +499,14 @@ export function QuestionEditor({
                         >
                           {kind}
                         </Badge>
-                        {q.intent}
+                        {automated ? q.topic : q.intent}
                       </div>
                       <span className="font-medium">
                         {q.text || "New question"}
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {q.product} · {q.evidence || q.source}
+                        {automated ? q.intent : q.product} ·{" "}
+                        {q.evidence || q.source}
                       </span>
                       {q.targetUrl && (
                         <span className="text-xs text-muted-foreground">
@@ -537,9 +611,11 @@ export function QuestionEditor({
               ? "Saving…"
               : identityOnly
                 ? "Save brand matching"
-                : review
-                  ? "Approve " + selected.length + " and save set"
-                  : "Review brand matching"}
+                : automated
+                  ? "Save & preview channels"
+                  : review
+                    ? "Approve " + selected.length + " and save set"
+                    : "Review brand matching"}
           </Button>
         </div>
       </div>

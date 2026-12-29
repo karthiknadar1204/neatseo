@@ -14,6 +14,7 @@ import {
   type Timing,
 } from "@repo/contracts";
 import { Button } from "@/components/ui/button";
+import { Checkbox } from "@/components/ui/checkbox";
 import { Badge } from "@/components/ui/badge";
 import { Input } from "@/components/ui/input";
 import { Skeleton } from "@/components/ui/skeleton";
@@ -117,23 +118,46 @@ export function Recurring({
   onSaved,
   settings,
   quote,
+  automated,
   requestKey,
   done,
 }: Common & {
   settings: CheckSettings;
+  automated?: boolean;
   quote: SpendQuote;
   requestKey: string;
   done: () => void;
 }) {
   const [current, setCurrent] = useState(settings);
   const [frequency, setFrequency] = useState("weekly");
-  const [weekday, setWeekday] = useState("1");
   const [interval, setIntervalDays] = useState("7");
-  const [clock, setClock] = useState("09:00");
   const [zone, setZone] = useState(
     settings.timeZone || Intl.DateTimeFormat().resolvedOptions().timeZone,
   );
-  const [limit, setLimit] = useState("");
+  const [now] = useState(() => new Date());
+  const [weekday, setWeekday] = useState(() =>
+    automated
+      ? String(
+          days.indexOf(
+            now.toLocaleDateString("en", { weekday: "long", timeZone: zone }),
+          ),
+        )
+      : "1",
+  );
+  const [clock, setClock] = useState(() =>
+    automated
+      ? now.toLocaleTimeString("en", {
+          hourCycle: "h23",
+          hour: "2-digit",
+          minute: "2-digit",
+          timeZone: zone,
+        })
+      : "09:00",
+  );
+  const [changedLimit, setLimit] = useState<string>();
+  const [discover, setDiscover] = useState(!!automated);
+  const grantAccess =
+    automated && current.scheduleBlocked === "MONITORING_REQUIRED";
   const { pending, error, run } = useMutation();
   const rule = timing.safeParse({
     cadence: frequency,
@@ -143,8 +167,17 @@ export function Recurring({
     ...(frequency === "custom" && { intervalDays: Number(interval) }),
   });
   const dates = rule.success ? nextDates(rule.data, new Date(), 2) : [];
+  const spacing = rule.data?.intervalDays ?? (frequency === "weekly" ? 7 : 1);
+  const monthlyRuns = Math.ceil(31 / spacing);
+  const suggestedLimit =
+    automated && rule.success ? decimal(quote.cost.total * monthlyRuns) : "";
+  const limit = changedLimit ?? suggestedLimit;
   const monthlyLimitMicros = Math.round(Number(limit) * 1_000_000);
   const parsed = scheduleInput.safeParse({
+    ...(automated && {
+      startNow: true,
+      ...(discover && { discoverQuestions: true }),
+    }),
     quoteId: quote.id,
     requestKey,
     setVersion: quote.setVersion,
@@ -156,17 +189,33 @@ export function Recurring({
   function save() {
     if (!parsed.success || !enough) return;
     run(async (send) => {
+      if (grantAccess) {
+        await send(path, "PATCH", { scheduled: true });
+        const granted = checkSettings.parse(
+          await loadPlan(path + "/check-settings"),
+        );
+        setCurrent(granted);
+        onSaved();
+        if (!granted.scheduleReady) return;
+      }
       await send(path + "/schedules", "POST", parsed.data, messages);
       done();
     });
   }
-  if (!current.scheduleReady)
+  if (!current.scheduleReady && !grantAccess)
     return (
-      <Access
-        {...{ path, scheduled, onSaved }}
-        settings={current}
-        update={setCurrent}
-      />
+      <>
+        <Access
+          {...{ path, scheduled, onSaved }}
+          settings={current}
+          update={setCurrent}
+        />
+        {automated && (
+          <p className="text-xs text-muted-foreground">
+            Choose One time above to check now without a schedule.
+          </p>
+        )}
+      </>
     );
   return (
     <>
@@ -214,7 +263,7 @@ export function Recurring({
       </div>
       {rule.success ? (
         <p className="text-xs text-muted-foreground">
-          Next checks ·{" "}
+          {automated ? "First check now. Next checks on " : "Next checks · "}
           {dates.map((d) => localDate(d, rule.data.timeZone)).join(" and ")}.
           Missed checks are skipped.
         </p>
@@ -222,7 +271,9 @@ export function Recurring({
         <p role="alert">Enter a valid time, interval and time zone.</p>
       )}
       <label className="grid gap-1.5">
-        Monthly limit for this schedule (USD)
+        {automated
+          ? "Monthly limit for checks (USD)"
+          : "Monthly limit for this schedule (USD)"}
         <Input
           type="number"
           min={decimal(quote.cost.total)}
@@ -232,10 +283,40 @@ export function Recurring({
           onChange={(e) => setLimit(e.target.value)}
         />
         <span className="text-xs text-muted-foreground">
-          A check is skipped if its estimated cost exceeds the remaining monthly
-          allowance.
+          {automated &&
+            rule.success &&
+            changedLimit === undefined &&
+            "Based on " +
+              monthlyRuns +
+              (monthlyRuns === 1 ? " run" : " runs") +
+              " in a 31-day month. "}
+          Checks that would exceed the limit are skipped. The limit resets each
+          month in UTC.
         </span>
       </label>
+      {automated && (
+        <label className="flex items-start gap-3">
+          <Checkbox
+            className="mt-0.5"
+            checked={discover}
+            onCheckedChange={setDiscover}
+          />
+          <span className="grid gap-1">
+            Suggest new questions each week
+            <span className="text-xs text-muted-foreground">
+              After the first week, allow up to one extra model request per
+              week, billed separately to your key. Suggestions wait for your
+              review and leave these questions unchanged.
+            </span>
+          </span>
+        </label>
+      )}
+      {grantAccess && (
+        <p className="rounded-lg border p-3 text-sm">
+          Approving also enables background access to run approved schedules for
+          this project.
+        </p>
+      )}
       {limit && !enough && (
         <p role="alert">
           Allow at least {usd(quote.cost.total)} to cover one check.
@@ -246,11 +327,21 @@ export function Recurring({
           {error}
         </p>
       )}
-      <Button disabled={!parsed.success || !enough || pending} onClick={save}>
+      <Button
+        className="h-auto min-h-9 whitespace-normal"
+        disabled={!parsed.success || !enough || pending}
+        onClick={save}
+      >
         {pending
           ? "Scheduling…"
           : parsed.success && enough
-            ? "Approve up to " + usd(monthlyLimitMicros) + " per month"
+            ? automated
+              ? "Start now · " +
+                cadence(parsed.data.timing) +
+                " · " +
+                usd(monthlyLimitMicros) +
+                "/month"
+              : "Approve up to " + usd(monthlyLimitMicros) + " per month"
             : "Approve schedule"}
       </Button>
     </>
@@ -364,6 +455,22 @@ export function Schedules({
           {error}
         </p>
       )}
+      {data.settings.scheduleReady &&
+        !data.items.some((s) => s.status === "active") && (
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() =>
+              run(async (send) => {
+                await send(path, "PATCH", { scheduled: false });
+                reload((n) => n + 1);
+                onSaved();
+              })
+            }
+          >
+            Disable scheduled access
+          </Button>
+        )}
       {data.items.map((s) => {
         const legacy =
           s.monthlyLimitMicros === null || s.reason === "MONITORING_RETIRED";
@@ -389,6 +496,13 @@ export function Schedules({
               <p>
                 {usd(s.spentMicros)} of {usd(s.monthlyLimitMicros)} spent or
                 reserved this month
+              </p>
+            )}
+            {s.timing.discoverQuestions && (
+              <p className="text-xs text-muted-foreground">
+                {s.status === "active"
+                  ? "Weekly question suggestions enabled. Model usage is billed separately."
+                  : "Weekly question suggestions are off while this schedule is inactive."}
               </p>
             )}
             {s.nextDueAt && (

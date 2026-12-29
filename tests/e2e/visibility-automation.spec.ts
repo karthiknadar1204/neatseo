@@ -1,0 +1,151 @@
+import { execFileSync } from "node:child_process";
+import { env } from "node:process";
+import { URL } from "node:url";
+import { expect, test } from "@playwright/test";
+import { connectProvider, startApi, withSession } from "./api.js";
+import { fitsPhone, project } from "./traffic-fixtures.js";
+
+test("59C · one approval starts the recommended channels now and repeats weekly", async ({
+  page,
+}) => {
+  const stop = await startApi("visibility-automation");
+  try {
+    await withSession(page.context(), async ({ user }) => {
+      const site = project(user.id);
+      for (const supplier of ["dataforseo", "openai"] as const)
+        await connectProvider(page.request, site.api, supplier, false);
+      execFileSync(
+        "bun",
+        ["--no-env-file", "tests/schedule-site.ts", site.projectId],
+        {
+          cwd: new URL("../../packages/db/", import.meta.url),
+          env: {
+            PATH: env.PATH,
+            DATABASE_URL_UNPOOLED: env.DATABASE_URL_UNPOOLED,
+          },
+        },
+      );
+      const changes: string[] = [];
+      page.on("request", (request) => {
+        if (
+          request.method() === "PATCH" ||
+          (request.method() === "POST" &&
+            /\/(?:checks|schedules)$/.test(request.url()))
+        )
+          changes.push(request.url());
+      });
+      const setup = site.settings
+        .replace("/dashboard?", "/start?")
+        .replace("&view=google", "&step=activate");
+      await page.goto(setup);
+      await page.getByRole("button", { name: "Set up monitoring" }).click();
+      await expect(page.getByRole("dialog")).toContainText(
+        "Find new questions",
+      );
+      await page.keyboard.press("Escape");
+      expect(changes).toEqual([]);
+      await page.goto(site.settings.replace("&view=google", ""));
+      await page
+        .getByRole("link", { name: "AI visibility", exact: true })
+        .click();
+      await page.getByRole("button", { name: "Plan a check" }).click();
+      const drawer = page.getByRole("dialog");
+      const preview = () =>
+        page.waitForResponse(
+          (r) => r.url().endsWith("/quotes") && r.request().method() === "POST",
+        );
+      const local = preview();
+      await drawer
+        .getByRole("button", { name: "Automate", exact: true })
+        .click();
+      const first = await local;
+      expect(first.status()).toBe(201);
+      expect(await first.json()).toMatchObject({
+        plan: { markets: ["India"], targetIds: ["nano-search"] },
+        eligible: 3,
+      });
+      const us = preview();
+      await drawer
+        .getByRole("button", { name: "Preview United States instead" })
+        .click();
+      const response = await us;
+      expect(response.status()).toBe(201);
+      const quote = await response.json();
+      expect(quote).toMatchObject({
+        plan: { markets: ["United States"], repeats: 1 },
+        eligible: 15,
+        planned: 15,
+      });
+      expect(quote.plan.targetIds.sort()).toEqual([
+        "app",
+        "gemini-app",
+        "google-mode",
+        "google-overview",
+        "nano-search",
+      ]);
+      await expect(
+        drawer.getByRole("combobox", { name: "Repeat", exact: true }),
+      ).toContainText("Weekly");
+      const discovery = drawer.getByRole("checkbox", {
+        name: /Suggest new questions/,
+      });
+      await expect(discovery).toBeChecked();
+      await discovery.uncheck();
+      await expect(discovery).not.toBeChecked();
+      await discovery.check();
+      const cap = drawer.getByRole("spinbutton", {
+        name: /Monthly limit for checks/,
+      });
+      expect(Math.round(Number(await cap.inputValue()) * 1_000_000)).toBe(
+        quote.cost.total * 5,
+      );
+      await expect(drawer).toContainText("background access");
+      await page.setViewportSize({ width: 390, height: 844 });
+      await fitsPhone(page);
+      expect(changes).toEqual([]);
+      const scheduled = page.waitForResponse(
+        (r) =>
+          r.url().endsWith("/schedules") && r.request().method() === "POST",
+      );
+      await drawer.getByRole("button", { name: /^Start now ·/ }).click();
+      const result = await scheduled;
+      expect(result.status()).toBe(201);
+      const saved = await page.request.get(site.api + "/schedules");
+      await expect(saved).toBeOK();
+      const rows = await saved.json();
+      expect(rows).toHaveLength(1);
+      const [schedule] = rows;
+      expect(schedule).toMatchObject({
+        quoteId: quote.id,
+        timing: { startNow: true, cadence: "weekly", discoverQuestions: true },
+        status: "active",
+        occurrences: [{ status: "started", checkId: expect.any(String) }],
+        planned: 15,
+      });
+      expect(Date.parse(schedule.nextDueAt) - Date.now()).toBeGreaterThan(
+        6 * 86_400_000,
+      );
+      expect(changes).toHaveLength(2);
+      expect(changes[0]).toMatch(/\/projects\/[^/]+$/);
+      expect(changes[1]).toMatch(/\/schedules$/);
+      await expect(
+        drawer.getByRole("link", { name: "View results" }),
+      ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page
+        .getByRole("button", { name: "Schedules", exact: true })
+        .click();
+      await expect(drawer).toContainText("Weekly question suggestions");
+      await drawer.getByRole("button", { name: "Pause", exact: true }).click();
+      await expect(drawer).toContainText("paused");
+      await drawer
+        .getByRole("button", { name: "Disable scheduled access" })
+        .click();
+      await expect(
+        drawer.getByRole("button", { name: "Enable scheduled access" }),
+      ).toBeVisible();
+    });
+  } finally {
+    await stop();
+  }
+});

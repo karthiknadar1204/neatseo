@@ -15,7 +15,7 @@ try {
   const [row] =
     await db`insert into verification_challenges(workspace_id,project_id,hostname,method,value,verified_at,checked_at)
  select workspace_id,project_id,hostname,'dns',gen_random_uuid()::text,now(),now() from site_profiles
- where project_id=${project} and hostname='checks.invalid' returning id`;
+ where project_id=${project} and hostname in ('checks.invalid','reports.invalid') returning id`;
   if (!row) throw new Error("Missing isolated test hostname");
 } finally {
   await db.close();

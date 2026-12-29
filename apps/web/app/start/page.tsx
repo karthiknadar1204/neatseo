@@ -1,4 +1,5 @@
 import {
+  can,
   websiteInventoryState,
   googleStatus,
   projects,
@@ -22,6 +23,7 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
+import { MonitoringSetup } from "../ai-visibility/planner";
 import { Brand } from "../brand";
 import { account, read, request } from "../dashboard/api";
 import { workspacePath, workspacesPath } from "../dashboard/paths";
@@ -403,6 +405,14 @@ export default async function Start({
             project={selected}
             status={await read(path + "/google", googleStatus)}
             result={query.google}
+          />
+        )}
+        {step === "activate" && can(workspace.role, "spend") && (
+          <MonitoringSetup
+            base={setupPath(site)}
+            path={path}
+            role={workspace.role}
+            scheduled={selected.scheduled}
           />
         )}
         {step === "providers" && (

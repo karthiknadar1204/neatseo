@@ -5,7 +5,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { observations, route, usd } from "../dashboard/providers/format";
+import { observations, route, time, usd } from "../dashboard/providers/format";
 
 export async function loadPlan(path: string, signal?: AbortSignal) {
   const response = await fetch(path, {
@@ -25,10 +25,80 @@ export function searchLabel(t: ProviderTarget) {
 export function QuotedRoutes({
   quote,
   set,
+  compact,
 }: {
   quote: SpendQuote;
   set: QuestionSet;
+  compact?: boolean;
 }) {
+  if (compact) {
+    const apps = quote.targets.filter((t) => t.channel === "app");
+    const models = quote.targets.filter((t) => t.channel !== "app");
+    return (
+      <div className="grid gap-2 rounded-xl border px-4 pt-4">
+        <div className="flex flex-wrap items-baseline justify-between gap-2">
+          <span className="text-base font-medium">
+            {observations(quote.eligible)} per run
+          </span>
+          <span className="font-medium tabular-nums">
+            {usd(quote.cost.total)} estimated
+          </span>
+        </div>
+        <p className="text-xs text-muted-foreground">
+          {quote.plan.markets.join(", ")} · {set.count}{" "}
+          {set.count === 1 ? "question" : "questions"} × {quote.targets.length}{" "}
+          {quote.targets.length === 1 ? "channel" : "channels"}
+          {quote.plan.markets.length > 1 &&
+            " × " + quote.plan.markets.length + " markets"}
+          {quote.plan.repeats > 1 && " × " + quote.plan.repeats + " repeats"}
+        </p>
+        <dl className="grid gap-2 border-t pt-3 text-sm">
+          {(
+            [
+              ["Assistant apps", apps],
+              ["API experiments", models],
+            ] as const
+          ).map(
+            ([label, list]) =>
+              list.length > 0 && (
+                <div key={label}>
+                  <dt className="text-xs text-muted-foreground">{label}</dt>
+                  <dd>{list.map((t) => t.assistant).join(", ")}</dd>
+                </div>
+              ),
+          )}
+        </dl>
+        {quote.coverage
+          .filter((row) => row.reason)
+          .map((row) => (
+            <p
+              key={row.targetId + row.market}
+              className="text-xs text-destructive"
+            >
+              {quote.targets.find((t) => t.id === row.targetId)?.assistant} ·{" "}
+              {row.market} · {row.reason}
+            </p>
+          ))}
+        <Accordion>
+          <AccordionItem>
+            <AccordionTrigger>Review questions and costs</AccordionTrigger>
+            <AccordionContent>
+              <p className="text-xs text-muted-foreground">
+                Quote valid until {time(quote.expiresAt)}. Model requests allow{" "}
+                {quote.plan.inputTokens.toLocaleString()} input tokens and{" "}
+                {quote.plan.outputTokens.toLocaleString()} output tokens each.
+              </p>
+              <RouteDetails quote={quote} set={set} />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      </div>
+    );
+  }
+  return <RouteDetails quote={quote} set={set} />;
+}
+
+function RouteDetails({ quote, set }: { quote: SpendQuote; set: QuestionSet }) {
   return (
     <div className="grid gap-3">
       <div className="grid gap-1 rounded-lg bg-muted/60 p-4">

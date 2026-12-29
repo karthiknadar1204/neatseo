@@ -290,7 +290,7 @@ export function Visibility({
             {data.options.length
               ? "Choose another period or channel to see earlier checks."
               : can(role, "spend")
-                ? "Select Plan a check to review suggested buyer questions and choose where to ask them. You’ll see the cost before you run it."
+                ? "Choose Set up monitoring to generate buyer questions, identify competitors and preview weekly checks. Use Plan a check for a custom run."
                 : "Your workspace owner can start a check. Results appear here once a question runs."}
           </p>
         </div>

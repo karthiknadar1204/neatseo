@@ -2,12 +2,14 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
+import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CalendarClock,
   CircleCheck,
   ListChecks,
   Plus,
+  Sparkles,
   UsersRound,
 } from "lucide-react";
 import {
@@ -31,6 +33,7 @@ import { Skeleton } from "@/components/ui/skeleton";
 import { useMutation } from "../dashboard/mutation";
 import { time } from "../dashboard/providers/format";
 import { QuestionEditor } from "./planner-questions";
+import { Discovery, useProposal } from "./planner-discovery";
 import { ChannelPlan } from "./planner-channels";
 import { Schedules } from "./planner-schedules";
 
@@ -40,10 +43,21 @@ type Props = {
   role: Workspace["role"];
   scheduled: boolean;
   onSaved: () => void;
+  onboarding?: boolean;
 };
 type Panel =
-  "sets" | "schedules" | "questions" | "identity" | "plan" | "submitted";
+  | "discover"
+  | "sets"
+  | "schedules"
+  | "questions"
+  | "identity"
+  | "plan"
+  | "submitted";
 const labels: Record<Panel, [string, string]> = {
+  discover: [
+    "Set up AI monitoring",
+    "Find the questions your buyers ask, then track how often assistants recommend you.",
+  ],
   sets: [
     "Plan a check",
     "Choose the questions to measure. You’ll see the cost before anything runs.",
@@ -70,21 +84,54 @@ const labels: Record<Panel, [string, string]> = {
   ],
 };
 
+export function MonitoringSetup(props: Omit<Props, "onSaved" | "onboarding">) {
+  const router = useRouter();
+  return (
+    <section className="flex flex-wrap items-center gap-4 rounded-xl border p-4 text-sm">
+      <div className="grid min-w-48 flex-1 gap-1">
+        <h2 className="font-medium">AI visibility · Optional</h2>
+        <p className="text-muted-foreground">
+          See which assistants recommend your business. Review questions and
+          costs separately from publishing.
+        </p>
+      </div>
+      <Planner {...props} onboarding onSaved={() => router.refresh()} />
+    </section>
+  );
+}
+
 export function Planner(props: Props) {
-  const [panel, setPanel] = useState<"sets" | "schedules" | null>(null);
+  const [panel, setPanel] = useState<"discover" | "sets" | "schedules" | null>(
+    null,
+  );
+  const owner = can(props.role, "spend");
+  const proposal = useProposal(props.path, owner, panel);
   if (!can(props.role, "sites.manage")) return null;
   return (
     <>
-      {can(props.role, "schedules.manage") && (
+      {!props.onboarding && can(props.role, "schedules.manage") && (
         <Button variant="outline" onClick={() => setPanel("schedules")}>
           <CalendarClock />
           Schedules
         </Button>
       )}
-      <Button onClick={() => setPanel("sets")}>
-        <ListChecks />
-        Plan a check
-      </Button>
+      {!props.onboarding && (
+        <Button variant="outline" onClick={() => setPanel("sets")}>
+          <ListChecks />
+          Plan a check
+        </Button>
+      )}
+      {owner && (
+        <Button
+          variant={props.onboarding ? "outline" : "default"}
+          onClick={() => setPanel("discover")}
+        >
+          <Sparkles />
+          {proposal?.status === "completed"
+            ? "Review suggestions"
+            : "Set up monitoring"}
+        </Button>
+      )}
       <DetailSheet
         open={!!panel}
         onOpenChange={(open) => {
@@ -96,6 +143,7 @@ export function Planner(props: Props) {
             key={props.base}
             {...props}
             initial={panel}
+            proposal={proposal}
             close={() => setPanel(null)}
           />
         )}
@@ -111,9 +159,15 @@ function Session({
   scheduled,
   onSaved,
   initial,
+  proposal,
   close,
-}: Props & { initial: "sets" | "schedules"; close: () => void }) {
+}: Props & {
+  initial: "discover" | "sets" | "schedules";
+  proposal: ReturnType<typeof useProposal>;
+  close: () => void;
+}) {
   const [panel, setPanel] = useState<Panel>(initial);
+  const [automated, automate] = useState(initial === "discover");
   const [resultHref, setResultHref] = useState<string>();
   const [setup, setSetup] = useState<VisibilitySetup>();
   const [set, setSet] = useState<QuestionSet>();
@@ -144,6 +198,7 @@ function Session({
   }, [path, attempt]);
   const owner = can(role, "spend");
   function go(next: Panel) {
+    if (next === "sets") automate(false);
     mutation.clearError();
     setPanel(next);
   }
@@ -158,7 +213,7 @@ function Session({
     refresh();
     onSaved();
   }
-  function choose(id: string, action: "plan" | "questions") {
+  function choose(id: string, action: "plan" | "questions" | "automate") {
     mutation.run(async () => {
       const response = await fetch(path + "/prompt-sets/" + id, {
         cache: "no-store",
@@ -167,27 +222,38 @@ function Session({
       if (!response.ok)
         throw new Error("Could not open this set. Refresh and try again.");
       setSet(questionSet.parse(await response.json()));
-      go(action);
+      automate(action === "automate");
+      go(action === "automate" ? "plan" : action);
     });
   }
   return (
     <DetailContent>
       <DetailHeader>
         <div className="flex items-center gap-2">
-          {panel !== "sets" && panel !== "submitted" && (
-            <Button
-              size="icon-sm"
-              variant="ghost"
-              aria-label="Back to question sets"
-              disabled={mutation.pending}
-              onClick={() => go("sets")}
-            >
-              <ArrowLeft />
-            </Button>
-          )}
-          <SheetTitle>{labels[panel][0]}</SheetTitle>
+          {panel !== "sets" &&
+            panel !== "submitted" &&
+            panel !== "discover" && (
+              <Button
+                size="icon-sm"
+                variant="ghost"
+                aria-label="Back to question sets"
+                disabled={mutation.pending}
+                onClick={() => go("sets")}
+              >
+                <ArrowLeft />
+              </Button>
+            )}
+          <SheetTitle>
+            {panel === "plan" && automated
+              ? "Review monitoring"
+              : labels[panel][0]}
+          </SheetTitle>
         </div>
-        <SheetDescription>{labels[panel][1]}</SheetDescription>
+        <SheetDescription>
+          {panel === "plan" && automated
+            ? "We selected channels from your verified connections. Check the timing and costs before starting."
+            : labels[panel][1]}
+        </SheetDescription>
       </DetailHeader>
       <DetailBody key={panel} className="text-sm">
         {panel === "submitted" && resultHref ? (
@@ -214,6 +280,7 @@ function Session({
           />
         ) : panel === "plan" && set ? (
           <ChannelPlan
+            automated={automated}
             base={base}
             path={path}
             set={set}
@@ -237,6 +304,13 @@ function Session({
             <Skeleton className="h-20" />
             <Skeleton className="h-36" />
           </>
+        ) : panel === "discover" ? (
+          <Discovery
+            path={path}
+            setup={setup}
+            proposal={proposal}
+            save={save}
+          />
         ) : panel === "sets" ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -298,6 +372,16 @@ function Session({
                                 onClick={() => choose(row.id, "questions")}
                               >
                                 Edit copy
+                              </Button>
+                            )}
+                            {owner && track === "monitoring" && (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                disabled={mutation.pending}
+                                onClick={() => choose(row.id, "automate")}
+                              >
+                                Automate
                               </Button>
                             )}
                             {owner && (
