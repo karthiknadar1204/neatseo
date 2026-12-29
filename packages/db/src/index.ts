@@ -3,6 +3,7 @@ import { and, eq, isNull, sql } from "drizzle-orm";
 import { drizzle } from "drizzle-orm/node-postgres";
 import { connectRuntime, type Endpoint } from "./connection";
 import { apiBuilds } from "./schema";
+import { WorkspaceError } from "./tenant";
 export * as authSchema from "./auth-schema";
 export { revalidateCitation } from "./citation-evidence";
 export {
@@ -47,6 +48,9 @@ export function openDatabase(config: DatabaseConfig, endpoint?: Endpoint) {
       );
       failed = false;
       return result;
+    } catch (error) {
+      failed = !(error instanceof WorkspaceError);
+      throw error;
     } finally {
       connection.release(failed);
     }

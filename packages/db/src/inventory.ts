@@ -16,7 +16,10 @@ import { inventories, type Inventory } from "./inventory-schema";
 
 export type Site = typeof siteProfiles.$inferSelect;
 export const day = 86400000;
-export function scopeChanged(site: Site, row: Inventory) {
+export function scopeChanged(
+  site: Site,
+  row: Pick<Inventory, "url" | "exclusions">,
+) {
   return (
     site.url !== row.url ||
     JSON.stringify(site.exclusions) !== JSON.stringify(row.exclusions)

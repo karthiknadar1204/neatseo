@@ -35,7 +35,7 @@ import { Website } from "../dashboard/website";
 import { Address } from "./address";
 import { checkedWebsite } from "./website-check";
 import { GithubProjects } from "./github";
-import { projectAPI, setupPath, steps } from "./paths";
+import { setupPath, steps } from "./paths";
 import { Setup } from "./setup";
 import { BusinessSummary, type SiteSummary } from "./business";
 
@@ -210,20 +210,26 @@ export default async function Start({
   )
     notFound();
   const user = await account();
-  const [available, saved] = user
+  const projectList =
+    query.workspace && query.project
+      ? workspacePath(query.workspace) + "/projects"
+      : null;
+  const path = projectList ? projectList + "/" + query.project : null;
+  const refresh =
+    query.step === "github"
+      ? "?refresh=repository"
+      : query.step === "google"
+        ? "?refresh=google"
+        : query.step === "website" || query.step === "providers"
+          ? ""
+          : "?refresh=1";
+  const [available, list, response] = user
     ? await Promise.all([
         read(workspacesPath, workspaces),
-        request("/api/v1/setup"),
+        projectList ? request(projectList) : null,
+        path ? request(path + "/setup" + refresh) : null,
       ])
-    : [[], null];
-  if (user && !saved?.ok) return <Unavailable />;
-  const sites: SetupSummary[] = saved ? (await saved.json()).projects : [];
-  const scopedSites = query.workspace
-    ? sites.filter((s) => s.workspaceId === query.workspace)
-    : sites;
-  const current = query.project
-    ? scopedSites.find((s) => s.projectId === query.project)
-    : null;
+    : [[], null, null];
   const workspace = user
     ? available.find(
         (w) =>
@@ -232,14 +238,22 @@ export default async function Start({
       )
     : null;
   if (user && !workspace) return <Unavailable />;
-  const selected =
-    workspace && query.project
-      ? (await read(workspacePath(workspace.id) + "/projects", projects)).find(
-          (p) => p.id === query.project,
-        )
-      : null;
-  if (query.project && user && !selected) return <Unavailable />;
-  if (!current || !workspace || !selected) {
+  const selected = list?.ok
+    ? projects.parse(await list.json()).find((p) => p.id === query.project)
+    : null;
+  if (
+    query.project &&
+    user &&
+    (!selected || !response || (!response.ok && response.status !== 404))
+  )
+    return <Unavailable />;
+  if (!response?.ok || !workspace || !selected || !path) {
+    const saved = user ? await request("/api/v1/setup") : null;
+    if (user && !saved?.ok) return <Unavailable />;
+    const sites: SetupSummary[] = saved ? (await saved.json()).projects : [];
+    const scopedSites = query.workspace
+      ? sites.filter((s) => s.workspaceId === query.workspace)
+      : sites;
     const savedCheck = await savedAddress();
     const checkExpired =
       query.check !== undefined && query.check !== savedCheck?.fingerprint;
@@ -353,15 +367,9 @@ export default async function Start({
       </Frame>
     );
   }
-  const path = projectAPI(current);
   const owner = can(workspace.role, "spend");
   const scheduleRequest =
     owner && query.step === "activate" ? checkSchedules(path) : null;
-  const recheck = query.step !== "website" && query.step !== "providers";
-  const response = await request(
-    path + (recheck ? "/setup?refresh=1" : "/setup"),
-  );
-  if (!response?.ok) return <Unavailable />;
   const site: SetupState = await response.json();
   const chosen = steps.find((step) => step.id === query.step)?.id;
   const step = chosen ?? site.step;
@@ -397,12 +405,12 @@ export default async function Start({
     }
   }
   return (
-    <Frame back={dashboard(current)}>
+    <Frame back={dashboard(site)}>
       {user && (
         <RememberWebsite
           userId={user.id}
-          workspaceId={current.workspaceId}
-          projectId={current.projectId}
+          workspaceId={site.workspaceId}
+          projectId={site.projectId}
         />
       )}
       <Setup

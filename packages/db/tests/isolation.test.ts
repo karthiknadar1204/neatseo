@@ -13,7 +13,7 @@ import {
   scheduledProject,
   workspaceService,
 } from "../src";
-import { setScope } from "../src/tenant";
+import { setScope, tenant, WorkspaceError } from "../src/tenant";
 import { projectAccess, projects } from "../src/workspace-schema";
 
 function fixture(name: string) {
@@ -79,6 +79,39 @@ test("a single pooled connection isolates projects, invitations and scheduled gr
     const { id: w } = await agency.createWorkspace("Studio");
     const { id: other } = await client.createWorkspace("Separate");
     const first = await agency.createProject(w, "North");
+    const { scoped } = tenant(db, alice);
+    const backend = async () =>
+      (await db.db.execute(sql`select pg_backend_pid() as pid`)).rows[0]!.pid;
+    const initial = await backend();
+    await expect(
+      scoped(w, first.id, "write", async () => {
+        throw new WorkspaceError(409, "CONFLICT");
+      }),
+    ).rejects.toMatchObject({ status: 409 });
+    expect(await backend()).toBe(initial);
+    await db.db.execute(sql`set lock_timeout='25ms'`);
+    let acquired = 0;
+    let pending: Promise<string> | undefined;
+    await owner.begin(async (lock) => {
+      await lock`select pg_advisory_xact_lock(hashtextextended(${w},0))`;
+      pending = scoped(w, first.id, "write", async (_tx, role) => {
+        acquired++;
+        return role;
+      });
+      await lock`select pg_sleep(0.15)`;
+    });
+    expect(await pending).toBe("owner");
+    expect(await backend()).not.toBe(initial);
+    expect(acquired).toBe(1);
+    let attempts = 0;
+    await expect(
+      scoped(w, first.id, "write", async (tx) => {
+        attempts++;
+        await tx.execute(sql`set local statement_timeout='10ms'`);
+        await tx.execute(sql`select pg_sleep(1)`);
+      }),
+    ).rejects.toThrow();
+    expect(attempts).toBe(1);
     const second = await agency.createProject(w, "South");
     const foreign = await client.createProject(other, "Hidden");
     const input = {

@@ -7,6 +7,7 @@ import {
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { temporaryDatabaseError } from "./checkpoint";
 import { auditEvents, projects, workspaces } from "./workspace-schema";
 
 export type Tx = Parameters<Parameters<Database["db"]["transaction"]>[0]>[0];
@@ -63,18 +64,26 @@ export function tenant(database: Database, actor: CurrentUser) {
     mode: "read" | "write",
     action: (tx: Tx, role: WorkspaceRole) => Promise<T>,
   ) {
-    return database.db.transaction(async (tx) => {
-      await setScope(tx, actor.id, workspaceId, projectId ?? "portfolio", "");
-      if (mode === "write") {
-        await tx.execute(
-          sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId},0))`,
-        );
-      }
-      const [entry] = await tx
-        .select({ role: workspaceFields.role })
-        .from(workspaces)
-        .where(eq(workspaces.id, workspaceId));
-      return action(tx, required(entry).role);
+    let started = false;
+    const attempt = () =>
+      database.db.transaction(async (tx) => {
+        await setScope(tx, actor.id, workspaceId, projectId ?? "portfolio", "");
+        if (mode === "write") {
+          await tx.execute(
+            sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId},0))`,
+          );
+        }
+        const [entry] = await tx
+          .select({ role: workspaceFields.role })
+          .from(workspaces)
+          .where(eq(workspaces.id, workspaceId));
+        const role = required(entry).role;
+        started = true;
+        return action(tx, role);
+      });
+    return attempt().catch((error) => {
+      if (started || !temporaryDatabaseError(error)) throw error;
+      return attempt();
     });
   }
 

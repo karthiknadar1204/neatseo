@@ -21,7 +21,18 @@ type Prepared = {
 
 const minute = 60_000;
 const hour = 60 * minute;
-export function recoveringReceipt(row: Inventory) {
+export type ProfileProgress = Pick<
+  Inventory,
+  | "profileStatus"
+  | "profileError"
+  | "profileJob"
+  | "profileLocked"
+  | "profileAttempts"
+> & {
+  snapshot: Pick<NonNullable<Inventory["snapshot"]>, "id" | "at"> | null;
+};
+
+export function recoveringReceipt(row: ProfileProgress) {
   const job = row.profileJob;
   return (
     row.profileStatus === "uncertain" &&
@@ -32,7 +43,7 @@ export function recoveringReceipt(row: Inventory) {
     Date.now() - Date.parse(job.submittedAt) < day
   );
 }
-export function retryingProfile(row: Inventory) {
+export function retryingProfile(row: ProfileProgress) {
   return (
     row.profileStatus === "failed" &&
     !row.profileLocked &&

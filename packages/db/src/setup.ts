@@ -25,7 +25,11 @@ import { tenant, setScope, required, WorkspaceError, type Tx } from "./tenant";
 import { projects } from "./workspace-schema";
 import { siteProfiles, projectDomains, siteReads } from "./site-schema";
 import { inventories, type Inventory } from "./inventory-schema";
-import { recoveringReceipt, retryingProfile } from "./inventory-profile";
+import {
+  recoveringReceipt,
+  retryingProfile,
+  type ProfileProgress,
+} from "./inventory-profile";
 import { scopeChanged, queueProfile, type Site } from "./inventory";
 import { readGoogleLinks } from "./google-service";
 import { googleGrants, searchDaily } from "./google-schema";
@@ -173,7 +177,9 @@ export function setupDirectory(database: Database, actor: CurrentUser) {
   return { list, open };
 }
 
-function inventoryState(current: Inventory | null): SetupState["inventory"] {
+function inventoryState(
+  current: (ProfileProgress & Pick<Inventory, "status" | "profile">) | null,
+): SetupState["inventory"] {
   if (!current) return "missing";
   if (current.status === "running" || current.status === "queued")
     return "scanning";
@@ -195,9 +201,34 @@ function inventoryState(current: Inventory | null): SetupState["inventory"] {
   return "ready";
 }
 
-async function facts(tx: Tx, scope: ProviderScope, site: Site) {
+type SnapshotSummary = Pick<
+  NonNullable<Inventory["snapshot"]>,
+  "id" | "at" | "digest"
+>;
+
+async function facts(
+  tx: Tx,
+  scope: ProviderScope,
+  site: Site,
+  includePages: boolean,
+) {
+  const i = inventories;
   const [scan] = await tx
-    .select()
+    .select({
+      url: i.url,
+      exclusions: i.exclusions,
+      status: i.status,
+      profile: i.profile,
+      profileStatus: i.profileStatus,
+      profileError: i.profileError,
+      profileLocked: i.profileLocked,
+      profileJob: i.profileJob,
+      profileAttempts: i.profileAttempts,
+      snapshot: includePages
+        ? i.snapshot
+        : sql<SnapshotSummary | null>`case when ${i.snapshot} is not null then
+        jsonb_build_object('id', ${i.snapshot}->'id', 'at', ${i.snapshot}->'at', 'digest', ${i.snapshot}->'digest') end`,
+    })
     .from(inventories)
     .where(matches(scope, inventories));
   const current = scan && !scopeChanged(site, scan) ? scan : null;
@@ -408,7 +439,7 @@ export async function setupSnapshot(
     preferences: pref,
     inventory,
     published,
-  } = await facts(tx, scope, site);
+  } = await facts(tx, scope, site, false);
   const earliest =
     link && google === "ready"
       ? await firstSearchDate(tx, setup, link.id)
@@ -522,7 +553,7 @@ export function setupService(
   }
   function edit(changes: Partial<SetupPreferences>) {
     return access("write", async (tx, site, setup) => {
-      const old = (await facts(tx, scope, site)).preferences;
+      const old = (await facts(tx, scope, site, false)).preferences;
       const pref = { ...old, ...changes };
       await changeResearchMarket(tx, scope, site.url, old, pref);
       const business =
@@ -572,10 +603,17 @@ export function setupService(
   }
   function repositoryInputs() {
     return access("read", async (tx, site) => {
-      const { preferences: pref, snapshot } = await facts(tx, scope, site);
+      const { preferences: pref, snapshot } = await facts(
+        tx,
+        scope,
+        site,
+        true,
+      );
       const { name, verified } = await siteProof(tx, scope, site);
       const pages =
-        snapshot && snapshot.source !== "repo" ? snapshot.pages : [];
+        snapshot && "pages" in snapshot && snapshot.source !== "repo"
+          ? snapshot.pages
+          : [];
       return {
         site: site.url,
         exclusions: site.exclusions,
@@ -1237,7 +1275,7 @@ export function setupService(
     preferences: () =>
       access(
         "read",
-        async (tx, site) => (await facts(tx, scope, site)).preferences,
+        async (tx, site) => (await facts(tx, scope, site, false)).preferences,
       ),
     state: (live: Live) =>
       access("read", (tx, site) =>

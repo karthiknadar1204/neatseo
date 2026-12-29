@@ -46,7 +46,8 @@ type Variables = Identity & {
   service: Service;
   scope: { workspaceId: string; projectId: string };
   view: (
-    refresh?: boolean | "recheck" | "merge" | "github",
+    refresh?:
+      boolean | "recheck" | "merge" | "github" | "repository" | "google",
     google?: SetupState["google"],
   ) => Promise<SetupState>;
   search: (connect: boolean) => Promise<SetupState["google"]>;
@@ -151,18 +152,25 @@ export function setupRoutes(
       workspaceId,
       projectId,
     });
-    const search = async (connect: boolean) =>
+    const search = async (connect: boolean, url?: string) =>
       verifySearch(
         googleService(database, c.var.actor, workspaceId, projectId, vault),
         service,
         google,
-        (await service.current()).site,
+        url ?? (await service.current()).site,
         connect,
       );
     c.set("scope", { workspaceId, projectId });
     c.set("service", service);
     c.set("search", search);
     c.set("view", async (refresh, googleStatus) => {
+      if (!refresh)
+        return service.state({
+          github: github.configured ? "ready" : "disabled",
+          google: googleStatus,
+          available:
+            !!workflows?.setup && (await workflows.health()) === "ready",
+        });
       const { setup, site, verified } = await service.current();
       const repo = setup.repository;
       if (refresh === "recheck" && (!repo || repo.ownerId !== c.var.actor.id))
@@ -179,8 +187,7 @@ export function setupRoutes(
           : prior
             ? null
             : "initial";
-      const available =
-        !!workflows?.setup && (await workflows.health()) === "ready";
+      const health = workflows?.setup ? workflows.health() : null;
       const git: SetupState["github"] | Promise<SetupState["github"]> =
         !github.configured
           ? "disabled"
@@ -188,7 +195,8 @@ export function setupRoutes(
             ? "missing"
             : repo.ownerId !== c.var.actor.id
               ? "revoked"
-              : refresh
+              : refresh !== "google" &&
+                  !(refresh === "repository" && setup.githubJob)
                 ? refreshBinding(
                     service,
                     repo,
@@ -199,16 +207,18 @@ export function setupRoutes(
                 : repo.canPublish
                   ? "ready"
                   : "read_only";
-      const [githubStatus, property] = await Promise.all([
+      const [githubStatus, property, readiness] = await Promise.all([
         git,
-        (refresh === true || refresh === "merge") && google
-          ? search(false)
+        (refresh === true || refresh === "merge" || refresh === "google") &&
+        google
+          ? search(false, site)
           : googleStatus,
+        health,
       ]);
       return service.state({
         github: githubStatus,
         google: property,
-        available,
+        available: readiness === "ready",
       });
     });
     await next();
@@ -216,7 +226,11 @@ export function setupRoutes(
   project.get("/", async (c) => {
     const refresh = c.req.query("refresh");
     return c.json(
-      await c.var.view(refresh === "github" ? "github" : refresh === "1"),
+      await c.var.view(
+        refresh === "github" || refresh === "repository" || refresh === "google"
+          ? refresh
+          : refresh === "1",
+      ),
     );
   });
   project.post("/inspect", json(empty), async (c) => {

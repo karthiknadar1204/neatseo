@@ -31,15 +31,27 @@ export function connectRuntime(url: string, max: number, endpoint?: Endpoint) {
   const pool = new Pool({
     connectionString: target.href,
     max,
+    keepAlive: true,
+    keepAliveInitialDelayMillis: 5000,
     connectionTimeoutMillis: 10000,
     idleTimeoutMillis: 20000,
     query_timeout: 17_000,
     maxLifetimeSeconds: 300,
     ssl: { rejectUnauthorized },
   });
+  const seen = new WeakSet<Error>();
   function disconnected(error: Error) {
+    if (seen.has(error)) return;
+    seen.add(error);
     recordDisconnect(error);
-    console.warn(JSON.stringify({ event: "database_disconnect" }));
+    console.warn(
+      JSON.stringify({
+        event: "database_disconnect",
+        code: (error as NodeJS.ErrnoException).code,
+        waiting: pool.waitingCount,
+        active: pool.totalCount - pool.idleCount,
+      }),
+    );
   }
   pool.on("error", disconnected);
   pool.on("connect", (client) => {
