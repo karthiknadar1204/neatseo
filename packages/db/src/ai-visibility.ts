@@ -5,6 +5,7 @@ import {
   ownsSourcePage,
   sourceDomain,
   type ReportRecord,
+  type SourceReport,
   type VisibilityData,
   type VisibilityQuery,
   type VisibilitySample,
@@ -12,6 +13,7 @@ import {
 import type { ProviderScope } from "./provider-targets";
 import type { Tx } from "./tenant";
 import { reportDays } from "./report-records";
+import { retainedSources } from "./source-report";
 import { visibilityGaps } from "./visibility-gaps";
 
 function period(timeZone: string, days: number) {
@@ -35,18 +37,27 @@ export async function visibilityData(
 ): Promise<VisibilityData> {
   const window = period(timeZone, Number(query.days ?? 30));
   const samples = new Map<string, VisibilitySample>();
+  const evidence = new Map<string, Parameters<typeof retainedSources>[0]>();
   const sets = await reportDays(
     tx,
     scope,
     window,
     false,
-    (r, { run, topic, hits, pages, entities }) => {
+    (r, { run, topic, hits, pages, entities, sources }) => {
       if (r.day < window.from) return;
       const [company, ...others] = entities;
       const domains = new Set(company?.domains?.map(sourceDomain));
       const confirmed = hits.filter(
         (h) => r.answered && !h.review && h.kind !== "domain",
       );
+      if (sources?.length && r.answered) {
+        evidence.set(r.checkId, {
+          row: r,
+          sources,
+          entities,
+          names: confirmed.map((h) => h.name),
+        });
+      }
       const {
         checkId,
         question,
@@ -139,6 +150,7 @@ export async function visibilityData(
           : [],
       });
     },
+    query.sources ? window.from : undefined,
   );
   const all = sets.flatMap((d) => d.records).reverse();
   const choices = new Map<string, VisibilityData["options"][number]>();
@@ -202,6 +214,12 @@ export async function visibilityData(
       r.track === selected.track,
   );
   const byTarget = new Map<string, VisibilityData["channels"][number]>();
+  const sourceSamples: VisibilitySample[] = [];
+  const sourceReport: SourceReport = {
+    company: filtered[0]?.company ?? "",
+    citations: [],
+    ownedPages: [],
+  };
   for (const r of all) {
     if (
       !selected ||
@@ -211,6 +229,20 @@ export async function visibilityData(
       r.track !== selected.track
     )
       continue;
+    if (
+      query.sources &&
+      (query.sources === "apps"
+        ? r.channel === "app"
+        : r.target === selected.target)
+    ) {
+      if (query.sources === "apps") sourceSamples.push(samples.get(r.checkId)!);
+      const retained = evidence.get(r.checkId);
+      if (retained) {
+        const { citations, ownedPages } = retainedSources(retained);
+        sourceReport.citations.push(...citations);
+        sourceReport.ownedPages.push(...ownedPages);
+      }
+    }
     const summary = byTarget.get(r.target) ?? {
       target: r.target,
       attempted: 0,
@@ -244,6 +276,8 @@ export async function visibilityData(
     ...window,
     options,
     selected,
+    ...(query.sources && { sourceReport }),
+    ...(query.sources === "apps" && { sourceSamples }),
     channels: [...byTarget.values()],
     samples: current.map((r) => samples.get(r.checkId)!),
     metrics: calculateMetrics(current),

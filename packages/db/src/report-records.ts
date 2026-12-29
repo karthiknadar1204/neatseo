@@ -6,6 +6,7 @@ import {
   metricVersion,
   reportRecord,
   type Metrics,
+  type AnswerSource,
   type Capture,
   type Judgment,
   type Mention,
@@ -61,6 +62,7 @@ type Raw = Pick<
   entities: MentionEntity[];
   hits: Mention[];
   pages: string[];
+  sources?: AnswerSource[];
   judgments: Judgment[];
   specificityLabel: ReportRecord["specificity"] | null;
 };
@@ -98,6 +100,7 @@ function record(day: string, raw: Raw): ReportRecord {
     judgments,
     specificityLabel,
     pages,
+    sources: _sources,
     route,
     capture,
     observedModel,
@@ -187,8 +190,12 @@ export async function reportDays(
   useDaily: boolean,
   collect?: (
     row: ReportRecord,
-    facts: Pick<Raw, "run" | "topic" | "entities" | "pages" | "hits">,
+    facts: Pick<
+      Raw,
+      "run" | "topic" | "entities" | "pages" | "hits" | "sources"
+    >,
   ) => void,
+  sourcesFrom?: string,
 ): Promise<Day[]> {
   const { workspaceId, projectId } = scope;
   const { timeZone } = period;
@@ -203,6 +210,10 @@ export async function reportDays(
       : period.previousFrom && period.previousTo
         ? sql`(${betweenDays(period.previousFrom, period.previousTo)} or ${betweenDays(period.from, period.to)})`
         : betweenDays(period.from, period.to);
+  const sourceFields = sourcesFrom
+    ? sql`coalesce(array_agg(p.data order by p.position)
+        filter (where s.day >= ${sourcesFrom}::date), '{}') as sources,`
+    : sql.empty();
   const { rows } = await tx.execute<Result>(sql`
  with samples as materialized (
    select o.id as "observationId", o.prompt_id as "promptId", o.revision, o.check_id as "checkId", o.repeat,
@@ -261,11 +272,17 @@ export async function reportDays(
     array(select j.data from judgments j
       where (j.workspace_id,j.project_id,j.answer_id,j.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
       order by j.position) as judgments,
-    array(select p.data->>'page' from answer_sources p
-      where (p.workspace_id,p.project_id,p.answer_id,p.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
-      and p.data->>'role'='cited' and p.data->>'firstCitation'='true' and p.data->>'page' is not null) as pages
+    evidence.*
    from samples s join days d on d.day=s.day and d.records is null
     join questions q on (q.version,q.prompt_id,q.revision)=(s.version,s."promptId",s.revision)
+    cross join lateral (
+      select ${sourceFields}
+        coalesce(array_agg(p.data->>'page' order by p.position)
+          filter (where p.data->>'role'='cited' and p.data->>'firstCitation'='true'), '{}') as pages
+      from answer_sources p
+      where (p.workspace_id,p.project_id,p.answer_id,p.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
+        and p.data->>'page' is not null
+    ) evidence
  ), grouped as (
     select day,jsonb_agg(f order by "createdAt","observationId") as raw from facts f group by day
  )

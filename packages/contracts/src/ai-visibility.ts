@@ -3,6 +3,7 @@ import { item } from "./text";
 import { questionKind } from "./library";
 import type { Metrics, ReportRecord, Trend } from "./reports";
 import { resourceId } from "./workspaces";
+import type { SourceReport } from "./source-report";
 
 export const visibilityQuery = z.strictObject({
   days: z.optional(z.enum(["7", "30", "90"])),
@@ -10,6 +11,7 @@ export const visibilityQuery = z.strictObject({
   target: z.optional(item(120)),
   track: z.optional(z.enum(["monitoring", "experiment"])),
   kind: z.optional(questionKind),
+  sources: z.optional(z.enum(["selected", "apps"])),
 });
 export type VisibilityQuery = z.infer<typeof visibilityQuery>;
 export const visibilityDecision = z.strictObject({
@@ -81,7 +83,7 @@ export type VisibilityData = {
     | "search"
     | "supplier"
   >[];
-  selected: Required<Omit<VisibilityQuery, "days">> | null;
+  selected: Required<Omit<VisibilityQuery, "days" | "sources">> | null;
   channels: {
     target: string;
     attempted: number;
@@ -93,6 +95,8 @@ export type VisibilityData = {
     pending: number;
   }[];
   samples: VisibilitySample[];
+  sourceSamples?: VisibilitySample[];
+  sourceReport?: SourceReport;
   metrics: Metrics;
   trend: Trend;
   topics: { name: string; id: string; score: Metrics["topicScore"] }[];

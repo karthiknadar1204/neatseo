@@ -357,3 +357,89 @@ test("question edits, market changes, channel changes and new rivals exclude old
     });
   }
 }, 30000);
+
+test("citation reports preserve titles and only aggregate app evidence from the same cohort", async () => {
+  const { scope, set, service, library } = await setup();
+  const other = await setup();
+  const search = {
+    ...query,
+    market: "United States",
+    kind: "discovery",
+    track: "monitoring",
+  } as const;
+  const sample = { date: date(1, 12), prompt: 0, text: "Orbit" };
+  const external = "https://orbit.invalid/features";
+  const original = external + "?utm_campaign=accounting";
+  const excluded = { ...sample, citations: ["https://unrelated.invalid/"] };
+  await store(actor, scope, set, search.target, search.market, [excluded]);
+  await store(actor, scope, set, "google-mode", search.market, [
+    {
+      ...sample,
+      citations: [original, external],
+      returned: excluded.citations,
+    },
+    { ...excluded, prompt: 3 },
+    { ...excluded, date: date(8, 12) },
+  ]);
+  await store(actor, scope, set, "google-mode", market, [excluded]);
+  await store(actor, other.scope, other.set, "google-mode", search.market, [
+    excluded,
+  ]);
+  await store(actor, scope, set, "google-overview", search.market, [
+    { ...sample, date: date(1, 14), text: "Acme", citations: [targetUrl] },
+    { ...excluded, capture: { citationsComplete: null } },
+  ]);
+  const { revision, catalog, suggestions } = await library.visibilitySetup();
+  const experiment = await library.saveVisibilitySet({
+    company: catalog.company,
+    brandNames: required(catalog.brandNames),
+    competitors: catalog.competitors,
+    revision,
+    track: "experiment",
+    questions: [{ ...required(suggestions[0]), text: required(questions[0]) }],
+  });
+  await store(actor, scope, experiment, "app", search.market, [excluded]);
+
+  const standard = await service.visibility(search);
+  expect(standard.sourceReport).toBeUndefined();
+  expect(standard.sourceSamples).toBeUndefined();
+  const selected = await service.visibility({ ...search, sources: "selected" });
+  expect(selected.sourceSamples).toBeUndefined();
+  expect(selected.sourceReport?.citations).toHaveLength(1);
+  expect(selected.sourceReport?.citations[0]).toMatchObject({
+    channel: "api",
+    checkId: standard.samples[0]?.checkId,
+    page: excluded.citations[0],
+  });
+  const apps = await service.visibility({ ...search, sources: "apps" });
+  const { sourceReport, sourceSamples, ...same } = apps;
+  expect(same).toEqual(standard);
+  expect(sourceSamples).toHaveLength(3);
+  expect(sourceReport?.company).toBe("Acme");
+  expect(sourceReport?.citations).toHaveLength(2);
+  expect(sourceReport?.citations).toMatchObject([
+    { owned: true, page: targetUrl, mentioned: true },
+    {
+      owned: false,
+      page: external,
+      originalUrl: original,
+      title: "Accounting",
+      rivals: ["Orbit"],
+      rivalDomains: ["Orbit"],
+    },
+  ]);
+  for (const row of sourceReport!.citations) {
+    const result = sourceSamples!.find((s) => s.checkId === row.checkId);
+    expect(result).toMatchObject({
+      channel: "app",
+      assistant: row.assistant,
+      citations: true,
+    });
+  }
+  const single = await service.visibility({
+    ...search,
+    target: "google-mode",
+    sources: "selected",
+  });
+  expect(single.sourceReport?.citations).toEqual([sourceReport!.citations[1]!]);
+});
