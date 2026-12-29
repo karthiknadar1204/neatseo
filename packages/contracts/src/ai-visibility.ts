@@ -96,6 +96,7 @@ export type VisibilityData = {
   }[];
   samples: VisibilitySample[];
   sourceSamples?: VisibilitySample[];
+  gapSamples?: VisibilitySample[];
   sourceReport?: SourceReport;
   metrics: Metrics;
   trend: Trend;

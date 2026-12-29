@@ -214,6 +214,7 @@ export async function visibilityData(
       r.track === selected.track,
   );
   const byTarget = new Map<string, VisibilityData["channels"][number]>();
+  const comparable: ReportRecord[] = [];
   const sourceSamples: VisibilitySample[] = [];
   const sourceReport: SourceReport = {
     company: filtered[0]?.company ?? "",
@@ -229,6 +230,7 @@ export async function visibilityData(
       r.track !== selected.track
     )
       continue;
+    comparable.push(r);
     if (
       query.sources &&
       (query.sources === "apps"
@@ -272,6 +274,13 @@ export async function visibilityData(
     rows.push(r);
     groups.set(r.topicId, rows);
   }
+  const gaps = await visibilityGaps(tx, scope, comparable, samples);
+  const supporting = new Set(gaps.flatMap((g) => g.checks));
+  const gapSamples = comparable.flatMap((r) =>
+    r.target !== selected?.target && supporting.has(r.checkId)
+      ? [samples.get(r.checkId)!]
+      : [],
+  );
   return {
     ...window,
     options,
@@ -287,6 +296,7 @@ export async function visibilityData(
       name: samples.get(rows[0]!.checkId)!.topic,
       score: calculateMetrics(rows).topicScore,
     })),
-    gaps: await visibilityGaps(tx, scope, current, samples),
+    gaps,
+    ...(gapSamples.length && { gapSamples }),
   };
 }

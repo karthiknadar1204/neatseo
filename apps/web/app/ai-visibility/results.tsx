@@ -487,6 +487,9 @@ export function Decisions({
     reload: () => void;
   }) {
   const { run, error, pending } = useMutation();
+  const sources = new Map(
+    [...data.samples, ...(data.gapSamples ?? [])].map((s) => [s.checkId, s]),
+  );
   const proposals = data.gaps.filter((g) => g.status !== "rejected");
   if (!proposals.length) return null;
   function decide(id: string, action: "queue" | "dismiss") {
@@ -502,10 +505,17 @@ export function Decisions({
   return (
     <section className="grid gap-3 text-sm">
       <h2 className="text-base font-medium">Repeated gaps</h2>
+      <p className="text-muted-foreground">
+        Across channels. Each gap appeared in two separate runs on the same
+        channel.
+      </p>
       {proposals.map((g) => (
         <Card key={g.id} className="gap-3 p-4">
           <h3 className="font-medium">
             {g.action} · {g.question}
+            <span className="mt-1 block text-xs text-muted-foreground">
+              {sources.get(g.checks[0]!)?.assistant}
+            </span>
           </h3>
           <p className="text-muted-foreground">{g.reason}</p>
           {g.url && (
@@ -524,9 +534,7 @@ export function Decisions({
                 key={id}
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  inspect(data.samples.find((r) => r.checkId === id)!)
-                }
+                onClick={() => inspect(sources.get(id)!)}
               >
                 Answer {i + 1}
               </Button>

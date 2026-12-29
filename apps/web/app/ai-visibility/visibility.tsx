@@ -92,7 +92,9 @@ export function Visibility({
       });
   };
   const inspect = (s: VisibilitySample) => setCheck(s.checkId);
-  const sample = samples.find((s) => s.checkId === check);
+  const sample =
+    samples.find((s) => s.checkId === check) ??
+    data.gapSamples?.find((s) => s.checkId === check);
   const channels = Array.from(
     new Map(
       data.options.map((o) => [

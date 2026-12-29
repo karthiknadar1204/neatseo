@@ -198,10 +198,24 @@ test("two separate rival runs support one decision each and replay never approve
     ]);
   };
   await round(3);
+  await store(actor, scope, set, "nano", market, [
+    {
+      run: randomUUID(),
+      date: date(3, 13),
+      prompt: 0,
+      text: "Orbit handles bookkeeping.",
+    },
+  ]);
   expect((await service.visibility(query)).gaps).toEqual([]);
   await round(2);
   const { gaps } = await service.visibility(query);
   expect(gaps).toHaveLength(2);
+  const other = await service.visibility({ ...query, target: "nano" });
+  expect(other.samples).toHaveLength(1);
+  expect(other.gaps.map((g) => g.id)).toEqual(gaps.map((g) => g.id));
+  expect(other.gapSamples?.map((s) => s.checkId).sort()).toEqual(
+    gaps.flatMap((g) => g.checks).sort(),
+  );
   const mention = required(gaps.find((g) => g.action === "Page update"));
   const citation = required(gaps.find((g) => g.action === "Internal link"));
   expect(mention.url).toBe(targetUrl);
