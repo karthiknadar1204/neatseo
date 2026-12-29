@@ -121,6 +121,7 @@ export function supportsTarget(
 export const quoteInput = z
   .strictObject({
     setId: z.optional(resourceId),
+    repeatCheckId: z.optional(resourceId),
     purpose: z.optional(z.literal("onboarding")),
     variation: z.optional(topicVariation),
     targetIds: z
@@ -141,6 +142,17 @@ export const quoteInput = z
     targetConnections: z.optional(z.record(targetId, resourceId)),
   })
   .check(
+    z.refine(
+      (p) =>
+        !p.repeatCheckId ||
+        (!p.purpose &&
+          p.targetIds.length === 1 &&
+          p.markets.length === 1 &&
+          p.repeats === 1 &&
+          !p.retries &&
+          !p.judgment &&
+          !p.rendering),
+    ),
     z.refine(({ targetConnections, targetIds, connectionId }) => {
       if (!targetConnections) return true;
       const overrides = Object.entries(targetConnections);

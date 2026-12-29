@@ -58,6 +58,8 @@ export * from "./analysis";
 export * from "./reports";
 export * from "./metrics";
 export * from "./ai-visibility";
+export * from "./citation-results";
+export * from "./citation-diagnosis";
 export * from "./breakdowns";
 export * from "./competitors";
 export * from "./claim-rules";

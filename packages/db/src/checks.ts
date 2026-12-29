@@ -1,3 +1,4 @@
+import { repeatMember } from "./citation-repeat";
 import { selectContext } from "./context-selection";
 import { catalogEntities, analysisService } from "./analysis";
 import {
@@ -89,6 +90,7 @@ async function questions(tx: Tx, scope: ProviderScope, quote: Quote) {
       and(
         matches(scope, setMembers),
         eq(setMembers.setId, required(plan.setId)),
+        repeatMember(scope, plan),
       ),
     )
     .orderBy(setMembers.promptId);
@@ -292,6 +294,8 @@ export function checkService(
         input.setVersion,
         undefined,
       );
+      if (quote.data.plan.repeatCheckId)
+        throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
       return saveSchedule(tx, scope, actor.id, quote, input, async () => {
         if (input.startNow)
           return (await enqueue(tx, quote, input.requestKey)).template;

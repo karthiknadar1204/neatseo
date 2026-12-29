@@ -65,6 +65,8 @@ export type EvidenceUnread = {
   why: string;
 };
 export type EvidencePage = {
+  canonical?: string | null;
+  internalLinks?: string[];
   url: string;
   title: string | null;
   publishedAt: string | null;

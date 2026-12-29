@@ -28,6 +28,12 @@ function pairedInterval95(differences: number[]): [number, number] {
   ];
 }
 
+export function matchedInterval(differences: number[]) {
+  return differences.length < minimumQuestions
+    ? null
+    : pairedInterval95(differences);
+}
+
 export function comparisonSettings(r: ReportRecord) {
   return {
     wording: r.question,
@@ -131,20 +137,20 @@ export function comparePeriods(
     differences.push((newRate - oldRate) / matches);
   }
   const matchedQuestions = differences.length;
-  const insufficient = matchedQuestions < minimumQuestions;
+  const interval = matchedInterval(differences);
   return {
     previous: matchedQuestions ? before / matchedQuestions : null,
     current: matchedQuestions ? after / matchedQuestions : null,
     changePoints: matchedQuestions
       ? points((after - before) / matchedQuestions)
       : null,
-    interval: insufficient ? null : pairedInterval95(differences),
+    interval,
     matchedQuestions,
     previousCount,
     currentCount,
     excludedPrevious: previous.length - previousCount,
     excludedCurrent: current.length - currentCount,
-    insufficient,
+    insufficient: interval === null,
     reasons,
   };
 }

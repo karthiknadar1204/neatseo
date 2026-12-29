@@ -1,3 +1,4 @@
+import { repeatMember, validateRepeat } from "./citation-repeat";
 import {
   priceVersion,
   supportsTarget,
@@ -224,7 +225,13 @@ async function questionSource(tx: Tx, scope: ProviderScope, plan: QuoteInput) {
         eq(revisions.revision, setMembers.revision),
       ),
     )
-    .where(and(matches(scope, setMembers), eq(setMembers.setId, setId)));
+    .where(
+      and(
+        matches(scope, setMembers),
+        eq(setMembers.setId, setId),
+        repeatMember(scope, plan),
+      ),
+    );
   const products = context.products
     .filter((p) => questions.some((q) => q.productId === p.id))
     .map((p) => p.name);
@@ -285,6 +292,16 @@ export async function estimate(
   const selected = plan.targetIds.map((id) =>
     required(catalog.find((t) => t.id === id)),
   );
+  if (plan.repeatCheckId) {
+    const original = await validateRepeat(tx, scope, plan, selected[0]);
+    if (
+      assessmentId ||
+      questions.length !== 1 ||
+      questions[0]?.text !== original.question ||
+      version !== original.setVersion
+    )
+      throw new WorkspaceError(409, "QUOTE_CHANGED");
+  }
   if (
     (assessmentId || plan.purpose === "onboarding") &&
     !selected.every(utilityTarget)

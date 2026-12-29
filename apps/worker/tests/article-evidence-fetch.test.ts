@@ -83,3 +83,24 @@ test("Reject short shells after boilerplate is removed and prefer the article da
     page: { publishedAt: "2025-01-01T00:00:00.000Z" },
   });
 });
+
+test("Citation evidence reports the canonical address and existing on-site links without credentials", () => {
+  const html =
+    '<link rel="canonical" href="/courses"><nav><a href="/nav">About</a></nav><main><h2>Details</h2><a href="./draft">Notes</a><a href="./draft">Also</a><a href="https://reader:secret@school.example.org/private">Untrusted</a><a href="https://other.example.org/">Other</a><p>' +
+    "lesson ".repeat(64) +
+    "</p></main>";
+  const page = parseEvidencePage(source, html, "en", true);
+  expect(page).toMatchObject({
+    ok: true,
+    page: {
+      canonical: "https://school.example.org/courses",
+      internalLinks: [
+        "https://school.example.org/nav",
+        "https://school.example.org/draft",
+      ],
+      headings: ["Details"],
+    },
+  });
+  const ordinary = parseEvidencePage(source, html, "en");
+  expect(ordinary.ok && ordinary.page.internalLinks).toBeUndefined();
+});
