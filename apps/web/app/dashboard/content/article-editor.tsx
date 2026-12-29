@@ -20,7 +20,7 @@ import { Tabs, TabsList, TabsTrigger, TabsContent } from "@/components/ui/tabs";
 import { Textarea } from "@/components/ui/textarea";
 import { useDiscard, DiscardDialog } from "./discard-edits";
 import { FormatTools, VisualEditor } from "./article-visual";
-import { Comparison } from "./editorial-report";
+import { Comparison } from "./revision-comparison";
 import { Draft } from "./article-reader";
 import { Reference } from "./reference";
 

@@ -241,7 +241,7 @@ function openRevision() {
   const item = document.getElementById(location.hash.slice(1));
   if (item instanceof HTMLDetailsElement) {
     item.open = true;
-    item.scrollIntoView({ block: "center" });
+    item.scrollIntoView({ block: "start" });
   }
 }
 

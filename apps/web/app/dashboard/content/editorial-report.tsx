@@ -2,7 +2,6 @@ import type {
   ArticleDetail,
   EditorialCommand,
   EditorialReport,
-  EditorialRevision,
   EvidenceSheet,
 } from "@repo/contracts";
 import { CheckCircle2, CircleAlert, History, RotateCcw } from "lucide-react";
@@ -19,6 +18,7 @@ import { Input } from "@/components/ui/input";
 import { time } from "../providers/format";
 import { Choice } from "../search/keywords/market";
 import { Support } from "./article-reader";
+import { HistoryComparison } from "./revision-comparison";
 
 export type Decision = Exclude<EditorialCommand, { action: "edit" }>;
 const verdicts = {
@@ -285,60 +285,6 @@ function Report({
   );
 }
 
-type DraftText = Pick<EditorialRevision, "description" | "markdown"> & {
-  revision?: number;
-};
-function differences(before: EditorialRevision, after: DraftText) {
-  const lines = (revision: DraftText) =>
-    [revision.description, ...revision.markdown.split("\n")].filter((s) =>
-      s.trim(),
-    );
-  const delta = (first: string[], second: string[]) => {
-    const counts = new Map<string, number>();
-    for (const line of second) counts.set(line, (counts.get(line) ?? 0) + 1);
-    return first.filter((line) => {
-      const count = counts.get(line) ?? 0;
-      counts.set(line, count - 1);
-      return count <= 0;
-    });
-  };
-  return {
-    removed: delta(lines(before), lines(after)),
-    added: delta(lines(after), lines(before)),
-  };
-}
-
-export function Comparison({
-  before,
-  after,
-}: {
-  before: EditorialRevision;
-  after: DraftText;
-}) {
-  const { added, removed } = differences(before, after);
-  return (
-    <section className="grid gap-2">
-      <h4 className="font-medium">
-        Changes from revision {before.revision} to{" "}
-        {after.revision ?? "unsaved draft"}
-      </h4>
-      {!removed.length && !added.length && (
-        <p className="text-muted-foreground">No added or removed lines.</p>
-      )}
-      {removed.map((s, i) => (
-        <del key={i} className="rounded-md bg-destructive/10 p-2 no-underline">
-          − {s}
-        </del>
-      ))}
-      {added.map((s, i) => (
-        <ins key={i} className="rounded-md bg-chart-3/10 p-2 no-underline">
-          + {s}
-        </ins>
-      ))}
-    </section>
-  );
-}
-
 export function Revisions({
   data,
   restore,
@@ -347,6 +293,7 @@ export function Revisions({
   restore: ((action: Decision) => void) | null;
 }) {
   const history = data.editorial;
+  const [open, setOpen] = useState(new Set<number>());
   if (!history?.revisions.length) return null;
   const current = history.revisions.at(-1)!;
   return (
@@ -358,7 +305,16 @@ export function Revisions({
         <details
           id={`article-revision-${r.revision}`}
           key={r.revision}
-          className="min-w-0 border-t py-2"
+          className="min-w-0 scroll-mt-32 border-t py-2"
+          onToggle={(event) => {
+            const visible = event.currentTarget.open;
+            setOpen((previous) => {
+              const next = new Set(previous);
+              if (visible) next.add(r.revision);
+              else next.delete(r.revision);
+              return next;
+            });
+          }}
         >
           <summary className="cursor-pointer text-sm">
             <span className="font-medium">
@@ -373,48 +329,54 @@ export function Revisions({
               {time(r.at)} {r.report && " · Score " + r.report.score + "/100"}
             </span>
           </summary>
-          <div className="mt-4 grid min-w-0 gap-4 text-sm">
-            {r.feedback && (
-              <blockquote className="whitespace-pre-wrap border-l-2 pl-3 text-muted-foreground">
-                {r.feedback}
-              </blockquote>
-            )}
-            {history.decisions
-              .filter((d) => d.revision === r.revision)
-              .map((d, i) => (
-                <p key={i}>
-                  {decisions[d.action]} · {time(d.at)}
-                </p>
-              ))}
-            {r !== current && <Comparison before={r} after={current} />}
-            <details>
-              <summary className="cursor-pointer">Saved text</summary>
-              <p className="my-3 text-muted-foreground">{r.description}</p>
-              <pre className="whitespace-pre-wrap">{r.markdown}</pre>
-            </details>
-            {r.report && (
+          {open.has(r.revision) && (
+            <div className="mt-4 grid min-w-0 gap-4 text-sm">
+              {r.feedback && (
+                <blockquote className="whitespace-pre-wrap border-l-2 pl-3 text-muted-foreground">
+                  {r.feedback}
+                </blockquote>
+              )}
+              {history.decisions
+                .filter((d) => d.revision === r.revision)
+                .map((d, i) => (
+                  <p key={i}>
+                    {decisions[d.action]} · {time(d.at)}
+                  </p>
+                ))}
+              <HistoryComparison revision={r} revisions={history.revisions} />
               <details>
-                <summary className="mb-3 cursor-pointer">Saved review</summary>
-                <Report report={r.report} sheet={data.evidence} />
+                <summary className="cursor-pointer">Saved text</summary>
+                <p className="my-3 text-muted-foreground">{r.description}</p>
+                <pre className="whitespace-pre-wrap [overflow-wrap:anywhere]">
+                  {r.markdown}
+                </pre>
               </details>
-            )}
-            {r !== current && restore && (
-              <Button
-                variant="outline"
-                className="justify-self-start"
-                onClick={() =>
-                  restore({
-                    action: "restore",
-                    id: data.id,
-                    updatedAt: data.updatedAt,
-                    revision: r.revision,
-                  })
-                }
-              >
-                <RotateCcw /> Restore revision {r.revision}
-              </Button>
-            )}
-          </div>
+              {r.report && (
+                <details>
+                  <summary className="mb-3 cursor-pointer">
+                    Saved review
+                  </summary>
+                  <Report report={r.report} sheet={data.evidence} />
+                </details>
+              )}
+              {r !== current && restore && (
+                <Button
+                  variant="outline"
+                  className="justify-self-start"
+                  onClick={() =>
+                    restore({
+                      action: "restore",
+                      id: data.id,
+                      updatedAt: data.updatedAt,
+                      revision: r.revision,
+                    })
+                  }
+                >
+                  <RotateCcw /> Restore revision {r.revision}
+                </Button>
+              )}
+            </div>
+          )}
         </details>
       ))}
     </section>

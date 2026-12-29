@@ -972,6 +972,20 @@ test("34 · Approvals are revision-specific, stale edits are refused and restori
       .click();
     await expect(page).toHaveURL(/#article-revision-2$/);
     await expect(page.getByText("Changes from revision 2 to 3")).toBeVisible();
+    const comparison = page.getByRole("combobox", {
+      name: "Compare with revision",
+    });
+    await comparison.click();
+    await page.getByRole("option", { name: "Revision 1" }).click();
+    await expect(page.getByText("Changes from revision 1 to 2")).toBeVisible();
+    await comparison.click();
+    await page.getByRole("option", { name: "Revision 3" }).click();
+    await expect(
+      page.locator("ins mark").filter({ hasText: "Confirmed" }),
+    ).toBeVisible();
+    await expect(
+      page.getByText("Meta description", { exact: true }),
+    ).toBeVisible();
     await button(page, "Restore revision 2").click();
     await button(page.getByRole("dialog"), "Restore revision").click();
     await expect(

@@ -82,6 +82,30 @@ test("51 · Visual edits preserve link targets and table structure through undo,
     await expect(
       page.locator("ins").filter({ hasText: "Confirmed" }),
     ).toBeVisible();
+    await expect(
+      page.locator("del mark").filter({ hasText: "Match" }),
+    ).toBeVisible();
+    await expect(
+      page.locator("ins mark").filter({ hasText: "Confirmed" }),
+    ).toBeVisible();
+    await button(page, "Unified").click();
+    await expect(button(page, "Unified")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await button(page, "Markdown").click();
+    await expect(button(page, "Markdown")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await expect(
+      page.locator("ins").filter({ hasText: "payment reference" }),
+    ).toContainText(
+      `**Compare** the [payment reference](${original.draft.citations[0].url})`,
+    );
+    await button(page, "Markdown").click();
+    await button(page, "Split").click();
+    await expect(button(page, "Split")).toHaveAttribute("aria-pressed", "true");
     await page.getByRole("combobox", { name: "Compare with" }).click();
     await page.getByRole("option", { name: "Revision 1" }).click();
     await button(page, "Load revision 1 into editor").click();
@@ -101,6 +125,56 @@ test("51 · Visual edits preserve link targets and table structure through undo,
     expect(result.draft.markdown).toBe(expected);
     expect(result.revision).toBe(original.revision + 1);
     expect(result.review).toBe("blocked");
+  });
+});
+
+test("Revision comparison shows a changed link destination and expands unchanged lines", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    const path = await open(page, user.id);
+    const { draft } = await (await page.request.get(path)).json();
+    await tab(page, "Markdown").click();
+    const body = page.getByLabel("Article Markdown");
+    const original = await body.inputValue();
+    const source = new URL(draft.citations[0].url);
+    await body.fill(original.replace("Compare the", " Compare the"));
+    await tab(page, "Compare").click();
+    await page.getByRole("button", { name: /Spacing changed/ }).click();
+    await expect(button(page, "Markdown")).toHaveAttribute(
+      "aria-pressed",
+      "true",
+    );
+    await button(page, "Markdown").click();
+    await tab(page, "Markdown").click();
+    await body.fill(
+      original.replace(source.href, new URL("/updated", source).href),
+    );
+    await tab(page, "Compare").click();
+    await expect(page.locator("ins small mark")).toHaveText("updated");
+    await expect(page.locator("del small mark")).toHaveText(
+      source.pathname.slice(1),
+    );
+    await tab(page, "Markdown").click();
+    await body.fill(original + "\n\nCheck the payment date.");
+    await tab(page, "Compare").click();
+    const show = page.getByRole("button", { name: /Show \d+ unchanged lines/ });
+    await show.click();
+    await expect(show).toHaveCount(0);
+    await expect(
+      page.getByRole("link", { name: "payment reference" }).first(),
+    ).toBeVisible();
+    await tab(page, "Markdown").click();
+    const [heading, ...sections] = original.split("\n\n");
+    await body.fill([...sections, heading].join("\n\n"));
+    await tab(page, "Compare").click();
+    await expect(
+      page.locator("del").filter({ hasText: heading!.slice(3) }),
+    ).toBeVisible();
+    await expect(
+      page.locator("ins").filter({ hasText: heading!.slice(3) }),
+    ).toBeVisible();
   });
 });
 
@@ -127,6 +201,14 @@ test("51 · Phone editor preserves unsaved work and accepts only safe web links"
     await expect(page.getByLabel("Article Markdown")).toHaveValue(
       /^## \[Verify the reference\]\(https:\/\/accounts\.example\.org\/reference\)/,
     );
+    await tab(page, "Compare").click();
+    await button(page, "Markdown").click();
+    await expect(
+      page.locator("ins").filter({ hasText: "Verify the reference" }),
+    ).toContainText(
+      "[Verify the reference](https://accounts.example.org/reference)",
+    );
+    await fitsPhone(page);
     await button(page, "Cancel").click();
     await button(page, "Keep editing").click();
     await tab(page, "Visual").click();
