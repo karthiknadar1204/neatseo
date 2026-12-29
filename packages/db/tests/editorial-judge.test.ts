@@ -350,6 +350,11 @@ test("blocks mismatched offer combinations even when individual numbers are pres
   });
 });
 test("patches only blocking sections and rejects unsafe replacements", () => {
+  expect(
+    repairTargets(ctx, [
+      { ...issue, code: "heading_hierarchy", passage: "Missing section" },
+    ]),
+  ).toEqual([]);
   const targets = repairTargets(ctx, [
     issue,
     { ...issue, severity: "warning", passage: "Check" },

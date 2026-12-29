@@ -11,7 +11,21 @@ import {
   productQuotes,
 } from "../src/article-evidence-facts";
 import { pageSource } from "../src/article-evidence-sources";
-import { citationChecks, inspectSource } from "../src/editorial-live";
+import {
+  citationChecks,
+  inspectSource,
+  sourceContains,
+} from "../src/editorial-live";
+
+test("recovery and verification normalize the same live passages without changing amounts", () => {
+  const contains = sourceContains("## Delivery\nOur TEAM’s setup costs $ 140.");
+  expect(
+    contains({ id: "f1", quote: "Our team's setup costs $140." }),
+  ).toBeTrue();
+  expect(
+    contains({ id: "f2", quote: "Our team's setup costs $14." }),
+  ).toBeFalse();
+});
 
 const domain = "studio.example.org";
 const offer = "Evening classes cost $29.";

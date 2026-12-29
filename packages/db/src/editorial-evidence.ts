@@ -27,7 +27,7 @@ import {
 } from "./article-runtime";
 import { overlap } from "./content-order";
 import type { EditorialContext } from "./editorial-context";
-import { retained, sourceReadKey } from "./editorial-live";
+import { sourceContains, sourceReadKey } from "./editorial-live";
 import { articleSearchTerm } from "./keyword-rules";
 
 export function disputedClaims(issues: EditorialIssue[]) {
@@ -217,13 +217,13 @@ export async function currentPassages(
         read.ok &&
         safeUrl(read.page.url) &&
         pageKey(read.page.url) === pageKey(url)
-          ? read.page.text
-          : "",
+          ? sourceContains(read.page.text)
+          : null,
       ] as const;
     }),
   );
-  const texts = new Map(pages);
+  const sources = new Map(pages);
   return evidencePassages(evidence.facts).filter((fact) =>
-    retained(texts.get(fact.url) ?? "", fact),
+    sources.get(fact.url)?.(fact),
   );
 }

@@ -4237,6 +4237,73 @@ test("57C · turning off automatic improvements cancels a leased page update and
   await lease.build.guard();
 });
 
+test("a scheduled page update checkpoints restored linked sections before verification", async () => {
+  const { scope, service } = await project("Page sections");
+  const url = website(scope);
+  const snapshot = snapshotFor(url);
+  const headings = ["Speak with a tutor", "Compare the schedules"];
+  Object.assign(snapshot.pages[0]!, { exact: true, linkedSections: headings });
+  await admin.db
+    .update(inventories)
+    .set({ snapshot })
+    .where(eq(inventories.projectId, scope.projectId));
+  await admin.db
+    .update(siteProfiles)
+    .set({
+      content: { ...initialContent(url, owner.id), enabled: true },
+    })
+    .where(eq(siteProfiles.projectId, scope.projectId));
+  const { row, authorization } = await scheduledManuscript(
+    scope,
+    "Study schedules",
+  );
+  const plan = { ...row.plan!, mode: "edit" as const, targetUrl: url };
+  const draft = {
+    ...row.draft!,
+    markdown:
+      row.draft!.markdown +
+      "\n\n## Speak with a tutor\n\nAsk about timetables.",
+  };
+  await admin.db
+    .update(articleRuns)
+    .set({
+      status: "queued",
+      stage: "verify",
+      nextAt: new Date(),
+      draft,
+      plan,
+      editorial: newHistory(plan, draft, new Date()),
+      input: { ...row.input, target: url },
+      context: {
+        ...row.context,
+        authorization,
+        previous: "scheduled",
+        check: { id: randomUUID(), manual: false, refused: 0 },
+        verification: {
+          start: 1,
+          manual: false,
+          passes: 0,
+          patches: 0,
+          numeric: false,
+        },
+      },
+    })
+    .where(eq(articleRuns.id, row.id));
+  await advance(scope);
+  const result = await service.detail(row.id);
+  expect(result.status).toBe("queued");
+  expect(result.review).toBe("checking");
+  expect(result.receipts).toEqual([]);
+  expect(result.editorial?.revisions).toHaveLength(2);
+  expect(result.editorial?.revisions[0]?.markdown).toBe(draft.markdown);
+  expect(result.editorial?.revisions[1]?.report).toBeNull();
+  const restored = result.editorial!.revisions[1]!.markdown;
+  expect(restored.split("\n").filter((s) => s.startsWith("## "))).toEqual(
+    headings.map((h) => "## " + h),
+  );
+  expect(result.publication).toBeNull();
+});
+
 test("scheduled editorial recovery reconciles an uncertain supplemental search without resubmission or release", async () => {
   const { scope, service } = await project("Automatic evidence recovery");
   const { row, authorization } = await scheduledManuscript(

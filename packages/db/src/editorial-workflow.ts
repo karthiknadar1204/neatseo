@@ -182,14 +182,27 @@ export async function reviewPass(
         : "The editor returned no usable changes. Your previous draft is intact. Try more specific feedback or edit it directly.",
     };
   }
+  if (!progress.restored && hasMissingSection(ctx)) {
+    const restored = await restoreLinkedSections(ctx, runtime);
+    if (restored.draft.markdown !== revision.markdown) {
+      const draft = synchronizeArticle({ ...ctx, draft: restored.draft });
+      history.revisions.push(
+        snapshot(ctx.plan, draft, "repair", revision.revision + 1, new Date()),
+      );
+      progress.restored = true;
+      return {
+        draft,
+        editorial: history,
+        signature: editorialSignature(ctx.plan, draft, ctx.input.keyword),
+        context: { ...run.context, verification: progress },
+        step: "Checking the restored sections",
+        reason: null,
+      };
+    }
+    progress.restored = progress.passes > 0;
+  }
   revision.ownerFacts = ctx.input.ownerFacts;
-  const restore = !progress.restored && hasMissingSection(ctx);
-  const structure = restore ? await restoreLinkedSections(ctx, runtime) : null;
-  if (restore) progress.restored = true;
-  const initial = editorialChecks(
-    structure ? { ...ctx, draft: structure.draft } : ctx,
-  );
-  if (structure) initial.fixes.push(...structure.fixes);
+  const initial = editorialChecks(ctx);
   let normalized = { ...ctx, plan: initial.plan, draft: initial.draft };
   const numeric = initial.issues.filter(
     (i) => i.code === "unsupported_number" && i.severity === "block",

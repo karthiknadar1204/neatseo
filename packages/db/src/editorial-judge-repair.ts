@@ -253,6 +253,7 @@ export function repairTargets(
       if (plan.mode === "new") add("slug", "Slug", plan.slug, issue);
       continue;
     }
+    if (issue.code === "heading_hierarchy" && issue.passage) continue;
     const needle = issue.passage?.trim().toLowerCase();
     const match =
       needle &&

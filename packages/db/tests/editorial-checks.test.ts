@@ -878,6 +878,14 @@ test("a linked section keeps its body and position even when another heading mas
     sections: [{ id: "section_3", heading: "Speaking confidence" }],
   });
   const result = repair.apply("@@section_3\n" + missing);
+  expect(repair.apply(missing)).toEqual(result);
+  for (const reply of [
+    "@@section_2\n" + missing,
+    "## Unplanned\n" + missing,
+    "<iframe>\n" + missing,
+    "Too short.",
+  ])
+    expect(repair.apply(reply)).toEqual({ draft: ctx.draft, fixes: [] });
   const restored = { ...ctx, draft: result.draft };
   expect(result.draft.markdown).toContain(
     "## Speaking confidence\n\n" + missing,
@@ -915,6 +923,7 @@ test("missing, partial, thin or unsafe linked section repairs cannot replace an 
   const repair = sectionRepair(ctx)!;
   for (const reply of [
     "",
+    practice,
     "@@section_2\n" + practice,
     "@@section_2\n" + practice + "\n@@section_3\nJust a sentence.",
     "@@section_2\n" +

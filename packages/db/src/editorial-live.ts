@@ -87,7 +87,7 @@ function normalize(text: string) {
     .replace(/\s+/g, " ")
     .trim();
 }
-export function retained(body: string, passage: Passage) {
+function retained(body: string, passage: Passage) {
   const quote = normalize(passage.quote).replace(/[.!?。]+$/u, "");
   if (!quote) return false;
   let index = body.indexOf(quote);
@@ -107,6 +107,16 @@ export function retained(body: string, passage: Passage) {
     index = body.indexOf(quote, index + 1);
   }
   return false;
+}
+
+export function sourceContains(text: string) {
+  const body = normalize(text);
+  let flattened: string | undefined;
+  return (passage: Passage) => {
+    if (retained(body, passage)) return true;
+    flattened ??= normalize(text.replace(/\s+/gu, " "));
+    return flattened !== body && retained(flattened, passage);
+  };
 }
 
 export function inspectSource(
@@ -152,15 +162,8 @@ export function inspectSource(
       },
     ];
   }
-  const body = normalize(read.page.text);
-  const unmatched = passages.filter(
-    (group) => !group.some((p) => retained(body, p)),
-  );
-  if (!unmatched.length) return [];
-  const flattened = normalize(read.page.text.replace(/\s+/gu, " "));
-  const missing = unmatched.filter(
-    (group) => !group.some((p) => retained(flattened, p)),
-  );
+  const contains = sourceContains(read.page.text);
+  const missing = passages.filter((group) => !group.some(contains));
   if (!missing.length) return [];
   return [
     {
