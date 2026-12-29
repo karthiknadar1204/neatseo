@@ -6,6 +6,7 @@ import {
   contextPages,
   dueContext,
   finishContext,
+  resumeContext,
   type Database,
 } from "@repo/db";
 import { readContext } from "./context-composio";
@@ -42,11 +43,16 @@ export function contextWorkflows(
     async ({ step, event }) => {
       const id = resourceId.parse(event.data.sourceId);
       if (!key) return;
-      const committed = await step.run("read-selected-location", async () => {
+      const reservation = await step.run("reserve-source", async () => {
         const [job] = await dueContext(database, id);
         if (!job) return;
-        const lease = await claimContext(database, job, key);
+        return (await claimContext(database, job, key))?.job;
+      });
+      if (!reservation) return;
+      const committed = await step.run("read-selected-location", async () => {
+        const lease = await resumeContext(database, reservation, key);
         if (!lease) return;
+        if ("committed" in lease) return lease.committed;
         const { userId, accountId } = lease.connection;
         const result = await readContext(
           env,

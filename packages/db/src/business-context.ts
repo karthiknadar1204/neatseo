@@ -467,6 +467,36 @@ export async function signalContext(
   return ids;
 }
 const checkpoint = (id: string) => Buffer.from("slack-context:" + id);
+function contextLease(
+  job: Job,
+  s: SourceRow,
+  key: string | undefined,
+): Lease | null {
+  if (!connected(s) || !s.url) return null;
+  return {
+    job,
+    provider: s.provider,
+    url: s.url,
+    connection: accountFor(s, key),
+    cursor:
+      s.cursor && s.provider === "slack"
+        ? s.cursor.startsWith("v1:")
+          ? openSecret(checkpoint(s.id), s.cursor.slice(3), key)
+          : null
+        : s.cursor,
+    descendants: s.sync?.descendants === true,
+  };
+}
+export async function resumeContext(database: Database, job: Job, key: string) {
+  const lease = await locked(database, job, async (_tx, _scope, s) =>
+    s.status === "syncing" ? contextLease(job, s, key) : null,
+  );
+  if (lease) return lease;
+  const committed = { ...job, generation: job.generation + 1 };
+  return locked(database, committed, async (_tx, _scope, s) =>
+    s.status === "current" ? { committed } : null,
+  );
+}
 export function claimContext(
   database: Database,
   job: Job,
@@ -485,19 +515,7 @@ export function claimContext(
         nextAt: new Date(now.getTime() + 120_000),
       })
       .where(eq(sources.id, s.id));
-    return {
-      job: { ...job, generation },
-      provider: s.provider,
-      url: s.url,
-      connection: accountFor(s, key),
-      cursor:
-        s.cursor && s.provider === "slack"
-          ? s.cursor.startsWith("v1:")
-            ? openSecret(checkpoint(s.id), s.cursor.slice(3), key)
-            : null
-          : s.cursor,
-      descendants: s.sync?.descendants === true,
-    };
+    return contextLease({ ...job, generation }, s, key);
   });
 }
 export async function finishContext(

@@ -15,6 +15,7 @@ import {
   analyzeContext,
   businessContext,
   claimContext,
+  resumeContext,
   dueContext,
   finishContext,
 } from "../src";
@@ -104,6 +105,14 @@ test("An interrupted read rechecks access, resumes committed pages and discards 
     await admin`select sync->>'checkpoint' as checkpoint from context_sources where id=${source.id}`;
   expect(saved?.checkpoint).toBeTruthy();
   expect(saved?.checkpoint).not.toContain(privatePage.results[0]!.text);
+  expect(await dueContext(db, source.id)).toHaveLength(0);
+  const replay = required(await resumeContext(db, lease.job, vault));
+  expect(replay).toEqual(lease);
+  if ("committed" in replay) throw new Error("Expected an active import");
+  const cached = contextPages(db, replay.job, vault);
+  expect((await cached.read(endpoint, undefined, "v1")).page).toEqual(
+    privatePage,
+  );
   await admin`update context_sources set next_at=now()-interval '1 second' where id=${source.id}`;
   const next = required(
     await claimContext(
@@ -115,6 +124,7 @@ test("An interrupted read rechecks access, resumes committed pages and discards 
   await expect(first.read(endpoint, undefined, "v1")).rejects.toThrow(
     "superseded",
   );
+  expect(await resumeContext(db, lease.job, vault)).toBeNull();
   const resumed = contextPages(db, next.job, vault);
   expect((await resumed.read(endpoint, undefined, null)).page).toBeUndefined();
   expect((await resumed.read(endpoint, undefined, "v1")).page).toEqual(
@@ -122,6 +132,9 @@ test("An interrupted read rechecks access, resumes committed pages and discards 
   );
   expect((await resumed.read(endpoint, undefined, "v2")).page).toBeUndefined();
   await finishContext(db, next, item, vault);
+  expect(await resumeContext(db, next.job, vault)).toEqual({
+    committed: { ...next.job, generation: next.job.generation + 1 },
+  });
   expect(
     await analyzeContext(
       db,
@@ -160,6 +173,7 @@ test("Consent without a verified route leaves extraction waiting and an access c
   const next = required(await claimContext(db, job, vault));
   const pages = contextPages(db, next.job, vault);
   await service.control(source.id, "pause");
+  expect(await resumeContext(db, next.job, vault)).toBeNull();
   await expect(pages.read(item.url, undefined, "v1")).rejects.toThrow(
     "superseded",
   );
