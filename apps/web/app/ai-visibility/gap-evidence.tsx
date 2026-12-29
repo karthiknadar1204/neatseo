@@ -3,6 +3,12 @@ import { ChevronRight } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
+import {
+  Accordion,
+  AccordionItem,
+  AccordionTrigger,
+  AccordionContent,
+} from "@/components/ui/accordion";
 import { Reference } from "../dashboard/content/reference";
 import { time } from "../dashboard/providers/format";
 import type { SavedAnswer } from "./evidence";
@@ -96,8 +102,17 @@ export function GapEvidence({
   inspect: (answer: SavedAnswer) => void;
 }) {
   const evidence = gap.diagnosis?.evidence ?? [];
-  const here = evidence.filter((s) => s.kind === "owned");
-  const elsewhere = evidence.filter((s) => s.kind !== "owned");
+  const relevant = evidence.filter(
+    (s) =>
+      s.passage ||
+      s.url === gap.url ||
+      gap.diagnosis?.links.some((link) => link.from === s.url),
+  );
+  const visible = relevant.length ? relevant : evidence;
+  const others = evidence.filter((s) => !visible.includes(s));
+  const blocked = others.filter((s) => s.issue).length;
+  const here = visible.filter((s) => s.kind === "owned");
+  const elsewhere = visible.filter((s) => s.kind !== "owned");
   return (
     <div className="grid grid-cols-1 gap-5">
       <div className="grid gap-2">
@@ -150,8 +165,8 @@ export function GapEvidence({
                 {group.length === 0 && (
                   <p className="text-muted-foreground">
                     {i
-                      ? "No readable cited page."
-                      : "No matching page found on your site."}
+                      ? "No external passage selected."
+                      : "No passage selected from your site."}
                   </p>
                 )}
                 {group.map((source) => (
@@ -160,6 +175,23 @@ export function GapEvidence({
               </div>
             ))}
           </div>
+          {!!others.length && (
+            <Accordion>
+              <AccordionItem value="other-pages">
+                <AccordionTrigger>
+                  Other pages checked ({others.length})
+                  {blocked > 0 ? " · " + blocked + " unavailable" : ""}
+                </AccordionTrigger>
+                <AccordionContent>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    {others.map((source) => (
+                      <Passage key={source.url} source={source} gap={gap} />
+                    ))}
+                  </div>
+                </AccordionContent>
+              </AccordionItem>
+            </Accordion>
+          )}
         </section>
       )}
     </div>

@@ -277,7 +277,7 @@ export function reportService(
   }
   function visibility(query: VisibilityQuery) {
     return access("reports.read", (tx, profile) =>
-      visibilityData(tx, scope, profile.timeZone, query),
+      visibilityData(tx, scope, profile.timeZone, query, actor.id, vault),
     );
   }
   function decide(input: VisibilityDecision) {

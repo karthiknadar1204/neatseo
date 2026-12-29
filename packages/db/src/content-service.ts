@@ -362,7 +362,7 @@ export function contentService(
   const improvements = () =>
     access("reports.read", async (tx) => ({
       ...(await readImprovements(tx, scope, new Date())),
-      gaps: await visibilityGaps(tx, scope),
+      gaps: await visibilityGaps(tx, scope, actor.id, vault),
     }));
   async function queueImprovement({
     id,

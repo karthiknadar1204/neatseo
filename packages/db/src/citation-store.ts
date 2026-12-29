@@ -17,7 +17,10 @@ export type Review = VisibilityGap & {
   attempts?: number;
   checkedAt?: string;
   previous?: string;
+  pairVersion?: string;
+  refreshed?: boolean;
 };
+export const pairVersion = (r: Review) => r.pairVersion ?? r.version;
 export type StoredReview = { stage: "scanned" } | Review;
 export const conflict = (): never => {
   throw new WorkspaceError(409, "STALE_REVISION");
@@ -84,7 +87,9 @@ export async function readReviews(tx: Tx, scope: ProviderScope, site: string) {
         sql`${versions.citationReview}->>'site'=${site}`,
       ),
     )
-    .orderBy(sql`${versions.createdAt} desc,${versions.revision} desc`);
+    .orderBy(
+      sql`${versions.citationReview}#>>'{samples,0,createdAt}' desc,${versions.createdAt} desc,${versions.revision} desc`,
+    );
   return rows.flatMap(({ data }) =>
     data && data.stage !== "scanned" ? [data] : [],
   );
@@ -119,6 +124,8 @@ export function publicGap(record: Review): VisibilityGap {
     attempts: _attempts,
     checkedAt: _checkedAt,
     previous: _previous,
+    pairVersion: _pairVersion,
+    refreshed: _refreshed,
     ...gap
   } = record;
   return gap;
@@ -135,10 +142,20 @@ export function combineReviews(stored: Review[], fresh: Review[]) {
       !previous ||
       (!previous.ideaId &&
         previous.stage !== "dismissed" &&
-        previous.version !== item.version &&
-        !previous.checks.every((id) => item.checks.includes(id)))
+        pairVersion(previous) !== item.version &&
+        !(previous.stage === "monitoring" && sameSources(previous, item)))
     )
       visible.set(item.id, item);
   }
   return [...visible.values()];
+}
+
+export function sameSources(a: Review, b: Review) {
+  const signature = (r: Review) =>
+    JSON.stringify([
+      r.signals,
+      r.competitors,
+      [...new Set(r.samples.flatMap((s) => s.pages.map((p) => p.url)))].sort(),
+    ]);
+  return signature(a) === signature(b);
 }

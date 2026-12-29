@@ -116,7 +116,7 @@ async function propose(input: NativeBuild, tree: SourceTree) {
     if (article.improvement?.focused) files.clear();
     const request = { article, native, files: tree.files, route: view.route };
     let changes = writeNative(request);
-    if (!changes.size && kind === "structured")
+    if (!changes.size && kind === "structured" && !article.improvement?.focused)
       changes = await writeCustom(request, input.generate);
     if (!changes.size)
       throw new NativeFailure(
@@ -236,6 +236,7 @@ export async function buildNative(
       return "continue";
     }
     const linkOnly = article.improvement?.linkOnly;
+    const preserveMetadata = linkOnly || article.improvement?.focused;
     const incoming =
       (linkOnly ? undefined : view.incoming) ??
       coordinateImprovement(
@@ -262,8 +263,10 @@ export async function buildNative(
       url,
       title: article.plan.title,
       linkOnly,
-      description: linkOnly ? article.plan.description : preview.excerpt,
-      author: linkOnly ? undefined : preview.author,
+      description: preserveMetadata
+        ? article.plan.description
+        : preview.excerpt,
+      author: preserveMetadata ? undefined : preview.author,
       markdown: article.draft.markdown,
       faq: article.draft.faq,
       newSection:

@@ -1,4 +1,5 @@
 import { recordCitationRelease } from "../src/publication-live";
+import { citationProjects, prepareCitations } from "../src/citation-jobs";
 import { readReviews, reviewFor, saveReview } from "../src/citation-store";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
@@ -437,6 +438,71 @@ test("One-time follow-up approval quotes and enqueues only the original question
   await expect(preview()).rejects.toThrow();
 }, 30000);
 
+test("a pending run delays only its own questions and replay cannot re-open a decision or charge a model", async () => {
+  const { scope, measured, scoped, date } = await setup();
+  const { workspaceId, projectId } = scope;
+  const project = { ...scope, actorId: actor.id };
+  const site = siteService(api, actor, workspaceId, projectId);
+  await site.issue({ method: "dns", hostname: new URL(targetUrl).hostname });
+  await owner.db.execute(
+    sql`update verification_challenges set verified_at=now(),checked_at=now() where project_id=${projectId}`,
+  );
+  const read = () =>
+    scoped(workspaceId, projectId, "read", (tx) =>
+      readReviews(tx, scope, new URL(targetUrl).origin + "/"),
+    );
+  const samples = (offset: number) =>
+    [0, 1].map((prompt) => ({
+      run: randomUUID(),
+      prompt,
+      date: date(offset),
+      text: "Orbit offers invoicing.",
+      citations: [rival],
+    }));
+  await measured(samples(1));
+  expect(await prepareCitations(api, project, undefined)).toEqual([]);
+  expect(await read()).toHaveLength(0);
+  const second = samples(2);
+  await measured(second);
+  const run = required(second[0]).run;
+  await owner.db.execute(
+    sql`update checks set finished_at=null,status='analyzing' where comparison_id=${run}`,
+  );
+  expect(await citationProjects(api, projectId)).toEqual([project]);
+  await prepareCitations(api, project, undefined);
+  expect((await read()).map((r) => r.question)).toEqual([questions[1]!]);
+  await owner.db.execute(
+    sql`update checks set finished_at=created_at,status='completed' where comparison_id=${run}`,
+  );
+  await prepareCitations(api, project, undefined);
+  expect(await read()).toHaveLength(2);
+  const selected = required(
+    (await read()).find((r) => r.question === questions[0]),
+  );
+  expect(selected.stage).toBe("waiting");
+  const reports = reportService(api, actor, workspaceId, projectId);
+  await reports.decide({
+    id: selected.id,
+    version: selected.version,
+    query: {},
+    action: "dismiss",
+  });
+  await measured(samples(3));
+  for (let i = 0; i < 2; i++)
+    expect(await prepareCitations(api, project, undefined)).toEqual([]);
+  expect(
+    (await read()).filter((r) => r.id === selected.id).map((r) => r.stage),
+  ).toEqual(["dismissed"]);
+  expect(await citationProjects(api, projectId)).toEqual([]);
+  expect(
+    (
+      await owner.db.execute(
+        sql`select 1 from model_executions where project_id=${projectId}`,
+      )
+    ).rows,
+  ).toEqual([]);
+}, 30000);
+
 test("verified publication records each approved question once and never moves the boundary on recheck or rollback", async () => {
   const { scope, scoped, date, measured, data, release } = await setup();
   const site = new URL(targetUrl).origin + "/";
@@ -461,63 +527,58 @@ test("verified publication records each approved question once and never moves t
     revision: 2,
     changedUrls: [targetUrl],
   };
-  await scoped(
-    scope.workspaceId,
-    scope.projectId,
-    "write",
-    async (tx) => {
-      for (const [i, pair] of pairs.entries())
-        await saveReview(tx, scope, {
-          ...reviewFor(scope, site, pair),
-          stage: "approved",
-          ideaId: i < 2 ? ideaId : randomUUID(),
-        });
-      const record = (change: typeof deployment) =>
-        recordCitationRelease(tx, scope, site, ideaId, articleId, change);
-      await record({ ...deployment, rolledBack: true });
-      expect(
-        (await readReviews(tx, scope, site)).every((r) => !r.release),
-      ).toBe(true);
-      await record(deployment);
-      await record({ ...deployment, at: date(6), commit: "f008" });
-      const linked = (await readReviews(tx, scope, site)).filter(
-        (r) => r.ideaId === ideaId,
+  await scoped(scope.workspaceId, scope.projectId, "write", async (tx) => {
+    for (const [i, pair] of pairs.entries())
+      await saveReview(tx, scope, {
+        ...reviewFor(scope, site, pair),
+        stage: "approved",
+        ideaId: i < 2 ? ideaId : randomUUID(),
+      });
+    const record = (change: typeof deployment) =>
+      recordCitationRelease(tx, scope, site, ideaId, articleId, change);
+    await record({ ...deployment, rolledBack: true });
+    expect((await readReviews(tx, scope, site)).every((r) => !r.release)).toBe(
+      true,
+    );
+    await record(deployment);
+    await record({ ...deployment, at: date(6), commit: "f008" });
+    const linked = (await readReviews(tx, scope, site)).filter(
+      (r) => r.ideaId === ideaId,
+    );
+    expect(linked.length).toBe(2);
+    for (const row of linked) {
+      expect(row.articleId).toBe(articleId);
+      expect(row.stage).toBe("published");
+      expect(row.release).toEqual(deployment);
+      expect(row.baseline.frozen?.eligible).toBe(4);
+    }
+    await record({
+      ...deployment,
+      rolledBack: true,
+      at: date(12),
+      commit: "c109",
+    });
+    await record({
+      ...deployment,
+      rolledBack: true,
+      at: date(13),
+      commit: "c109",
+    });
+    await record({ ...deployment, at: date(14), commit: "f029" });
+    const saved = await readReviews(tx, scope, site);
+    for (const row of saved) {
+      if (row.ideaId !== ideaId) {
+        expect(row.release).toBeUndefined();
+        continue;
+      }
+      expect(row.release).toEqual({
+        ...deployment,
+        rolledBack: true,
+        rollback: { at: date(12), commit: "c109" },
+      });
+      expect(row.baseline.frozen).toEqual(
+        linked.find((r) => r.id === row.id)?.baseline.frozen,
       );
-      expect(linked.length).toBe(2);
-      for (const row of linked) {
-        expect(row.articleId).toBe(articleId);
-        expect(row.stage).toBe("published");
-        expect(row.release).toEqual(deployment);
-        expect(row.baseline.frozen?.eligible).toBe(4);
-      }
-      await record({
-        ...deployment,
-        rolledBack: true,
-        at: date(12),
-        commit: "c109",
-      });
-      await record({
-        ...deployment,
-        rolledBack: true,
-        at: date(13),
-        commit: "c109",
-      });
-      await record({ ...deployment, at: date(14), commit: "f029" });
-      const saved = await readReviews(tx, scope, site);
-      for (const row of saved) {
-        if (row.ideaId !== ideaId) {
-          expect(row.release).toBeUndefined();
-          continue;
-        }
-        expect(row.release).toEqual({
-          ...deployment,
-          rolledBack: true,
-          rollback: { at: date(12), commit: "c109" },
-        });
-        expect(row.baseline.frozen).toEqual(
-          linked.find((r) => r.id === row.id)?.baseline.frozen,
-        );
-      }
-    },
-  );
+    }
+  });
 });

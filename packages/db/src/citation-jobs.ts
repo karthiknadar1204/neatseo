@@ -5,6 +5,8 @@ import { analysisVersions as versions } from "./analysis-schema";
 import { citationPairs } from "./citation-pairs";
 import {
   conflict,
+  pairVersion,
+  sameSources,
   readReviews,
   reviewFor,
   saveReview,
@@ -117,70 +119,67 @@ export async function prepareCitations(
     const due = saved.filter(
       (r) => r.stage === "analyzing" && r.due && Date.parse(r.due) <= now,
     );
-    const pending = await tx.execute<{ id: string }>(sql`
-      select c.id from checks c
-      left join answers a on a.check_id=c.id
-      left join analysis_versions v on v.answer_id=a.id
-      where c.workspace_id=${scope.workspaceId} and c.project_id=${scope.projectId}
-      and c.created_at>now()-interval '90 days' and c.input->>'purpose'='measurement'
-      and (c.finished_at is null or v.status='queued') limit 1`);
-    if (!pending.rows.length) {
-      const fresh = await tx
-        .update(versions)
-        .set({ citationReview: { stage: "scanned" } })
-        .where(
-          and(
-            matches(scope, versions),
-            eq(versions.status, "ready"),
-            isNull(versions.citationReview),
-            sql`${versions.createdAt} > now() - interval '90 days'`,
-          ),
+    const fresh = await tx
+      .update(versions)
+      .set({ citationReview: { stage: "scanned" } })
+      .where(
+        and(
+          matches(scope, versions),
+          eq(versions.status, "ready"),
+          isNull(versions.citationReview),
+          sql`${versions.createdAt} > now() - interval '90 days'`,
+          sql`not exists (
+              select 1 from answers origin
+              join checks start on start.id=origin.check_id
+              join checks c on c.comparison_id=start.comparison_id
+                and (c.workspace_id,c.project_id)=(start.workspace_id,start.project_id)
+              left join answers a on a.check_id=c.id
+              left join analysis_versions v on v.answer_id=a.id
+              where origin.id=${versions.answerId} and c.input->>'purpose'='measurement'
+              and (c.finished_at is null or v.status='queued')
+            )`,
+        ),
+      )
+      .returning({ answer: versions.answerId });
+    if (fresh.length) {
+      const ids = new Set(fresh.map((r) => r.answer));
+      const candidates = (await recentReviews(tx, scope, site)).filter((r) =>
+        r.baseline.observations.some((a) => a.answerId && ids.has(a.answerId)),
+      );
+      const grant = candidates.some((r) => r.stage === "waiting")
+        ? await analysisGrant(tx, scope, site, owner.actorId, true, vault)
+        : null;
+      for (const item of candidates) {
+        const prior = saved.find((r) => r.id === item.id);
+        if (
+          prior &&
+          (pairVersion(prior) === item.version || prior.stage === "dismissed")
         )
-        .returning({ answer: versions.answerId });
-      if (fresh.length) {
-        const ids = new Set(fresh.map((r) => r.answer));
-        const candidates = (await recentReviews(tx, scope, site)).filter((r) =>
-          r.baseline.observations.some(
-            (a) => a.answerId && ids.has(a.answerId),
-          ),
-        );
-        const grant = candidates.some((r) => r.stage === "waiting")
-          ? await analysisGrant(tx, scope, site, owner.actorId, true, vault)
-          : null;
-        for (const item of candidates) {
-          const prior = saved.find((r) => r.id === item.id);
-          if (prior?.version === item.version || prior?.stage === "dismissed")
-            continue;
-          if (
-            prior?.ideaId &&
-            (!prior.release ||
-              prior.release.rolledBack ||
-              now - Date.parse(prior.release.at) < 45 * 86400000)
-          )
-            continue;
-          if (prior?.stage === "monitoring" && sameSources(prior, item))
-            continue;
-          if (prior) item.previous = prior.version;
-          const row =
-            grant && item.stage === "waiting"
-              ? queueAnalysis(item, grant, true)
-              : item;
-          await saveReview(tx, scope, row);
-          if (row.stage === "analyzing") due.push(row);
-        }
+          continue;
+        if (
+          prior?.ideaId &&
+          (!prior.release ||
+            prior.release.rolledBack ||
+            now - Date.parse(prior.release.at) < 45 * 86400000)
+        )
+          continue;
+        if (
+          prior?.stage === "monitoring" &&
+          sameSources(prior, item) &&
+          (!prior.diagnosis || !grant)
+        )
+          continue;
+        if (prior) item.previous = prior.version;
+        const row =
+          grant && item.stage === "waiting"
+            ? queueAnalysis(item, grant, true)
+            : item;
+        await saveReview(tx, scope, row);
+        if (row.stage === "analyzing") due.push(row);
       }
     }
     return due.map((r) => r.version);
   });
-}
-function sameSources(a: Review, b: Review) {
-  const signature = (r: Review) =>
-    JSON.stringify([
-      r.signals,
-      r.competitors,
-      [...new Set(r.samples.flatMap((s) => s.pages.map((p) => p.url)))].sort(),
-    ]);
-  return signature(a) === signature(b);
 }
 
 export async function runCitationStep(
@@ -226,7 +225,7 @@ export async function runCitationStep(
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
     if (
       !(await recentReviews(tx, scope, data.site)).some(
-        (r) => r.version === version,
+        (r) => r.version === pairVersion(data.review),
       )
     )
       conflict();
@@ -255,18 +254,62 @@ export async function runCitationStep(
       });
       return true;
     }
-    if (!review.evidence) return false;
+    const evidence = review.evidence;
+    const earlier = prior?.diagnosis;
+    if (!evidence) return false;
+    if (
+      earlier &&
+      prior &&
+      (prior.release || prior.stage === "monitoring") &&
+      sameSources(prior, review) &&
+      evidence.inventoryVersion === earlier.inventoryVersion &&
+      evidence.sources.length === earlier.evidence.length &&
+      evidence.sources.every(({ page }) =>
+        earlier.evidence.some(
+          (p) =>
+            p.url === page.url &&
+            p.fingerprint === page.fingerprint &&
+            p.indexed === page.indexed &&
+            p.issue === page.issue,
+        ),
+      ) &&
+      !evidence.facts.length &&
+      !earlier.contextVersions.length
+    ) {
+      await run("spend.write", async (tx) => {
+        await guard(tx);
+        await saveReview(tx, scope, {
+          ...review,
+          stage: "monitoring",
+          action: "No action",
+          reason:
+            "The cited pages and your answer are unchanged. No further edit is needed.",
+          evidence: undefined,
+          due: undefined,
+          diagnosis: {
+            ...earlier,
+            outcome: "monitor",
+            action: "No action",
+            cost: 0,
+            change: null,
+            links: [],
+            evidence: evidence.sources.map((s) => s.page),
+          },
+        });
+      });
+      return true;
+    }
     const diagnosis = await diagnoseCitation(
       database,
       actor,
       scope,
       vault,
-      review.evidence,
+      evidence,
       version,
       guard,
     );
-    if (diagnosis.outcome === "inventory")
-      await inventoryService(database, actor, scope).start(true);
+    const refresh = diagnosis.outcome === "inventory" && !review.refreshed;
+    if (refresh) await inventoryService(database, actor, scope).start(true);
     await run("spend.write", async (tx) => {
       await guard(tx);
       const { action, url, reason } = diagnosis;
@@ -275,18 +318,44 @@ export async function runCitationStep(
         prior.diagnosis &&
         sameSources(prior, review) &&
         !diagnosis.evidence.some((p) => p.changed) &&
-        diagnosis.omission === prior.diagnosis.omission;
+        JSON.stringify(prior.diagnosis.contextVersions) ===
+          JSON.stringify(diagnosis.contextVersions);
+      const sources = diagnosis.evidence.map((p) => [
+        p.url,
+        p.fingerprint,
+        p.heading,
+        p.passage,
+      ]);
+      const next = requestId(
+        pairVersion(review),
+        JSON.stringify([
+          sources,
+          diagnosis.contextVersions,
+          diagnosis.inventoryVersion,
+          diagnosis.outcome,
+          diagnosis.url,
+          diagnosis.section,
+          diagnosis.links,
+          diagnosis.change,
+        ]),
+      );
       await saveReview(tx, scope, {
         ...review,
+        pairVersion: pairVersion(review),
+        version: next,
+        refreshed: refresh || review.refreshed,
         action: repeated ? "No action" : action,
         url,
         diagnosis,
         reason: repeated
           ? "No new evidence for another edit. Continue monitoring."
           : reason,
-        stage:
-          repeated || diagnosis.outcome === "monitor" ? "monitoring" : "review",
-        due: undefined,
+        stage: refresh
+          ? "analyzing"
+          : repeated || diagnosis.outcome === "monitor"
+            ? "monitoring"
+            : "review",
+        due: refresh ? new Date(Date.now() + 60000).toISOString() : undefined,
         evidence: undefined,
         checkedAt: new Date().toISOString(),
       });

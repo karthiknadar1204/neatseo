@@ -138,9 +138,11 @@ export async function verifyPublication(
       markdown: draft.markdown,
       faq: draft.faq,
       improvement: native.article.improvement,
-      description: native.article.improvement?.linkOnly
-        ? plan.description
-        : undefined,
+      description:
+        native.article.improvement?.linkOnly ||
+        native.article.improvement?.focused
+          ? plan.description
+          : undefined,
       incoming: native.view.incoming,
       previousHash: typeof memo.priorHash === "string" ? memo.priorHash : null,
     }),

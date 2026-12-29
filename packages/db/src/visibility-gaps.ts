@@ -16,12 +16,16 @@ import {
   combineReviews,
   conflict,
   publicGap,
+  pairVersion,
   readReviews,
   reviewFor,
   saveReview,
   type Review,
 } from "./citation-store";
-import { currentCitationFacts } from "./citation-evidence";
+import {
+  citationDependencies,
+  currentCitationFacts,
+} from "./citation-evidence";
 import { contentIdeas } from "./content-schema";
 import { readIdeas } from "./content-store";
 import { note, saveContent } from "./content-service";
@@ -81,6 +85,8 @@ async function planFor(tx: Tx, scope: ProviderScope, row: Review) {
 export async function visibilityGaps(
   tx: Tx,
   scope: ProviderScope,
+  actorId: string,
+  vault: string | undefined,
   current?: ReportRecord[],
   samples?: Map<string, VisibilitySample>,
 ): Promise<VisibilityGap[]> {
@@ -104,6 +110,11 @@ export async function visibilityGaps(
       )
     : saved;
   const rows = combineReviews(relevant, fresh);
+  for (const prior of relevant) {
+    if (!prior.release || rows.some((r) => r.version === prior.version))
+      continue;
+    rows.push({ ...prior, id: requestId(prior.id, prior.version) });
+  }
   if (!rows.length) return [];
   const ids = rows.flatMap((r) => (r.ideaId ? [r.ideaId] : []));
   const runs = ids.length
@@ -122,6 +133,13 @@ export async function visibilityGaps(
         .orderBy(desc(articleRuns.createdAt))
     : [];
   const ideas = await readIdeas(tx, scope, site.url);
+  const schedule = rows.some(
+    (r) =>
+      (r.stage === "review" && r.action !== "No action") ||
+      r.stage === "approved",
+  )
+    ? await contentState(tx, scope, actorId, vault, new Date(), null)
+    : null;
   const policy = consent(site);
   const price = await tx.execute<{ estimate: string | null }>(sql`
     select round(avg(value)/1000000,4)::text as estimate from (
@@ -167,6 +185,27 @@ export async function visibilityGaps(
       if (!gap.ideaId) gap.stage = "stale";
     }
     if (gap.stage === "review" && gap.action !== "No action") {
+      const obsolete = await citationDependencies(
+        tx,
+        scope,
+        required(record.diagnosis),
+      );
+      if (obsolete) {
+        gap.action = "No action";
+        gap.stage = "stale";
+        gap.reason = obsolete;
+        delete gap.diagnosis;
+        result.push(gap);
+        continue;
+      }
+      if (!fresh.some((r) => r.version === pairVersion(record))) {
+        gap.stage = "monitoring";
+        gap.reason =
+          "The latest checks no longer show the same gap. Keep monitoring.";
+        gap.action = "No action";
+        result.push(gap);
+        continue;
+      }
       gap.estimate =
         gap.action === "Internal link"
           ? "No article generation. Preview checks may use your configured model."
@@ -180,19 +219,30 @@ export async function visibilityGaps(
           !["failed", "published", "rejected"].includes(i.status) &&
           similar(terms(keyword(record)), terms(i.keyword)),
       );
-      gap.blocked = site.content?.pause
-        ? "Resume automation before approving a change."
-        : duplicate
-          ? "A similar topic is already queued."
-          : matchesBlockedTopic(
-                keyword(record),
-                stored?.research?.blockedTopics ?? [],
-              )
-            ? "This topic is excluded."
-            : (await planFor(tx, scope, record)).blocked;
-      gap.eligibleAt = site.content?.earliest ?? null;
+      gap.blocked =
+        site.content?.pause || schedule?.alarm
+          ? "Resume automation before approving a change."
+          : !schedule?.research.input ||
+              schedule.research.readiness.blockers.length
+            ? "Finish research setup before approving this change."
+            : duplicate
+              ? "A similar topic is already queued."
+              : matchesBlockedTopic(
+                    keyword(record),
+                    stored?.research?.blockedTopics ?? [],
+                  )
+                ? "This topic is excluded."
+                : (await planFor(tx, scope, record)).blocked;
+      gap.eligibleAt = schedule?.timing.nextAt?.toISOString() ?? null;
     }
-    if (gap.stage === "approved" && idea?.reason) gap.blocked = idea.reason;
+    if (gap.stage === "approved" && idea) {
+      gap.blocked =
+        schedule?.checks.get(idea.id) ??
+        idea.reason ??
+        schedule?.timing.hold ??
+        null;
+      gap.eligibleAt = schedule?.dates.get(idea.id) ?? null;
+    }
     result.push(gap);
   }
   return result;
@@ -215,12 +265,15 @@ export async function decideVisibility(
   if (row.ideaId || row.stage === "dismissed")
     return { id: row.ideaId ?? row.id, status: row.status };
   const action = input.action;
+  const outdated = row.diagnosis
+    ? await citationDependencies(tx, scope, row.diagnosis)
+    : null;
   if (action === "analyze") {
     if (row.stage === "analyzing") return { id: row.id, status: row.stage };
     if (
-      !["waiting", "stale"].includes(row.stage) ||
+      (!["waiting", "stale"].includes(row.stage) && !outdated) ||
       row.blocked ||
-      !fresh.some((r) => r.version === row.version)
+      !fresh.some((r) => r.version === pairVersion(row))
     )
       conflict();
     const permit = await analysisGrant(tx, scope, site, actor.id, false, vault);
@@ -256,7 +309,8 @@ export async function decideVisibility(
     row.action === "No action" ||
     !row.diagnosis ||
     row.blocked ||
-    !fresh.some((r) => r.version === row.version)
+    outdated ||
+    !fresh.some((r) => r.version === pairVersion(row))
   )
     throw new WorkspaceError(409, "REQUEST_CONFLICT");
   const d = row.diagnosis;
@@ -299,7 +353,7 @@ export async function decideVisibility(
       other.stage === "review" &&
       other.version !== row.version &&
       sameChange(row, other) &&
-      fresh.some((f) => f.version === other.version),
+      fresh.some((f) => f.version === pairVersion(other)),
   );
   const linked = [row, ...related];
   const id = requestId(scope.projectId, row.version);

@@ -18,6 +18,7 @@ import {
   dueContentProjects,
   setupService,
   NativeFailure,
+  WorkspaceError,
   revalidateCitation,
   runContentJob,
   googleService,
@@ -54,8 +55,18 @@ export function contentSource(
         undefined,
         { action: "read", url },
         env,
-      );
+      ).catch((error) => {
+        if (
+          error instanceof WorkspaceError &&
+          ["CONTENT_CHANGED", "NATIVE_ROUTE", "NATIVE_REPOSITORY"].includes(
+            error.code,
+          )
+        )
+          return null;
+        throw error;
+      });
       if (
+        !row ||
         !("body" in row) ||
         row.rewriting ||
         !["available", "tracked"].includes(row.status)

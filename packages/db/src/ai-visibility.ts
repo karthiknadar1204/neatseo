@@ -161,6 +161,8 @@ export async function visibilityData(
   scope: ProviderScope,
   timeZone: string,
   query: VisibilityQuery,
+  actorId: string,
+  vault: string | undefined,
 ): Promise<VisibilityData> {
   const { window, samples, evidence, all } = await visibilityObservations(
     tx,
@@ -294,7 +296,14 @@ export async function visibilityData(
     rows.push(r);
     groups.set(r.topicId, rows);
   }
-  const gaps = await visibilityGaps(tx, scope, comparable, samples);
+  const gaps = await visibilityGaps(
+    tx,
+    scope,
+    actorId,
+    vault,
+    comparable,
+    samples,
+  );
   const supporting = new Set(gaps.flatMap((g) => g.checks));
   const gapSamples = comparable.flatMap((r) =>
     r.target !== selected?.target && supporting.has(r.checkId)

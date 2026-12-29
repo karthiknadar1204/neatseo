@@ -536,7 +536,7 @@ export async function runContentJob(
           }
         }
         await changeIdea(tx, fresh, row, {
-          status: "parked",
+          status: row.verification?.citation ? "rejected" : "parked",
           position: null,
           reason,
         });

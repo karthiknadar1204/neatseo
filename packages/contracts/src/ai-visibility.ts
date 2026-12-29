@@ -20,7 +20,7 @@ export const visibilityDecision = z.strictObject({
   query: visibilityQuery,
   id: resourceId,
   action: z.enum(["queue", "dismiss", "monitor", "analyze"]),
-  version: z.optional(resourceId),
+  version: resourceId,
 });
 export type VisibilityDecision = z.infer<typeof visibilityDecision>;
 export type VisibilitySample = Pick<

@@ -101,6 +101,8 @@ async function decisions(
     if (idea.id === exclude) continue;
     const plan = idea.verification?.improvement;
     const run = runs.get(idea.id);
+    if (idea.status === "rejected" && idea.verification?.citation && !run)
+      continue;
     const target = plan?.url ?? run?.target;
     const pending = [
       "pending",
