@@ -106,9 +106,36 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
     const evidence = page.getByRole("dialog", {
       name: /reconcile transactions/,
     });
+    const answer = evidence.getByRole("tabpanel", { name: "Answer" });
+    await expect(answer).toContainText(
+      "Acme and Orbit support bank reconciliation.",
+    );
+    const images = answer.getByText("2 images", { exact: true });
+    const example = answer.getByRole("link", { name: "Statement example" });
+    await expect(images).toBeVisible();
+    await expect(example).toBeHidden();
+    await expect(answer.locator("mark", { hasText: "Orbit" })).toBeVisible();
     await expect(
-      evidence.getByRole("tabpanel", { name: "Answer" }),
-    ).toContainText("Acme and Orbit support bank reconciliation.");
+      answer.getByRole("link", { name: "Read guide" }),
+    ).toHaveAttribute("href", "https://reports.invalid/accounting");
+    await images.click();
+    await expect(example).toHaveAttribute(
+      "href",
+      "https://media.invalid/statement.png",
+    );
+    await expect(
+      answer.getByRole("link", { name: "Ledger example" }),
+    ).toBeVisible();
+    await expect(answer.locator("img, a[href*='user:secret']")).toHaveCount(0);
+    const raw = answer.getByRole("checkbox", { name: "Show Markdown" });
+    await raw.check();
+    await expect(images).toBeHidden();
+    await expect(answer).toContainText(
+      "![Statement example](https://media.invalid/statement.png)![Ledger example](https://media.invalid/ledger.png)\n![Untrusted image](https://user:secret@media.invalid/private.png)\nAcme and Orbit support bank reconciliation. [Read guide](https://reports.invalid/accounting)",
+      { useInnerText: true },
+    );
+    await raw.uncheck();
+    await expect(example).toBeVisible();
     await evidence.getByRole("tab", { name: "Sources" }).click();
     await expect(
       evidence.getByRole("tabpanel", { name: "Sources" }),

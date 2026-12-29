@@ -64,6 +64,17 @@ export function CaptureDetails({ check }: { check: CheckDetail }) {
   );
 }
 
+function safeTarget(url: string) {
+  const target = URL.parse(url);
+  if (
+    target &&
+    ["https:", "http:"].includes(target.protocol) &&
+    !target.username &&
+    !target.password
+  )
+    return target;
+}
+
 function Source({
   url,
   label,
@@ -73,18 +84,8 @@ function Source({
   label: ReactNode;
   citation?: boolean;
 }) {
-  let target: URL;
-  try {
-    target = new URL(url);
-  } catch {
-    return label;
-  }
-  if (
-    !["https:", "http:"].includes(target.protocol) ||
-    target.username ||
-    target.password
-  )
-    return label;
+  const target = safeTarget(url);
+  if (!target) return label;
   return (
     <a
       className={css.link}
@@ -101,7 +102,7 @@ function Source({
 }
 
 const inline =
-  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|!?\[(\[\d+\]|[^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)|(\[Highlight (?:start|end)\] ?|\u2060[^\n[\]]+(?=\[\[\d+\]\]\())/gi;
+  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|!?\[(\[\d+\]|[^[\]\n]*)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)|(\[Highlight (?:start|end)\] ?|\u2060[^\n[\]]+(?=\[\[\d+\]\]\())/gi;
 
 const blocks = /^(#{1,6}[ \t]+)([^\r\n]+)|^([-*+] )(?=\S)/gm;
 
@@ -163,12 +164,52 @@ export function AnswerText({
   function inlineParts(from: number, to: number, cited: boolean) {
     const parts: ReactNode[] = [];
     let cursor = from;
+    let images: { start: number; links: ReactNode[] } | undefined;
+    function finishImages() {
+      if (!images) return;
+      const { start, links } = images;
+      parts.push(
+        <Fragment key={start}>
+          <span className={css.syntax}>{text.slice(start, cursor)}</span>
+          {links.length > 0 && (
+            <details className={css.images}>
+              <summary>
+                {links.length === 1 ? "1 image" : links.length + " images"}
+              </summary>
+              <ul>{links}</ul>
+            </details>
+          )}
+        </Fragment>,
+      );
+      images = undefined;
+    }
     for (const match of text.slice(from, to).matchAll(inline)) {
       const [token, bold, code, link, url, marker] = match;
       const start = from + match.index;
       const end = start + token.length;
-      parts.push(marked(cursor, start));
+      const image = !cited && token.startsWith("![");
+      if (images && (!image || text.slice(cursor, start).trim()))
+        finishImages();
+      if (!images) parts.push(marked(cursor, start));
       cursor = end;
+      if (image && url) {
+        images ??= { start, links: [] };
+        const target = safeTarget(url);
+        if (target)
+          images.links.push(
+            <li key={start}>
+              <Source
+                url={url}
+                label={
+                  link?.trim()
+                    ? marked(start + 2, start + 2 + link.length)
+                    : target.hostname
+                }
+              />
+            </li>,
+          );
+        continue;
+      }
       if (marker) {
         parts.push(
           <span key={start} className={css.syntax}>
@@ -195,6 +236,7 @@ export function AnswerText({
         </Fragment>,
       );
     }
+    finishImages();
     parts.push(marked(cursor, to));
     return parts;
   }

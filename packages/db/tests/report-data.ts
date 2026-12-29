@@ -749,7 +749,11 @@ async function initializeSources(
     {
       date: (citationDate ?? "2026-01-03") + "T12:00:00Z",
       prompt: 1,
-      text: "Acme and Orbit support bank reconciliation.",
+      text: [
+        "![Statement example](https://media.invalid/statement.png)![Ledger example](https://media.invalid/ledger.png)",
+        "![Untrusted image](https://user:secret@media.invalid/private.png)",
+        "Acme and Orbit support bank reconciliation. [Read guide](https://reports.invalid/accounting)",
+      ].join("\n"),
       citations: [targetUrl, "https://orbit.invalid/pricing"],
     },
     {
