@@ -163,6 +163,9 @@ test("59C · a saved exploratory question previews repeat costs and never starts
     await expect(
       drawer.getByRole("combobox", { name: "Frequency" }),
     ).toContainText("One time");
+    await expect(
+      drawer.getByRole("heading", { name: /Review set/ }),
+    ).toBeInViewport();
     expect(quote.cost.observation).toBeGreaterThan(0);
     expect(quote.cost.input + quote.cost.output).toBeGreaterThan(0);
     const total = new Intl.NumberFormat("en-US", {

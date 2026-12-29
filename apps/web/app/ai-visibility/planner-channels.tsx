@@ -38,8 +38,12 @@ type Props = {
   set: QuestionSet;
   scheduled: boolean;
   onSaved: () => void;
-  done: (recurring: boolean) => void;
+  done: (resultHref: string | null) => void;
 };
+function focusReview(heading: HTMLHeadingElement | null) {
+  heading?.focus();
+}
+
 type Data = { access: ProviderState; settings: CheckSettings };
 export function ChannelPlan(props: Props) {
   const [data, update] = useState<Data>();
@@ -207,7 +211,16 @@ function Channels({
             "This connection is no longer available. Check your project keys.",
         },
       );
-      done(false);
+      const route = quote.coverage.find((entry) => !entry.reason);
+      const first = set.questions[0];
+      const filters = new URLSearchParams({ tab: "overview" });
+      if (route && first) {
+        filters.set("target", route.targetId);
+        filters.set("market", route.market);
+        filters.set("track", first.track);
+        filters.set("kind", first.kind);
+      }
+      done(projectHref(base, "/ai-visibility", filters));
     });
   }
   if (price) {
@@ -217,7 +230,11 @@ function Channels({
     return (
       <>
         <div className="flex flex-wrap items-center justify-between gap-2">
-          <h3 className="font-medium">
+          <h3
+            ref={focusReview}
+            tabIndex={-1}
+            className="font-medium outline-none"
+          >
             Review set {set.version} · {lang.toUpperCase()}
           </h3>
           <Button
@@ -279,7 +296,7 @@ function Channels({
             settings={settings}
             scheduled={scheduled}
             onSaved={onSaved}
-            done={() => done(true)}
+            done={() => done(null)}
           />
         )}
       </>

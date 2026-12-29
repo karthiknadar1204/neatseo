@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import {
   ArrowLeft,
   CalendarClock,
@@ -17,7 +18,7 @@ import {
   type VisibilitySetup,
   type Workspace,
 } from "@repo/contracts";
-import { Button } from "@/components/ui/button";
+import { Button, buttonVariants } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import {
   DetailBody,
@@ -113,6 +114,7 @@ function Session({
   close,
 }: Props & { initial: "sets" | "schedules"; close: () => void }) {
   const [panel, setPanel] = useState<Panel>(initial);
+  const [resultHref, setResultHref] = useState<string>();
   const [setup, setSetup] = useState<VisibilitySetup>();
   const [set, setSet] = useState<QuestionSet>();
   const [problem, setProblem] = useState("");
@@ -188,14 +190,20 @@ function Session({
         <SheetDescription>{labels[panel][1]}</SheetDescription>
       </DetailHeader>
       <DetailBody key={panel} className="text-sm">
-        {panel === "submitted" ? (
+        {panel === "submitted" && resultHref ? (
           <div className="grid justify-items-start gap-4">
             <CircleCheck className="size-7 text-primary" />
             <p>
               Each observation is processed separately. You can close this panel
               while checks run.
             </p>
-            <Button onClick={close}>View results</Button>
+            <Link
+              className={buttonVariants()}
+              href={resultHref}
+              onClick={close}
+            >
+              View results
+            </Link>
           </div>
         ) : panel === "schedules" ? (
           <Schedules
@@ -211,9 +219,10 @@ function Session({
             set={set}
             scheduled={scheduled}
             onSaved={onSaved}
-            done={(recurring) => {
+            done={(href) => {
               onSaved();
-              go(recurring ? "schedules" : "submitted");
+              if (href) setResultHref(href);
+              go(href ? "submitted" : "schedules");
             }}
           />
         ) : problem ? (
