@@ -5,6 +5,7 @@ import {
   jobsRequested,
 } from "@repo/config";
 import { discoveryWorkflows } from "./discovery-workflows";
+import { contextWorkflows } from "./context-workflows";
 import { contentWorkflows } from "./content-workflows";
 import { researchWorkflows } from "./research-workflows";
 import { keywordWorkflows } from "./keyword-workflows";
@@ -36,6 +37,7 @@ import {
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
+  context?: (sourceId: string) => Promise<void>;
   keywords?: (projectId: string, receiptId?: string) => Promise<void>;
   publication?: (projectId: string) => Promise<void>;
   native?: (projectId: string) => Promise<void>;
@@ -144,6 +146,7 @@ export function createWorkflows(
   });
   const keywords = keywordWorkflows(client, database, vault);
   const content = contentWorkflows(client, database, vault, env);
+  const context = contextWorkflows(client, database, vault, env);
   const discovery = discoveryWorkflows(client, database, vault);
   const research = researchWorkflows(client, database, vault, env);
   const owner = ownerWorkflow(client, database, vault, env);
@@ -152,6 +155,8 @@ export function createWorkflows(
     client,
     functions: [
       ...dispatchWorkflows(client, monitors),
+      context.worker,
+      context.recover,
       worker,
       recover,
       inventory.worker,
@@ -201,6 +206,7 @@ export function createWorkflows(
     },
     health: vault ? health : async (): Promise<Health> => "misconfigured",
     inventory: { ...inventory.control, health },
+    context: context.dispatch,
     owner: owner.dispatch,
     setup: setup.dispatch,
     keywords: keywords.dispatch,

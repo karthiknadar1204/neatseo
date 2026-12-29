@@ -1,0 +1,293 @@
+import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
+import {
+  contextCommand,
+  contextPreviewRequest,
+  contextProvider,
+  resourceId,
+  type ContextConnection,
+  type ContextPreview,
+  type ContextProvider,
+  type ContextRead,
+  type BusinessContext,
+} from "@repo/contracts";
+import { businessContext, WorkspaceError, type Database } from "@repo/db";
+import { Hono } from "hono";
+import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
+import { z } from "zod/mini";
+import { id, json } from "./validation";
+import {
+  connectionActive,
+  contextProviders,
+  disconnectContext,
+  readContext,
+  startContextConnection,
+} from "./context-composio";
+import type { Identity } from "./google-routes";
+import type { WorkflowControl } from "./workflows";
+
+type Attempt = ContextConnection & {
+  provider: ContextProvider;
+  state: string;
+  expires: number;
+  ready: boolean;
+};
+type Variables = Identity & {
+  workspaceId: string;
+  projectId: string;
+  store: ReturnType<typeof businessContext>;
+  attempt?: Attempt;
+  binding: string;
+};
+const cookieName = "neatseo_context";
+const lifetime = 600;
+function sign(key: string, value: unknown) {
+  return createHmac("sha256", key)
+    .update(JSON.stringify(value))
+    .digest("base64url");
+}
+function unavailable(): never {
+  throw new WorkspaceError(409, "CONTEXT_UNAVAILABLE");
+}
+function pending({ attempt }: Variables, provider: ContextProvider) {
+  if (
+    !attempt?.ready ||
+    provider !== attempt.provider ||
+    attempt.expires <= Date.now()
+  )
+    throw new WorkspaceError(409, "CONTEXT_PREVIEW_EXPIRED");
+  return attempt;
+}
+function equal(a: string, b: string) {
+  const x = Buffer.from(a),
+    y = Buffer.from(b);
+  return x.length === y.length && timingSafeEqual(x, y);
+}
+function list(data: BusinessContext, attempt: Attempt | undefined) {
+  if (data.canConnect) data.providers = contextProviders(process.env);
+  if (data.canConnect && attempt?.ready) data.pending = attempt.provider;
+  return data;
+}
+function release(connections: ContextConnection[]) {
+  return Promise.all(
+    connections.map(({ userId, accountId }) =>
+      disconnectContext(process.env, userId, accountId).catch(() => {
+        console.warn(JSON.stringify({ event: "context_disconnect_failed" }));
+      }),
+    ),
+  );
+}
+async function read(attempt: Attempt, urls: string[]) {
+  const unique = [...new Set(urls)];
+  const load = async (url: string) => {
+    const result = await readContext(
+      process.env,
+      attempt.provider,
+      url,
+      attempt.userId,
+      attempt.accountId,
+    );
+    return { url, result };
+  };
+  if (attempt.provider !== "notion") return Promise.all(unique.map(load));
+  const rows = [];
+  for (const url of unique) rows.push(await load(url));
+  return rows;
+}
+export function contextRoutes(
+  database: Database,
+  key: string | undefined,
+  origin: string,
+  workflows: WorkflowControl | undefined,
+) {
+  const api = new Hono<{ Variables: Variables }>();
+  const cookie = {
+    httpOnly: true,
+    secure: origin.startsWith("https:"),
+    sameSite: "Lax",
+    path: "/api/v1/workspaces",
+  } as const;
+  api.use(async (c, next) => {
+    const projectId = id(c.req.param("projectId") ?? "", resourceId);
+    const { workspaceId, actor, sessionId } = c.var;
+    c.set(
+      "store",
+      businessContext(database, actor, { workspaceId, projectId }, key),
+    );
+    c.set("projectId", projectId);
+    if (key) {
+      const binding = sign(key, [
+        "context",
+        workspaceId,
+        projectId,
+        actor.id,
+        sessionId,
+      ]);
+      c.set("binding", binding);
+      const signed = await getSignedCookie(c, binding, cookieName);
+      if (signed) {
+        const attempt: Attempt = JSON.parse(
+          Buffer.from(signed, "base64url").toString(),
+        );
+        if (attempt.expires > Date.now()) c.set("attempt", attempt);
+      }
+    }
+    return next();
+  });
+  api.get("/", async (c) =>
+    c.json(list(await c.var.store.get(), c.var.attempt)),
+  );
+  api.post("/authorize/:provider", json(z.strictObject({})), async (c) => {
+    const { store, attempt, binding } = c.var;
+    await store.authorize();
+    const provider = contextProvider.safeParse(c.req.param("provider")).data;
+    if (!provider) return c.json({ code: "INVALID_INPUT" }, 400);
+    if (!contextProviders(process.env).includes(provider)) unavailable();
+    if (attempt?.ready) throw new WorkspaceError(409, "CONTEXT_CHANGED");
+    const state = randomUUID(),
+      userId = randomUUID();
+    const callback = new URL(
+      c.req.path.replace(/\/authorize\/[^/]+$/, "/callback"),
+      origin,
+    );
+    callback.searchParams.set("state", state);
+    const { url, accountId } = await startContextConnection(
+      process.env,
+      provider,
+      userId,
+      callback.href,
+    ).catch(unavailable);
+    const next: Attempt = {
+      provider,
+      userId,
+      accountId,
+      state,
+      ready: false,
+      expires: Date.now() + lifetime * 1000,
+    };
+    await setSignedCookie(
+      c,
+      cookieName,
+      Buffer.from(JSON.stringify(next)).toString("base64url"),
+      binding,
+      { ...cookie, maxAge: lifetime },
+    );
+    if (attempt) await release([attempt]);
+    return c.json({ url });
+  });
+  api.get("/callback", async (c) => {
+    c.header("Referrer-Policy", "no-referrer");
+    const { attempt, store, binding, workspaceId, projectId } = c.var;
+    const back = new URL("/settings/business-context", origin);
+    back.search = new URLSearchParams({
+      workspace: workspaceId,
+      project: projectId,
+      tab: "sources",
+    }).toString();
+    const failure = () => c.redirect(back.href + "&connectionFailed=1", 303);
+    if (!attempt || attempt.ready || attempt.state !== c.req.query("state"))
+      return failure();
+    await store.authorize();
+    const { provider, userId, accountId } = attempt;
+    const active = await connectionActive(
+      process.env,
+      provider,
+      userId,
+      accountId,
+    );
+    if (!active) {
+      deleteCookie(c, cookieName, cookie);
+      await release([attempt]);
+      return failure();
+    }
+    const next = {
+      ...attempt,
+      ready: true,
+      expires: Date.now() + lifetime * 1000,
+    };
+    await setSignedCookie(
+      c,
+      cookieName,
+      Buffer.from(JSON.stringify(next)).toString("base64url"),
+      binding,
+      { ...cookie, maxAge: lifetime },
+    );
+    return c.redirect(back.href + "&connect=" + provider, 303);
+  });
+  api.post("/preview", json(contextPreviewRequest), async (c) => {
+    const { provider, urls } = c.req.valid("json");
+    await c.var.store.authorize();
+    const attempt = pending(c.var, provider);
+    const results = await read(attempt, urls);
+    const items = results.map(
+      ({ url, result }): ContextPreview["items"][number] => {
+        if (result.status !== "ok") return { url, status: result.status };
+        return {
+          url,
+          status: "ok",
+          account: result.account,
+          title: result.title,
+          sample: result.passages
+            .slice(0, 3)
+            .map((p) => p.text)
+            .join("\n")
+            .slice(0, 500),
+          proof: sign(c.var.binding, [attempt.state, url, result]),
+        };
+      },
+    );
+    return c.json({ items });
+  });
+  api.post("/", json(contextCommand), async (c) => {
+    const command = c.req.valid("json");
+    const { store, attempt, binding } = c.var;
+    if (command.action === "refresh")
+      return c.json(list(await store.refresh(), attempt));
+    if (command.action === "review")
+      return c.json(
+        list(await store.review(command.id, command.decision), attempt),
+      );
+    if (command.action === "cancel") {
+      await store.authorize();
+      deleteCookie(c, cookieName, cookie);
+      if (attempt) await release([attempt]);
+      return c.json(list(await store.get(), undefined));
+    }
+    if (command.action === "connect") {
+      await store.authorize();
+      const selection = pending(c.var, command.provider);
+      const results = await read(
+        selection,
+        command.items.map((i) => i.url),
+      );
+      const saved: Extract<ContextRead, { status: "ok" | "partial" }>[] = [];
+      for (const { url, result } of results) {
+        const expected = command.items.find((i) => i.url === url);
+        if (
+          result.status === "ok" &&
+          expected &&
+          equal(sign(binding, [selection.state, url, result]), expected.proof)
+        )
+          saved.push(result);
+      }
+      if (!saved.length) throw new WorkspaceError(409, "CONTEXT_CHANGED");
+      const { userId, accountId } = selection;
+      await release(
+        await store.connect(command.provider, { userId, accountId }, saved),
+      );
+      deleteCookie(c, cookieName, cookie);
+      const data = list(await store.get(), undefined);
+      return c.json({ ...data, skipped: results.length - saved.length });
+    }
+    const { id, action } = command;
+    await release(await store.control(id, action));
+    if (action === "resume" || action === "sync") {
+      await workflows
+        ?.context?.(id)
+        .catch(() =>
+          console.warn(JSON.stringify({ event: "context_delivery_deferred" })),
+        );
+    }
+    return c.json(list(await store.get(), attempt));
+  });
+  return api;
+}

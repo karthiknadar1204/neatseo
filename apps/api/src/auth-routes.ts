@@ -196,6 +196,7 @@ export function authRoutes(
       credentials ?? null,
       destinations,
       github.configured,
+      auth.options.baseURL,
       workflows,
     ),
   );

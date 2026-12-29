@@ -4,6 +4,7 @@ import { discoveryRoutes } from "./discovery-routes";
 import { researchRoutes } from "./research-routes";
 import { keywordRoutes } from "./keyword-routes";
 import { inventoryRoutes } from "./inventory-routes";
+import { contextRoutes } from "./context-routes";
 import type { WorkflowControl } from "./workflows";
 import {
   acceptInput,
@@ -54,6 +55,7 @@ export function workspaceRoutes(
   credentials: Reporting,
   channels: { email: boolean; slack: boolean },
   githubConfigured: boolean,
+  origin: string,
   workflows?: WorkflowControl,
 ) {
   const api = new Hono<{ Variables: Variables }>();
@@ -179,6 +181,10 @@ export function workspaceRoutes(
     ),
   );
 
+  workspace.route(
+    "/projects/:projectId/business-context",
+    contextRoutes(database,vaultKey,origin,workflows),
+  );
   workspace.route(
     "/projects/:projectId/inventory",
     inventoryRoutes(database, workflows),
