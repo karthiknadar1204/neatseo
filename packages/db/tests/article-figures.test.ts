@@ -337,3 +337,72 @@ test("SVG comparisons decode entities only inside text and escape them exactly o
   )[0]?.svg;
   expect(text).not.toContain("<script>");
 });
+
+test("comparison rows wrap wide labels and reserve separate space for each arrow", () => {
+  const rows = [
+    ["Wide WWWWWWWWWW words", "A longer description for this edition"],
+    ["Discounts & offers", "Early buyers save 10%"],
+    ["中文长标题用于比较不同版本的折扣", "New edition saves 20%"],
+  ];
+  const reply = header + "ROWS: " + JSON.stringify(rows);
+  const figure = render(reply)[0]!;
+  expect(figure.kind).toBe("diagram");
+  expect(figure.svg).toContain("Discounts &amp; offers");
+  expect(figure.svg).toContain(">Wide WWWWWWWWWW</text>");
+  expect(figure.svg).toContain(">words</text>");
+  expect(figure.svg).toContain("Early buyers save 10%");
+  expect(figure.svg).toContain("New edition saves 20%");
+  expect(figure.svg).toContain('viewBox="0 0 1200 392"');
+  expect(figure.svg.match(/<path /g)).toHaveLength(3);
+  expect(figure.svg.match(/<rect x=/g)).toHaveLength(3);
+  expect(render(reply.replace("20%", "90%"))).toEqual([]);
+  expect(render(reply.replace("f1, S1", "f1"))).toEqual([]);
+});
+
+test("step rows have numbered markers and keep all figure content inert", () => {
+  const rows = [
+    ["Choose an edition"],
+    ["Check the discount > 10% & date"],
+    ['<script>alert("x")</script>'],
+  ];
+  const image = render(header + "ROWS: " + JSON.stringify(rows))[0]!.svg;
+  expect(image.match(/<circle /g)).toHaveLength(3);
+  expect(image).toContain("Check the discount &gt; 10% &amp; date");
+  expect(image).not.toContain("<script");
+  expect(image).toContain("alert(&quot;x&quot;)");
+});
+
+test("malformed or unreadable rows are omitted without suppressing a valid later figure", () => {
+  for (const rows of [
+    [["Only one"]],
+    [["One"], ["Two", "Extra"]],
+    [["First"], [null]],
+    [["First"], [""]],
+    [["First"], ["W".repeat(80)]],
+    [["Long label ".repeat(15)], ["Other"]],
+    Array.from({ length: 6 }, () => ["Too many"]),
+  ]) {
+    const invalid = header + "ROWS: " + JSON.stringify(rows);
+    expect(render(invalid)).toEqual([]);
+    expect(render(invalid + "\n" + header + vector)[0]?.svg).toContain(
+      "Earlier edition",
+    );
+  }
+});
+
+test("older SVG responses with crossing boxes, overlapping labels or clipped text are excluded", () => {
+  const svg =
+    '<svg viewBox="0 0 1200 360"><rect x="60" y="30" width="320" height="116"/><rect x="400" y="30" width="320" height="116"/><text x="220" y="92" text-anchor="middle" font-size="32">First choice</text><text x="560" y="92" text-anchor="middle" font-size="32">Second choice</text></svg>';
+  expect(render(header + svg)).toHaveLength(1);
+  for (const invalid of [
+    svg.replace('x="400"', 'x="350"'),
+    svg.replace('x="560"', 'x="220"'),
+    svg.replace('y="92"', 'y="8"'),
+    svg.replace('y="92"', 'y="144"'),
+    svg.replace('x="400"', 'x="900"'),
+    svg.replace("First choice", "W".repeat(80)),
+  ]) {
+    expect(render(header + invalid)).toEqual([]);
+    expect(render(legacy(invalid))).toEqual([]);
+  }
+});

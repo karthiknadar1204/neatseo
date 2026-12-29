@@ -1,29 +1,78 @@
 const numeric = (tag: string, key: string) =>
-  Number(tag.match(new RegExp(" " + key + '="([0-9.]+)(?:px)?"'))?.[1]);
+  Number(tag.match(new RegExp(" " + key + '="(-?[0-9.]+)(?:px)?"'))?.[1]);
 
 const padding = 14;
 const canvasWidth = 1200;
+export function labelWidth(text: string, size: number) {
+  let units = 0;
+  for (const ch of text) {
+    if (/[ilI.,:!'| ]/.test(ch)) units += 0.32;
+    else if (/[a-z0-9]/.test(ch) && !/[mw]/.test(ch)) units += 0.59;
+    else if (/[A-Z]/.test(ch) && !/[MW]/.test(ch)) units += 0.73;
+    else units += 1;
+  }
+  return Math.ceil(size * units);
+}
+
 function labelBounds(tag: string, value: string) {
   const x = numeric(tag, "x"),
     y = numeric(tag, "y"),
     size = numeric(tag, "font-size");
-  const units = [...value.replace(/&(amp|gt|lt|quot);/g, "x")].reduce(
-    (sum, ch) =>
-      sum +
-      (/[\p{Script=Han}\p{Script=Hangul}\p{Script=Hiragana}\p{Script=Katakana}]/u.test(
-        ch,
-      )
-        ? 1
-        : 0.58),
-    0,
-  );
   return {
     x,
     y,
     size,
-    width: Math.ceil(units * size),
+    width: labelWidth(value.replace(/&(amp|gt|lt|quot);/g, "x"), size),
     centered: tag.includes('text-anchor="middle"'),
+    end: tag.includes('text-anchor="end"') !== tag.includes('direction="rtl"'),
   };
+}
+
+type Box = { x: number; y: number; width: number; height: number };
+
+function overlaps(a: Box, b: Box) {
+  return (
+    a.x < b.x + b.width &&
+    b.x < a.x + a.width &&
+    a.y < b.y + b.height &&
+    b.y < a.y + a.height
+  );
+}
+
+function contains(outer: Box, inner: Box) {
+  return (
+    outer.x <= inner.x &&
+    outer.y <= inner.y &&
+    outer.x + outer.width >= inner.x + inner.width &&
+    outer.y + outer.height >= inner.y + inner.height
+  );
+}
+
+function readable(drawing: string, nodes: Box[], height: number) {
+  const canvas = { x: 0, y: 0, width: canvasWidth, height };
+  const labels: Box[] = [];
+  for (const [tag, text] of drawing.matchAll(
+    /<text\b[^>]*>([^<>]+)<\/text>/g,
+  )) {
+    const { x, y, size, width, centered, end } = labelBounds(tag, text!);
+    const length = numeric(tag, "textLength") || width;
+    if (size <= 0 || length < width * 0.5) return false;
+    const middle = /dominant-baseline="(?:central|middle)"/.test(tag);
+    const bounds = {
+      x: x - (centered ? length / 2 : end ? length : 0),
+      y: y - size * (middle ? 0.5 : 0.8),
+      width: length,
+      height: size,
+    };
+    if (
+      !contains(canvas, bounds) ||
+      labels.some((l) => overlaps(l, bounds)) ||
+      nodes.some((n) => overlaps(n, bounds) && !contains(n, bounds))
+    )
+      return false;
+    labels.push(bounds);
+  }
+  return labels.length > 0;
 }
 
 function widenNodes(markup: string, base: string) {
@@ -98,23 +147,47 @@ function fitWidth(text: string, width: number, available: number) {
   );
 }
 export function fitLabels(markup: string, base: string, height: number) {
-  if (markup.includes(" transform=")) return markup;
+  if (/ (?:transform|dx|dy)=|<tspan\b/.test(markup)) return;
   const plainLabels = /<text\b[^>]*>[^<>]+<\/text>/g;
-  let drawing = widenNodes(markup, base);
+  const positioned = markup.replace(/<text\b[^>]*>/g, (tag) => {
+    const size = numeric(tag, "font-size") || 30;
+    const attrs = [
+      tag.includes(" font-size=") ? "" : ` font-size="${size}"`,
+      tag.includes(" x=") ? "" : ` x="${padding}"`,
+      tag.includes(" y=") ? "" : ` y="${size + padding}"`,
+    ];
+    return tag.replace(">", attrs.join("") + ">");
+  });
+  let drawing = widenNodes(positioned, base);
   if (!drawing.includes("<g")) {
     const labels = drawing.match(plainLabels) ?? [];
     drawing = drawing.replace(plainLabels, "") + labels.join("");
   }
   const boxes = [...drawing.matchAll(/<rect\b[^>]*>/g)]
     .map(([tag]) => ({
-      x: numeric(tag, "x"),
-      y: numeric(tag, "y"),
+      x: numeric(tag, "x") || 0,
+      y: numeric(tag, "y") || 0,
       width: numeric(tag, "width"),
       height: numeric(tag, "height"),
     }))
-    .filter((b) => b.width < canvasWidth);
+    .filter((b) => b.width !== canvasWidth || b.height !== height);
   const diamonds = diamondBounds(drawing);
   const nodes = [...boxes, ...diamonds];
+  const canvas = { x: 0, y: 0, width: canvasWidth, height };
+  for (const [i, node] of nodes.entries()) {
+    if (node.width <= 0 || node.height <= 0 || !contains(canvas, node)) return;
+    if (
+      nodes
+        .slice(0, i)
+        .some(
+          (other) =>
+            overlaps(node, other) &&
+            !contains(node, other) &&
+            !contains(other, node),
+        )
+    )
+      return;
+  }
   const positions = (drawing.match(plainLabels) ?? []).map((tag) => ({
     x: numeric(tag, "x"),
     y: numeric(tag, "y"),
@@ -146,10 +219,10 @@ export function fitLabels(markup: string, base: string, height: number) {
           p.y < box.y + box.height,
       ).length === 1,
   );
-  return drawing.replace(
+  const fittedDrawing = drawing.replace(
     /<text\b[^>]*>([^<>]+)<\/text>/g,
     (all: string, value: string) => {
-      const { x, y, width, size, centered } = labelBounds(all, value);
+      const { x, y, width, size, centered, end } = labelBounds(all, value);
       if (![x, y, width, size].every(Number.isFinite)) return all;
       const diamond = singleLabelDiamonds.find(
         (b) => x === b.x + b.width / 2 && y > b.y && y < b.y + b.height,
@@ -164,22 +237,16 @@ export function fitLabels(markup: string, base: string, height: number) {
       }
       const row = nodes.filter((b) => y > b.y && y < b.y + b.height);
       const enclosed = row.filter((b) => x > b.x && x < b.x + b.width);
-      if (centered && enclosed.length) {
-        const limit =
-          Math.floor(
-            Math.min(
-              ...enclosed.map((b) => 2 * Math.min(x - b.x, b.x + b.width - x)),
-            ),
-          ) -
-          2 * padding;
+      if (enclosed.length) {
+        const limit = Math.min(
+          ...enclosed.map((b) => {
+            const left = x - b.x - padding;
+            const right = b.x + b.width - x - padding;
+            return centered ? 2 * Math.min(left, right) : end ? left : right;
+          }),
+        );
         return fitWidth(all, width, limit);
       }
-      if (
-        enclosed.length ||
-        all.includes('text-anchor="end"') ||
-        all.includes('direction="rtl"')
-      )
-        return all;
       const left =
         Math.max(
           0,
@@ -192,7 +259,7 @@ export function fitLabels(markup: string, base: string, height: number) {
         ) - padding;
       const space = right - left;
       const fitted = space >= width * 0.45 ? Math.min(space, width) : width;
-      const offset = centered ? fitted / 2 : 0;
+      const offset = centered ? fitted / 2 : end ? fitted : 0;
       const start = Math.max(left, Math.min(x - offset, right - fitted));
       const position = space >= fitted ? start + offset : x;
       const bottom = Math.max(
@@ -219,4 +286,5 @@ export function fitLabels(markup: string, base: string, height: number) {
         );
     },
   );
+  if (readable(fittedDrawing, nodes, height)) return fittedDrawing;
 }
