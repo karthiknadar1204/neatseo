@@ -172,7 +172,7 @@ function Filters({ data, filters, base }: Omit<Props, "path">) {
           <CalendarDays />
           <SelectValue />
         </SelectTrigger>
-        <SelectContent align="start">
+        <SelectContent align="start" alignItemWithTrigger={false}>
           {choices.map((c) => (
             <SelectItem key={c.value} value={c.value}>
               {c.label}

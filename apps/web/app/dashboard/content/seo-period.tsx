@@ -41,7 +41,7 @@ export function SeoPeriod({
         <CalendarDays className="size-3.5" />
         <SelectValue />
       </SelectTrigger>
-      <SelectContent align="end">
+      <SelectContent align="end" alignItemWithTrigger={false}>
         {ranges.map((range) => (
           <SelectItem key={range.value} value={range.value}>
             {range.label}
