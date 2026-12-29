@@ -1,0 +1,244 @@
+import { wakeWriter } from "./setup-github-client";
+import { renderEvidence } from "./site-preview";
+import { verifyPublication } from "./publication/verify";
+import { advancePublication } from "./publication";
+import { repairPublication } from "./publication/repair";
+import { buildNative, readNativeCapture } from "./native/build";
+import { readGoogleConfig } from "@repo/config";
+import { resourceId } from "@repo/contracts";
+import {
+  dueArticleProjects,
+  dueNativeProjects,
+  duePublicationProjects,
+  runPublicationJob,
+  runNativeJob,
+  runArticleJob,
+  dueContentProjects,
+  runContentJob,
+  googleService,
+  type ContentSource,
+  type Database,
+} from "@repo/db";
+import { confirmZeroImpressions } from "@repo/google";
+import type { Inngest } from "inngest";
+import { readEvidencePage } from "worker/article-evidence-fetch";
+import * as provider from "worker/keywords";
+import { setupGithub } from "./setup-github";
+import { googleAccess } from "./setup-google";
+
+export function contentSource(
+  database: Database,
+  vault: string | undefined,
+  env: Record<string, string | undefined>,
+): ContentSource {
+  const github = setupGithub(env.BETTER_AUTH_URL ?? "", env);
+  const google = readGoogleConfig(env);
+  return {
+    check: github.check,
+    async confirm(actor, scope, { link, articles }) {
+      const store = googleService(
+        database,
+        actor,
+        scope.workspaceId,
+        scope.projectId,
+        vault,
+      );
+      const matched = await googleAccess(
+        store,
+        google,
+        link.grantId,
+        "search",
+        false,
+        (token) => confirmZeroImpressions(token, link.property, articles),
+      );
+      return matched.length === 3;
+    },
+  };
+}
+export function contentWorkflows(
+  client: Inngest,
+  database: Database,
+  vault: string | undefined,
+  env: Record<string, string | undefined>,
+) {
+  const eventName = "neatseo/content.requested";
+  const source = contentSource(database, vault, env);
+  const event = (projectId: string) => ({
+    name: eventName,
+    data: { projectId },
+  });
+  const articleName = "neatseo/article.requested";
+  const articleEvent = (projectId: string) => ({
+    name: articleName,
+    data: { projectId },
+  });
+  const nativeEvent = (projectId: string) => ({
+    name: "neatseo/native.requested",
+    data: { projectId },
+  });
+  const publicationName = "neatseo/publication.requested";
+  const publicationEvent = (projectId: string) => ({
+    name: publicationName,
+    data: { projectId },
+  });
+  const publication = client.createFunction(
+    {
+      id: "content-publication",
+      triggers: [{ event: publicationName }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ step, event }) => {
+      if (!vault) return;
+      const projectId = resourceId.parse(event.data.projectId);
+      const more = await step.run("reconcile", () =>
+        runPublicationJob(database, vault, projectId, (input) =>
+          input.action === "verify-live"
+            ? verifyPublication(input, database, vault, env)
+            : advancePublication(
+                {
+                  ...input,
+                  repair: (sha, problems, changed) =>
+                    repairPublication(input, sha, problems, changed, env),
+                },
+                env,
+              ),
+        ),
+      );
+      if (more)
+        await step.sendEvent(
+          "continue-publication",
+          publicationEvent(projectId),
+        );
+    },
+  );
+  const native = client.createFunction(
+    {
+      id: "content-native",
+      triggers: [{ event: "neatseo/native.requested" }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ step, event }) => {
+      if (!vault) return;
+      const projectId = resourceId.parse(event.data.projectId);
+      const more = await step.run("advance", () =>
+        runNativeJob(database, vault, projectId, (input) =>
+          buildNative(input, env),
+        ),
+      );
+      if (more) await step.sendEvent("continue-build", nativeEvent(projectId));
+      else {
+        const pending = await step.run("pending-publication", () =>
+          duePublicationProjects(database, projectId),
+        );
+        if (pending.length)
+          await step.sendEvent(
+            "start-publication",
+            publicationEvent(projectId),
+          );
+      }
+    },
+  );
+  const article = client.createFunction(
+    {
+      id: "content-article",
+      triggers: [{ event: articleName }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ step, event: request }) => {
+      if (!vault) return;
+      const projectId = resourceId.parse(request.data.projectId);
+      const result = await step.run("advance", () =>
+        runArticleJob(
+          database,
+          vault,
+          projectId,
+          provider,
+          (url, language) => readEvidencePage(url, language, renderEvidence),
+          source,
+          (repo, projectId, taskId) => wakeWriter(env, repo, projectId, taskId),
+        ),
+      );
+      if (result.more)
+        await step.sendEvent("continue-article", articleEvent(projectId));
+      else {
+        const pending = await step.run("pending-native", () =>
+          dueNativeProjects(database, projectId),
+        );
+        if (pending.length)
+          await step.sendEvent("start-native", nativeEvent(projectId));
+      }
+      return result;
+    },
+  );
+  const recover = client.createFunction(
+    {
+      id: "content-maintenance",
+      triggers: [{ cron: "* * * * *" }],
+      retries: 2,
+    },
+    async ({ step }) => {
+      if (!vault) return;
+      const projects = await step.run("due", () =>
+        dueContentProjects(database),
+      );
+      const articles = await step.run("articles", () =>
+        dueArticleProjects(database),
+      );
+      const builds = await step.run("pending-builds", () =>
+        dueNativeProjects(database, null),
+      );
+      const publications = await step.run("pending-publications", () =>
+        duePublicationProjects(database, null),
+      );
+      if (publications.length)
+        await step.sendEvent("publish", publications.map(publicationEvent));
+      if (builds.length) await step.sendEvent("build", builds.map(nativeEvent));
+      if (articles.length)
+        await step.sendEvent("write", articles.map(articleEvent));
+      if (projects.length) await step.sendEvent("wake", projects.map(event));
+    },
+  );
+  const worker = client.createFunction(
+    {
+      id: "content-schedule",
+      triggers: [{ event: eventName }],
+      concurrency: { limit: 1, key: "event.data.projectId" },
+      retries: 2,
+    },
+    async ({ step, event: request }) => {
+      if (!vault) return;
+      const projectId = resourceId.parse(request.data.projectId);
+      const more = await step.run("select", () =>
+        runContentJob(database, vault, projectId, provider, source),
+      );
+      if (!more) await step.sendEvent("start-article", articleEvent(projectId));
+      if (more) {
+        await step.sleep("yield", "10s");
+        await step.sendEvent("continue", event(projectId));
+      }
+    },
+  );
+  return {
+    worker,
+    publication,
+    async dispatchPublication(projectId: string) {
+      await client.send(publicationEvent(projectId));
+    },
+    native,
+    async dispatchNative(projectId: string) {
+      await client.send(nativeEvent(projectId));
+    },
+    capture: (id: string, index: number) => readNativeCapture(env, id, index),
+    article,
+    async dispatchArticle(projectId: string) {
+      await client.send(articleEvent(projectId));
+    },
+    recover,
+    async dispatch(projectId: string) {
+      await client.send(event(projectId));
+    },
+  };
+}
