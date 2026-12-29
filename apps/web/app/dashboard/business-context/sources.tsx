@@ -155,15 +155,17 @@ function SourceControls({
       </Button>
       {confirm && (
         <Modal
-          title="Disconnect source?"
+          title={"Disconnect " + providerNames[source.provider] + " source?"}
           confirmation
           pending={actions.pending}
           close={dismiss}
         >
           <p className="text-sm leading-relaxed text-muted-foreground">
-            Stop reading{" "}
-            <strong className="text-foreground">{source.title}</strong> in this
-            project. Other selections will keep syncing independently.
+            Remove this selection and its evidence from the project. Other
+            sources will keep syncing.
+            <strong className="mt-2 block text-foreground [overflow-wrap:anywhere]">
+              {reconnecting ? (source.url ?? source.account) : source.title}
+            </strong>
           </p>
           {actions.error && <p role="alert">{actions.error}</p>}
           <div className="flex flex-wrap justify-end gap-2">

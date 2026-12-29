@@ -401,7 +401,9 @@ export async function finishContext(
     );
     const nextAt = denied ? null : new Date(Date.now() + delay * 1000);
     const error = denied
-      ? "Access lost. Reconnect to check this location."
+      ? result.status === "missing"
+        ? "Location unavailable. Check whether it was deleted or moved before reconnecting."
+        : "Access lost. Reconnect to check this location."
       : withhold
         ? "A branch could not be verified. Content is hidden until access is confirmed."
         : partial
