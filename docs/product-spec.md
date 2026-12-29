@@ -16,6 +16,7 @@ The stages follow one website from setup through publication and measurement. Us
 | [Results and follow-up](#results-and-follow-up) | What changed in search, and where should the team act? |
 | [Operations and access](#operations-and-access) | How do costs, retries, alerts, the API, the CLI, and MCP work? |
 | [Verification and scope](#verification-and-scope) | What has been checked, and what still needs a live test? |
+| [Open-source references](#open-source-references-by-stage) | Which repositories help explain each stage and which rules belong to Neatseo? |
 | [Stage 59 roadmap](#stage-59-roadmap-for-marketing-teams) | What is planned for marketing teams, what can we reuse and how will each change be tested? |
 
 ## Follow one article
@@ -828,9 +829,55 @@ These paths are relative to the project. A bare filename uses the directory of t
 | 35–36. Reporting and charges | `packages/db/src/alert-analysis.ts`, `notification-planner.ts`, `report-content.ts`, `article-picture.ts`, `packages/contracts/src/model-routing.ts`, `keyword-provider.ts` |
 | 37–39. Recovery and client access | `apps/api/src/workflows.ts`, `content-workflows.ts`, `agent-api.ts`, `agent-content.ts`, `agent-owner.ts`, `apps/cli/src/args.ts`, `packages/db/src/article-batch.ts`, `article-recovery.ts`, `content-cycle.ts`, `tests/e2e/agents.spec.ts`, `content.spec.ts` |
 
+### Open-source references by stage
+
+**Uses** identifies software in the current project. **Study** points to a public implementation, API client or editorial guide that helps explain or check the approach. A reference client describes the service interface. Neatseo can call the service directly. Each row links to the Neatseo code that makes the actual decision. The [formula map](#where-the-formulas-and-rules-live) lists related files.
+
+| Stage | Repository | What to check in Neatseo |
+|---|---|---|
+| 1. Sign-in and ownership | Uses [Better Auth](https://github.com/better-auth/better-auth) | [Google sign-in](../apps/api/src/auth.ts) establishes identity. [Domain proof](../apps/worker/src/website/proof.ts) separately checks the website. |
+| 2. Site profile | Uses [Cheerio](https://github.com/cheeriojs/cheerio) | [Extract public page content](../apps/worker/src/website/document.ts) before Neatseo proposes a business profile. |
+| 3. Technical checks | Uses [robots-parser](https://github.com/samclarke/robots-parser) | Read crawl rules. The [audit](../apps/worker/src/website/audit.ts) sets Neatseo’s page score. |
+| 4. Repository and build | Study [GitHub Checkout](https://github.com/actions/checkout/blob/f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a/src/git-source-provider.ts#L185-L230) | Check which revision is being built. [Repository matching](../apps/api/src/repository-identity.ts) and sandbox execution stay in Neatseo. |
+| 5. Provider access | Uses [Zod](https://github.com/colinhacks/zod) | Validate [connections and settings](../packages/contracts/src/setup.ts). Neatseo controls each [project credential](../packages/db/src/provider-credentials.ts). |
+| 6. Automation | Uses [Zod](https://github.com/colinhacks/zod) | Validate the [launch request](../packages/contracts/src/setup.ts). [Setup rules](../packages/db/src/setup-rules.ts) determine current defaults. See 59A for the proposed changes. |
+| 7. Existing demand | Study [Google’s Search Console client](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L478-L525) | Check the request dimensions. [Query selection](../packages/db/src/research-choices-search.ts) sets the local cutoffs. |
+| 8. Topic expansion | Study [DataForSEO Labs](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/docs/DataforseoLabsApi.md#L15-L16) | Compare related terms with keyword suggestions. The [research engine](../packages/db/src/research-engine.ts) decides how widely to search. |
+| 9. Difficulty | Study [DataForSEO keyword overview](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/docs/DataforseoLabsApi.md#L40) | Check which measurements the provider returns. [Difficulty limits](../packages/db/src/research-choices-math.ts) depend on the site. |
+| 10. Candidate fit | Study [Marketing Skills](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/content-strategy/SKILL.md#L193-L243) | Check whether a topic serves a real buyer. [Eligibility and duplicate rules](../packages/db/src/research-decisions.ts) belong to Neatseo. |
+| 11. Search results | Study [DataForSEO organic results](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/docs/SerpApi.md#L14-L22) | Inspect organic results before [scoring an opportunity](../packages/db/src/research-engine-policy.ts). |
+| 12. Trends | Study [DataForSEO autocomplete](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/docs/SerpApi.md#L75-L79) | Check how suggestions are requested. [Trend discovery](../packages/db/src/discovery-research.ts) handles dates and evidence. |
+| 13. Queue order | Study [Marketing Skills](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/content-strategy/SKILL.md#L193-L243) | Compare intent and relevance. Neatseo’s [queue order](../packages/db/src/content-order.ts) determines the actual next item. |
+| 14. Calendar | Study [Google’s URL inspection input](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L309-L330) | Identify the page to inspect. The [calendar](../packages/db/src/content-timing.ts) chooses eligible dates and weekly limits. |
+| 15. Replenishment | Uses [Inngest](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) | Resume [research jobs](../apps/api/src/research-workflows.ts) safely. Neatseo decides which reserves count and when to widen the search. |
+| 16. Page improvements | Study [Google’s search results fields](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L165-L192) | Check clicks, impressions and position. The [improvement planner](../packages/db/src/improvements.ts) applies waiting periods. |
+| 17. Related pages | Study [Marketing Skills](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/site-architecture/SKILL.md#L260-L305) | Check how pages relate. Neatseo [chooses relevant links](../packages/db/src/improvement-links.ts) and suppresses duplicates. |
+| 18. Evidence | Uses [Cheerio](https://github.com/cheeriojs/cheerio) | [Read public pages](../apps/worker/src/article-evidence-fetch.ts) before selecting evidence. The minimum evidence rules belong to Neatseo. |
+| 19. Facts | Study [FActScore](https://github.com/shmsw25/FActScore/blob/f28272deffcf33efc1f1117d5479c10bb75221a9/factscore/factscorer.py#L208-L261) | Compare one claim at a time against retrieved text. [Keep each passage and its source](../packages/db/src/article-evidence-facts.ts). |
+| 20. Voice | Study [Eve Content Agent](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/skills/blog-style/SKILL.md) | Compare guidance and examples with [current style selection](../packages/db/src/article-style.ts). Format-specific templates arrive in 59E. |
+| 21. Outline | Study [Eve’s source checks](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L29-L38) | Surface missing evidence before writing. [Outline requirements](../packages/db/src/article-writer-plan.ts) are specific to the page. |
+| 22. Writing | Study [Eve’s blog structure](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/skills/blog-style/SKILL.md) | Compare the article structure. Neatseo controls [draft generation](../packages/db/src/article-writer-text.ts) and [illustrations](../packages/db/src/article-writer-art.ts). |
+| 23. Structure and originality | Study [Eve’s style checker](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/tools/check_style.ts) | Compare direct text checks with [Neatseo’s checks](../packages/db/src/editorial-checks.ts). Numeric support and overlap rules are separate. |
+| 24. Editorial review | Study [FActScore](https://github.com/shmsw25/FActScore/blob/f28272deffcf33efc1f1117d5479c10bb75221a9/factscore/factscorer.py#L208-L261). Uses [Inngest](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) | Verify claims against passages, then [save repairs and recheck](../packages/db/src/editorial-workflow.ts). The score and blocking conditions are Neatseo decisions. |
+| 25. Revision approval | Study [Payload](https://github.com/payloadcms/payload/blob/e2ef403795f40adaa150f53263b49c0adc86c5cf/packages/payload/src/collections/operations/restoreVersion.ts#L130-L166) | Compare permissions on saved versions. [Neatseo’s editorial service](../packages/db/src/editorial-service.ts) ties the decision to a revision. |
+| 26. Native implementation | Uses [Babel](https://github.com/babel/babel) and [Marked](https://github.com/markedjs/marked) | [Read JSX components](../apps/api/src/native/elements.ts) and [render content](../apps/api/src/native/write-custom.ts) in the target site. |
+| 27. Visual checks | Uses [Playwright](https://github.com/microsoft/playwright) and [pixelmatch](https://github.com/mapbox/pixelmatch) | [Render the site](../apps/api/src/site-renderer.ts) and [compare screenshots](../apps/api/src/repository-preview.ts). Neatseo evaluates which changes are expected. |
+| 28. Release | Study [GitHub Checkout](https://github.com/actions/checkout/blob/f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a/src/git-source-provider.ts#L185-L230) | Confirm the revision before [checking GitHub](../apps/api/src/publication/checks.ts) and [verifying the live page](../apps/api/src/publication/live.ts). |
+| 29. Live edits | Study [Payload’s version restore](https://github.com/payloadcms/payload/blob/e2ef403795f40adaa150f53263b49c0adc86c5cf/packages/payload/src/collections/operations/restoreVersion.ts#L130-L166) | Compare restoring a draft with authorizing new content. [Neatseo’s live editor](../packages/db/src/owner-pages.ts) also verifies the deployed result. |
+| 30. Analytics | Study [Search Console](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L165-L192) and [GA4](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/analyticsdata/v1beta.ts#L2235-L2284) | Separate search data from real-time visits. [Report ingestion](../packages/google/src/reports.ts) preserves missing measurements. |
+| 31. Search changes | Study [Google’s search dimensions](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L478-L525) | Compare equivalent queries and pages. [Opportunity detection](../packages/db/src/search-opportunities.ts) sets the thresholds. |
+| 32. Rankings | Study [DataForSEO search tasks](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/README.md#L103-L124) | Follow a task ID to its results. [Neatseo’s keyword worker](../apps/worker/src/keyword-results.ts) distinguishes ranking evidence from Overview citations. |
+| 33. Publication results | Study [Google’s search filters](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L478-L525) | Check the measured URL and dates. [Article performance](../packages/db/src/article-performance-google.ts) determines which observations belong to that page. |
+| 34. Pauses | Study [Google’s inspection fields](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L309-L330) | Check whether inspections exist. [Site health](../packages/db/src/content-health.ts) controls when automation pauses. |
+| 35. Reporting | Uses [Inngest](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) | Run background work. [Notification planning](../packages/db/src/notification-planner.ts) determines recipients, milestones and repeat limits. |
+| 36. Provider costs | Study [DataForSEO’s request lifecycle](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/README.md#L103-L124) | Reconcile a provider task before resubmitting it. [Keyword pricing](../packages/contracts/src/keyword-provider.ts) and [model usage](../packages/contracts/src/model-routing.ts) stay separate. |
+| 37. Recovery | Uses [Inngest](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) | Resume [completed steps](../apps/api/src/content-workflows.ts). [Article recovery](../packages/db/src/article-recovery.ts) also checks earlier provider receipts. |
+| 38. Clients | Uses [Hono](https://github.com/honojs/hono) and the [MCP TypeScript SDK](https://github.com/modelcontextprotocol/typescript-sdk) | [Expose operations](../apps/api/src/agent-api.ts) across clients. Enforce project access in the shared service. |
+| 39. Full cycle | Uses [Playwright](https://github.com/microsoft/playwright/blob/602ecb864aa7e1c362406cc23ed9820346c556d1/docs/src/api-testing-js.md#L222-L272) | [Check the full cycle](../tests/e2e/cycles.spec.ts) against saved results. Two unattended releases require separate live evidence. |
+
 ## Stage 59 roadmap for marketing teams
 
-**Status.** Proposed work. Stages 1–39 describe the current product flow. The letters below identify the next implementation stages. Each stage has a separate acceptance test. The proposals change current behavior only after those tests pass.
+**Status.** Proposed work. Stages 1–39 describe the current product. 59A is on hold. [59B](#59b-business-context-and-integrations) includes the source connections previously planned for 59D. The remaining stages keep their original letters.
 
 **Goal.** A marketing lead can start research, supply trusted business information, review a page, and measure the result. A site administrator connects the repository and sets release permissions once. Marketing can then work without using GitHub or a terminal.
 
@@ -838,18 +885,19 @@ These paths are relative to the project. A bare filename uses the directory of t
 
 | Implementation stage | Product steps affected | Result to demonstrate |
 |---|---|---|
-| [59A](#59a-access-and-approval) | 1–7, 24–28, 38 | A marketer can start research safely and understand a stopped draft. |
-| [59B](#59b-business-context) | 2, 7–11, 18–29 | A claim can be traced to an approved version of a source. |
-| [59C](#59c-source-connections) | 2–5, 18–19, 35–37 | Selected sources stay current as content and permissions change. |
-| [59D](#59d-writing-skills-and-page-templates) | 20–24, 26–27 | Each type of page has a repeatable voice and structure, even on a new site. |
-| [59E](#59e-comparison-and-audience-pages) | 8–17, 21–28 | A suitable comparison or audience page can be proposed on day one. |
-| [59F](#59f-feedback-and-memory) | 20, 24–25, 29 | An editor can choose which feedback should apply again. |
-| [59G](#59g-google-docs-review) | 24–29, 37–38 | A reviewer can return comments and edits without losing another person's changes. |
-| [59H](#59h-page-updates-and-internal-links) | 13–17, 25–34 | The team learns which pages a new fact or case study affects. |
-| [59I](#59i-ai-visibility) | 7–17, 30–38 | The team can see sampled AI answers, citations, missing coverage and suggested actions. |
+| [59A](#59a-access-and-approval) (on hold) | 1–7, 24–28, 38 | A marketer can start research safely and understand a stopped draft. |
+| [59B](#59b-business-context-and-integrations) | 2, 5, 7–29, 35–38 | Slack, Notion and Google Docs update independently. The team can trace each approved fact to its sources and see which articles use it. |
+| [59C](#59c-ai-visibility) | 7–17, 30–38 | The team can see sampled AI answers, citations, missing coverage and suggested actions. |
+| [59E](#59e-writing-skills-and-page-templates) | 20–24, 26–27 | Each type of page has a repeatable voice and structure, even on a new site. |
+| [59F](#59f-comparison-and-audience-pages) | 8–17, 21–28 | A suitable comparison or audience page can be proposed on day one. |
+| [59G](#59g-feedback-and-memory) | 20, 24–25, 29 | An editor can choose which feedback should apply again. |
+| [59H](#59h-google-docs-review) | 24–29, 37–38 | A reviewer can return comments and edits without losing another person's changes. |
+| [59I](#59i-page-updates-and-internal-links) | 13–17, 25–34 | The team learns which pages a new fact or case study affects. |
 | [59J](#59j-release-tests) | 1–39 | The full workflow passes across the dashboard, REST API, CLI and MCP. |
 
-**Build order.** Complete 59A and 59B first. Source connections and writing skills can then progress independently. Use approved templates in 59E and 59F. Build Docs review on the revision and feedback rules. Use the same page matching and update process in 59H and 59I. Begin collecting a consented visibility baseline as soon as its measurement tests pass, before releasing any test page. Run 59J throughout and again before release.
+**Build order.** Start with business context and integrations (59B), then AI visibility (59C). With consent, record a baseline using public information and existing search data before making page changes. Private connections are optional. Continue with templates (59E), comparison and audience pages (59F), reusable feedback (59G), Google Docs review (59H) and page updates (59I). Run the relevant 59J checks at each step and the full set before release.
+
+**Reading the references.** [Stages 1–39](#open-source-references-by-stage) list the software used today and useful comparison projects. Each Stage 59 section maps the proposed steps to specific source files. Follow the links to inspect the version reviewed. A reference provides an example to study. The Neatseo team owns the permission rules, costs, measurements and release criteria described here.
 
 ### What to reuse
 
@@ -867,18 +915,25 @@ Use **Overview · Articles · Queue · Analytics · AI visibility · Settings** 
 
 | Task | Starting point | What the person sees first |
 |---|---|---|
-| Confirm what the company offers | Settings → Business context | Changed facts needing a decision, with a link to connected sources. Compare two versions side by side. |
-| Choose a voice and structure (59D) | Articles → Templates | Cards for each page type with a short sample and the number of articles using it. Open a full-page editor with the outline beside a live sample. Switch audience or voice and see what changes before saving. |
-| Plan a commercial page (59E) | Queue → Opportunities | Filters for comparisons, audience pages and guides. Each row explains the buyer's decision, evidence gaps and whether to improve an existing page. Open the proposed outline or add it to Queue. |
-| Reuse a correction (59F) | Articles → Review | Start with “Only this revision”. Preview the proposed rule and who it affects before saving. Manage shared rules under Articles → Templates → Writing rules. Link each applied rule back to its origin. |
-| Collaborate in Google Docs (59G) | Articles → Review → Review in Google Docs | Show the shared version, reviewers and outstanding comments. Return to the same page to compare edits, resolve conflicts and approve a new revision. Reading source documents is a separate choice in 59C. |
-| Check visibility in assistants (59I) | AI visibility | Overview, Questions, Competitors and Citations. Start with a suggested question set, actual coverage and a cost preview. Each result links to the supporting answer and any proposed action. |
+| Start safely (59A, on hold) | Overview → Setup | See whether research, drafting and publishing are ready. Show who can complete each missing step and where to request approval. |
+| Confirm what the company offers (59B) | Settings → Business context → Review | Compare the current and proposed facts, their evidence and affected articles before deciding. |
+| Keep sources current (59B) | Settings → Business context → Sources | Preview selected Slack conversations, Notion pages or Google Docs. Check the last successful sync and permissions for each selection separately. |
+| Check visibility in assistants (59C) | AI visibility | Overview, Questions, Competitors and Citations. Start with a suggested question set, actual coverage and a cost preview. Each result links to the supporting answer and any proposed action. |
+| Choose a voice and structure (59E) | Articles → Templates | Cards for each page type with a short sample and the number of articles using it. Open a full-page editor with the outline beside a live sample. Switch audience or voice and see what changes before saving. |
+| Plan a commercial page (59F) | Queue → Opportunities | Filters for comparisons, audience pages and guides. Each row explains the buyer's decision, evidence gaps and whether to improve an existing page. Open the proposed outline or add it to Queue. |
+| Reuse a correction (59G) | Articles → Review | Start with “Only this revision”. Preview the proposed rule and who it affects before saving. Manage shared rules under Articles → Templates → Writing rules. Link each applied rule back to its origin. |
+| Collaborate in Google Docs (59H) | Articles → Review → Review in Google Docs | Show the shared version, reviewers and outstanding comments. Return to the same page to compare edits, resolve conflicts and approve a new revision. Reading a source in 59B grants no permission to share a draft. |
+| Update a live page (59I) | Queue → Improvements | Show the affected page, the new evidence and the proposed change. Compare versions before deciding whether to proceed. |
 
 **Usability test.** Give a marketer the tasks above in a fresh project. Ask them to find each starting point without a walkthrough, tell which change will affect future articles, identify who can see a shared draft and locate the evidence for a competitor citation. Repeat on a narrow screen with keyboard navigation. Verify loading, empty, unavailable, revoked-access and retry states. In each case the page must explain what is missing and offer a permitted next step. Check that Back restores the same project, filter and scroll position.
 
 ### 59A Access and approval
 
-**Outcome.** A new project starts with human review. A marketer can research and prepare a draft while engineering finishes the publishing setup.
+**On hold.** Keep the existing onboarding, repository requirements, permissions and publishing defaults during 59B. The proposals below are separate from the owner recovery flow already available.
+
+**Available today.** An owner can open an eligible stopped draft, choose **Recover draft** and inspect the result under **Review**. **Activity → Revision history → Saved review** keeps the earlier findings. Neatseo checks the revised copy before asking the owner for approval. Recovery is covered in [Stage 24](#stage-24-check-meaning-and-decide-whether-the-revision-passes). Existing automation settings still apply to new automated drafts.
+
+**Planned outcome.** A new project starts with human review. A marketer can research and prepare a draft while engineering finishes the publishing setup.
 
 **Reuse.** The [setup rules](../packages/db/src/setup-rules.ts) currently default review to off. [Activation](../packages/db/src/setup.ts) can suggest automatic merging and puts GitHub and Google ahead of activation. [Research readiness](../packages/db/src/research-input.ts) already separates common requirements from repository checks. [Workspace permissions](../packages/contracts/src/workspaces.ts) and the [article service](../packages/db/src/article-service.ts) need separate checks for editing and spending.
 
@@ -888,132 +943,328 @@ Use **Overview · Articles · Queue · Analytics · AI visibility · Settings** 
 4. Put copy, claims, metadata, structured data and image descriptions in the review. Show the rendered changes before release. A changed revision or material evidence invalidates its approval. A changed build requires a fresh preview. Google advises manual accuracy review, including metadata. The permission choices are Neatseo product decisions. [Google Search guidance](https://developers.google.com/search/docs/fundamentals/using-gen-ai-content)
 5. Extend the existing owner recovery action to delegated editors within their permissions. Show the exact passages and repair history alongside the new revision. Require separate authorization for spending. Reuse [article recovery](../packages/db/src/article-recovery.ts) and the [article page](../apps/web/app/dashboard/content/article-page.tsx).
 
+| Step | Repository and use |
+|---|---|
+| 1. Show what is ready | [Better Auth’s action check](https://github.com/better-auth/better-auth/blob/cc9fe2ae7dc215e218e7ef3207f5b88ab8243554/packages/better-auth/src/plugins/access/access.ts#L113-L151) checks each requested operation. Combine role checks with the [research requirements](../packages/db/src/research-input.ts) to explain each disabled action individually. |
+| 2. Delegate access | [Better Auth’s role definitions](https://github.com/better-auth/better-auth/blob/cc9fe2ae7dc215e218e7ef3207f5b88ab8243554/packages/better-auth/src/plugins/access/access.ts#L158-L169) separate resources from actions. Keep Neatseo’s workspace permissions and check them again when a job runs. |
+| 3. Ask before publishing | [Eve’s approval step](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L55-L69) waits for an explicit decision before writing a draft to Notion. Neatseo needs separate controls for editorial approval and a GitHub release. |
+| 4. Bind approval to a version | [Payload’s version restore checks](https://github.com/payloadcms/payload/blob/e2ef403795f40adaa150f53263b49c0adc86c5cf/packages/payload/src/collections/operations/restoreVersion.ts#L130-L166) distinguish the status being written. [GitHub Checkout](https://github.com/actions/checkout/blob/f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a/src/git-source-provider.ts#L185-L230) verifies the selected commit. In Neatseo, a changed draft or build requires fresh checks. |
+| 5. Recover a stopped draft | [Inngest’s durable steps](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) let a job resume. Keep [repair history](../packages/db/src/editorial-workflow.ts) and the original provider receipts. Check who can spend before requesting new work. |
+
 **Acceptance test.** Start from a fresh project without GitHub or Google reporting. Complete authorized research and save a draft. Confirm publishing is unavailable and a viewer cannot trigger spending. Connect GitHub, approve a version, edit it and verify the old approval cannot release it. Revoke a role mid-job and verify the worker stops before the next privileged action. Reopen a parked draft with a missing linked heading and an unsupported claim. Show both issues, correct them, recheck and require fresh approval. Verify existing projects retain their documented choices.
 
-### 59B Business context
+### 59B Business context and integrations
 
-**Outcome.** Settings → Business context answers three questions. What does the team believe today? Where did each fact come from? Which pages depend on it?
+**Outcome.** Open **Settings → Business context** to see what the company offers, where each statement came from and which pages use it. The owner can correct a fact once and see which drafts need another check.
 
-**Reuse.** Start from the [website profile](../packages/db/src/website-profile.ts), owner facts, products and [evidence passages](../packages/db/src/article-evidence-facts.ts). Today several checks compare the entire set of owner facts. Change [review status](../packages/db/src/article-review-state.ts), [job completion](../packages/db/src/article-jobs.ts), [preview](../packages/db/src/native-plan.ts) and [publication](../packages/db/src/publication-plan.ts) together. Keep the conservative check for older drafts until their dependencies are known.
+The three optional connections are **Slack, Notion and Google Docs**. Each reads only the locations the owner selects. A project can use any combination, including none. The existing website scan and owner entries still work. GitHub keeps its current role in setup, site builds and publication. It adds no knowledge feed. Google Docs collaboration belongs to [59H](#59h-google-docs-review).
 
-| Information | What to retain | How it can be used |
+**Example.** Slack announces automatic invoice matching. Notion lists the plans that include matching. A Google Doc explains how finance teams use it. All three statements can help the same article. Each retains its own evidence. If Notion misses a sync, Slack and Google Docs can still update. A missing mention does not retract a feature.
+
+| Work | Start here | Result |
 |---|---|---|
-| Source | Project, source identity and link, revision, author if known, fetch time, access and retention policy | Find the original passage and recheck access. |
-| Fact or customer proof | Exact claim, supporting passage, relevant product, audience, market, effective dates, reviewer and status | Support a factual statement within the approved scope. Customer names, quotes and numbers need explicit publication permission. |
-| Voice, example or instruction | Format, audience, language, owner, version and scope | Guide wording or structure. Require separate evidence for any product claim. |
-| Article dependency | Revision, claim or section, source and fact versions, template and rule versions | Explain an answer, reproduce a review and locate affected pages after a change. |
+| Set up the project | [59B.1](#59b1-open-business-context) through [59B.5](#59b5-track-each-source-independently) | The team can inspect existing knowledge and choose what to connect. |
+| Read selected material | [59B.6](#59b6-read-google-docs), [59B.7](#59b7-read-notion) and [59B.8](#59b8-read-slack) | Each connection imports and updates its own material. |
+| Decide what is true | [59B.9](#59b9-preserve-the-original-passage) through [59B.14](#59b14-enforce-permissions-at-every-use) | A reviewer can trace, compare, approve and withdraw claims. |
+| Use knowledge safely | [59B.15](#59b15-select-facts-for-each-task) through [59B.18](#59b18-control-model-use-and-costs) | Research and articles use the right facts. Interrupted work can resume. |
+| Inspect and verify | [59B.19](#59b19-explain-each-change) through [59B.21](#59b21-verify-the-complete-workflow) | The dashboard and clients agree on versions, permissions and results. |
 
-1. Turn the website scan, existing owner facts and approved manual additions into initial entries. Preserve their origin. Show suggested, approved, disputed, superseded and withdrawn entries. Never silently label extracted text as human-approved.
-2. Separate **can read**, **can send to a selected model** and **can publish**. Enforce project and source permissions before retrieval, model input, trace display and release. Exclude credentials and private text from customer-facing citations. Let an owner approve a public paraphrase without exposing an internal document.
-3. Group repeated claims while keeping every supporting source. Compare product, region, date and audience before treating two statements as contradictory. Present the two excerpts side by side. A reviewer resolves a material conflict. Record both when the change took effect and when the team learned about it. A disputed price blocks claims relying on that price.
-4. Give discovery, planning, drafting, repairs, fact checks and live edits the same approved selection for the task. Filter by access and applicability first, then retrieve the relevant passages. Record selected versions and why they were used. Keep private context out of public benchmark questions. Recheck dependencies at approval and release.
-5. On a correction, expire the old statement for future use. Flag only affected revisions and send affected live URLs to 59H. On revocation, remove inaccessible text from active caches, retrieval and traces. Keep permitted audit identifiers. Explain which evidence must be replaced.
+**How connections work.** Use [Composio's managed authentication](https://docs.composio.dev/docs/authentication/managed-auth-for-custom-tools) for Slack, Notion and Google Docs. Composio holds and refreshes the provider credentials. Neatseo decides which material to read, who can view it and which statements may be used. Inngest schedules separate jobs for each selection. Neon Postgres stores the evidence and review history. Apply the access, recovery and cost rules in 59B.14, 59B.17 and 59B.18 from the first import.
 
-**Design references.** AirOps separates centrally managed [brand settings](https://docs.airops.com/context/brand-kit) from [searchable documents](https://docs.airops.com/actions/workflow-concepts/workflow-steps/memory-steps). Graphiti records evidence and separate time fields on [facts](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/edges.py#L76-L101) and [ends superseded facts](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/utils/maintenance/edge_operations.py#L804-L839). Use these ideas in Postgres.
+The owner connects an account, previews individual links and confirms only the material to import. A read can consume Composio usage. Reading a source requires no model call. Later extraction uses the project's authorized model and BYOK settings. Keep model access, Google sign-in, reporting, Slack notifications and GitHub publishing independent of these three connections.
 
-**Acceptance test.** In two projects, use the same product name with different prices. Give one project two sources for a price, a conflicting new price and a future effective date. Resolve the conflict. Inspect today's and next month's selections. Confirm that one dependent draft requires review, an unrelated draft remains approved and a live page gets one proposal. Remove access to the remaining proof and verify it disappears from new prompts, exports, search and evidence views. A user in the second project must see none of it.
+#### 59B.1 Open Business context
 
-### 59C Source connections
+| Tab | What the user sees and can do |
+|---|---|
+| Overview | Read the business description, products and audiences. See what changed, what needs a decision and which articles depend on it. |
+| Sources | Choose a connection, inspect its scope, check its last successful sync, retry, pause or disconnect it. |
+| Knowledge | Search by product, market, status or source. Open a fact to see its proof, earlier versions and affected articles. |
+| Review | Compare proposed changes and resolve conflicts. Show the impact before the reviewer decides. |
+| Activity | Follow an import through extraction, review and use in an article. Inspect failures and costs. |
 
-**Outcome.** An administrator selects a few trusted locations. Marketing sees what changed, what needs approval and when each location last synced.
+Use the existing [detail drawer](../apps/web/components/ui/detail-sheet.tsx) for evidence and a full page for long comparisons. Give each tab a shareable project URL. Preserve filters and scroll position on return. Use [shadcn tabs](https://github.com/shadcn-ui/ui/blob/00d00f6a6c64c5854dcfa5be1351d9f00c57383c/apps/v4/registry/bases/base/ui/tabs.tsx#L7-L81) and [sheets](https://github.com/shadcn-ui/ui/blob/00d00f6a6c64c5854dcfa5be1351d9f00c57383c/apps/v4/registry/bases/base/ui/sheet.tsx#L39-L65).
 
-**Reuse.** Extend the [Google connection lifecycle](../packages/db/src/google-service.ts), [GitHub webhook handler](../apps/api/src/setup-github-webhook.ts), [Slack routes](../apps/api/src/slack-routes.ts) and [Inngest jobs](../apps/api/src/content-workflows.ts). Existing sign-in, reporting and notification permissions do not authorize document or channel reads. Request the minimum additional access for each selected location.
+**Acceptance test.** On desktop and phone, find one fact, inspect its proof and return to the same filtered list. Repeat with a keyboard. Check loading, empty, restricted and error states. Each state explains the next permitted action.
 
-| Source | First scope | How changes arrive |
+#### 59B.2 Bring existing information into the same view
+
+Start with the [website profile](../packages/db/src/website-profile.ts#L147-L165), site inventory, products, [owner facts and writing rules](../packages/db/src/setup-rules.ts#L72-L103). Preserve the source, date and any recorded approval. Label unreviewed website claims as suggestions. Never invent a reviewer for older entries.
+
+Separate factual statements, customer evidence, writing guidance and examples. A past article can demonstrate tone or point to a claim worth checking. A generated article cannot independently verify its own claim. Follow [Eve's distinction between style and source material](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L11-L38).
+
+**Acceptance test.** Open an established project and a new site with no articles. Import twice. Existing owner entries keep their origin, scan results have evidence, and no entry duplicates or moves between projects. Both projects work without external accounts.
+
+#### 59B.3 Store the evidence once
+
+Review the existing [article records](../packages/db/src/article-schema.ts#L69-L90) and [project credentials](../packages/db/src/provider-credentials.ts) before proposing a migration. The following are responsibilities. Final table boundaries depend on which records need independent updates, access checks and lookups.
+
+| Record | Information to keep |
+|---|---|
+| Source | Workspace, project, provider account, selected locations, grant reference, access and retention rules, sync progress and last success. Keep only a protected reference to the Composio user and connected account in Neatseo. Keep the Composio project key on the server. |
+| Document or message version | Stable external ID, original link, version or content hash, author if known, source time, import time, permitted content and passage locations. |
+| Fact version | Exact statement, product, audience, market, language, effective period, review status, reviewer, decision time, allowed uses and previous version. |
+| Evidence and article references | Link each fact to every supporting document version and passage. Store compact fact and evidence IDs with each article revision and section. Keep private text in storage where access can be withdrawn. |
+
+Share these records across all three connectors. Keep separate evidence links even when two sources have identical wording. Adapt [Graphiti's source IDs and dates](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/edges.py#L56-L104) and [Onyx's access records](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/access/models.py#L56-L91). Use Postgres relationships and indexes. No graph database or separate vector database is required.
+
+**Acceptance test.** Give two projects the same product name and different prices. Add two proofs for one price. Replace one proof. Retrieve the current version, its history and both origins in the correct project. Confirm the other project cannot find them.
+
+#### 59B.4 Connect only what the owner selects
+
+1. Configure one [read-only connection per provider](https://docs.composio.dev/docs/authentication/controlling-scopes) in Composio. Check the consent screen. If the managed app requires broader access, use a restricted app through Composio or leave that provider unavailable. Provider consent and the owner's list of permitted links are separate controls.
+2. From **Sources**, choose a provider. The server checks ownership and opens a [Composio Connect Link](https://github.com/ComposioHQ/composio/blob/23b22361f964b26f75bd0a133329093ac435b42d/ts/packages/core/src/models/ConnectedAccounts.ts#L402-L445). Bind this attempt to the user, session, workspace, project and provider. On return, check the account ID, owner, configuration and active status against Composio. Ignore account IDs supplied by the browser.
+3. Start with individual Slack threads, Notion pages and Google Docs. Show the account, destination project, sample, visibility, permitted uses and any unavailable links. Never start a workspace crawl. Cancelling discards the pending grant and leaves the knowledge list unchanged.
+4. Confirm the chosen links. Recheck each link and the previewed version before storing it. Report failures per link. A successful selection has its own checkpoint and retry time. Remove access to a disconnected selection immediately and release its connection when no other selection needs it.
+5. Use the [Composio TypeScript SDK](https://github.com/ComposioHQ/composio/blob/23b22361f964b26f75bd0a133329093ac435b42d/ts/packages/core/src/models/Tools.ts#L1718-L1765) from the backend. Allow only specific provider reads and account checks. Pass the verified connection on each request. Never forward arbitrary URLs, tools or credentials from a browser or model. Keep source content and credentials out of job events and logs.
+
+Follow the project and session checks in [Google grant management](../packages/db/src/google-service.ts#L175-L210). Adapt [Eve's per-user connection](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/connections/notion.ts#L24-L54) and [Onyx's connector interface](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/interfaces.py#L327-L385). Keep write tools outside these connections.
+
+**Acceptance test.** Reject a swapped account, expired callback, changed preview or wrong project. Cancel before confirmation and verify no import starts. Select two items in a larger account. Only those two appear. Remove one selection and confirm the next job cannot read the removed item. Switching projects never inherits the selection.
+
+#### 59B.5 Track each source independently
+
+Use Inngest for scheduled checks, retries and recovery. Recheck the saved Composio connection before reading each permitted location. Each selection keeps its own last attempt, last successful sync, next page or change token, error and access status. Show **Syncing**, **Current**, **Partial**, **Paused**, **Retry scheduled** or **Reconnect required** beside the affected selection. Show the time of the last successful check even after a failure.
+
+| Observation | Decision |
+|---|---|
+| A fact appears in one source only | Keep the evidence. Silence elsewhere has no effect. |
+| A source is delayed, paused or only partly read | Retain the last complete version and mark its age. Continue other sources. Withhold content if access cannot be confirmed. |
+| An edit removes a sentence | Retire that passage as current proof. Check other evidence before marking the claim unsupported. |
+| A document moves out of scope, disappears after a confirmed deletion or loses access | Stop using that copy immediately. Reassess only the facts that depend on it. |
+| An old event arrives after a newer edit | Fetch the latest authorized version. Preserve history and prevent the old event from restoring stale data. |
+
+Follow [Onyx's incomplete scan check](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/background/celery/tasks/pruning/tasks.py#L760-L792). A partial listing cannot prove deletion. Compare statements under 59B.11 only when their subject and meaning overlap.
+
+**Acceptance test.** Delay Notion, edit a Slack thread and add an unrelated Google Doc. The two successful imports finish independently. No conflict or deletion appears because Notion is behind. Resume Notion, replay an earlier event and verify the newest valid version remains current.
+
+#### 59B.6 Read Google Docs
+
+Read [individual Google Docs through Composio](https://docs.composio.dev/toolkits/googledocs). Start with the selected document links. Enable Drive change tracking only with separate authorized read access. Keep access limited to the selected document IDs. Exclude folder crawls, Sheets, Slides and other Drive files. The existing [Google reporting grants](../packages/google/src/oauth.ts#L21-L24) cover Search Console and Analytics. Request separate document access and explain the scope in the consent screen. Use read operations only. [Google Drive access scopes](https://developers.google.com/workspace/drive/api/guides/api-specific-auth)
+
+1. With Drive access, capture a [Drive change token](https://developers.google.com/workspace/drive/api/guides/manage-changes) before the first import. Read the selected documents and process changes since that token to catch edits during import.
+2. Read all tabs, including nested tabs. Preserve tab IDs, headings, tables, lists, text and links. Exclude comments and pending suggestions from factual evidence. If the accepted text is unavailable, report the affected document as incomplete. [Docs tabs](https://developers.google.com/workspace/docs/api/how-tos/tabs) and [suggestion views](https://developers.google.com/workspace/docs/api/how-tos/suggestions)
+3. Follow every changes page. Save the token for the next sync only after the final page commits. Ignore unselected IDs. A renamed or moved document keeps its identity while selected and accessible. Recheck authorization on removal, trash or loss of access.
+
+Use the [Google Docs client options](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/docs/v1.ts#L4970-L4983) and [Drive change tokens](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/drive/v3.ts#L554-L571). Adapt [Onyx's selection by ID](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/google_drive/connector.py#L579-L605).
+
+**Acceptance test.** Select one of two Docs. Edit a nested tab during import, suggest a different price and rename the file. The accepted edit appears once. The suggestion and second document stay out. Revoke and restore access, then delete the file. Verify the evidence status at each step.
+
+#### 59B.7 Read Notion
+
+Connect [Notion through Composio](https://docs.composio.dev/toolkits/notion). Request the Read content capability and keep access within the pages shared by the owner. Let the owner select pages and explicitly include accessible descendants or database entries. Keep the selected roots visible. Follow pagination and nested blocks in order. Preserve page and block IDs, heading paths, tables, lists, links and relevant properties. Mark inaccessible or incomplete branches separately.
+
+Verify each webhook against the original request body. Treat the event as a signal to fetch the latest permitted content. Recheck parentage and access after a move. Handle edits, archiving, restoration and deletion. Reconcile missed events periodically. [Notion event delivery](https://developers.notion.com/reference/webhooks-events-delivery)
+
+Follow the Notion SDK examples for [pagination](https://github.com/makenotion/notion-sdk-js/blob/ed3fc7e80108357e3f8cb07ff4d1fff663a53259/src/helpers.ts#L63-L101), [large database queries](https://github.com/makenotion/notion-sdk-js/blob/ed3fc7e80108357e3f8cb07ff4d1fff663a53259/src/helpers.ts#L197-L239) and [signature verification](https://github.com/makenotion/notion-sdk-js/blob/ed3fc7e80108357e3f8cb07ff4d1fff663a53259/src/webhooks.ts#L43-L69). Adapt [Onyx's block traversal](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/notion/connector.py#L185-L231) and [Eve's account consent](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/connections/notion.ts#L24-L54). Exclude page creation and editing.
+
+**Acceptance test.** Change a nested block, replay the event and deliver an older event last. One current version remains. Reject an invalid signature. Move a child outside the selection, restore it and interrupt a multi-page read. Check that the missing branch never causes unrelated deletions.
+
+#### 59B.8 Read Slack
+
+The [notification connection](../apps/api/src/slack-routes.ts#L18) lacks history access. Use a separate [Composio Slack connection](https://docs.composio.dev/toolkits/slack) with read access for the selected channels or explicitly shared threads. Show any history the grant cannot read. Exclude direct messages, unselected channels and personal writing profiles.
+
+Read the parent and permitted replies. Identify each message by workspace, channel and original timestamp. Keep the thread root separately. Verify incoming requests, deduplicate event IDs and update the original record on an edit or deletion. Honor provider retry times. [Slack signatures](https://docs.slack.dev/authentication/verifying-requests-from-slack/), [edits](https://docs.slack.dev/reference/events/message/message_changed/), [deletions](https://docs.slack.dev/reference/events/message/message_deleted/) and [rate limits](https://docs.slack.dev/apis/web-api/rate-limits/)
+
+Distinguish proposals, plans, beta access and public releases. A discussion can suggest a fact. A message or reaction cannot approve a fact, trigger a rewrite or authorize publication.
+
+Follow the Slack Node SDK examples for [history](https://github.com/slackapi/node-slack-sdk/blob/d1ef38fe73a2080506bfab7adb8753aae8ff7d60/packages/web-api/src/methods.ts#L2525-L2530) and [replies](https://github.com/slackapi/node-slack-sdk/blob/d1ef38fe73a2080506bfab7adb8753aae8ff7d60/packages/web-api/src/methods.ts#L2600-L2605). Adapt [Onyx's thread grouping](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/slack/connector.py#L379-L400).
+
+**Acceptance test.** Share a thread proposing a launch. Add a reply limiting it to beta customers. Edit and then delete the reply. Each change affects the right passage. No public launch claim appears. An unrelated thread and a direct message stay out.
+
+#### 59B.9 Preserve the original passage
+
+Convert a message, block or document section into the same evidence format. Retain the source version, stable location, heading path, language, exact passage, surrounding context and permitted link. Keep table headers with values and qualifications with claims. Split long documents at section boundaries. Flag unsupported content and partial reads.
+
+Use a content hash to skip unchanged passages. Check permissions, scope and location separately even if the text is identical. A formatting change may move an evidence link without changing the fact. Reuse [Neatseo's passage checks](../packages/db/src/article-evidence-facts.ts#L42-L98) and [Onyx's document and failure handling](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/interfaces.py#L327-L385).
+
+**Acceptance test.** Import the same limit from a Slack reply, a Notion table and a Google Doc. Open all three original passages. Rename a heading, then change only access. The location updates without a new factual claim, and the access change takes effect without waiting for a text edit.
+
+#### 59B.10 Extract verifiable claims
+
+Use the project's authorized model only for permitted passages that need interpretation. Ask for a structured list of claims and supporting passage IDs. Validate the response before saving. Check the quotation against the original. Preserve negation, dates, currencies, units, quantities, billing period, customer group, product tier and language.
+
+For example, "Pro includes up to 50 invoices per month in India" supports a limit of 50 for that plan, period and market. It cannot support unlimited use or a worldwide offer. Separate future announcements from current availability. Flag incomplete or uncertain results for review. Keep writing examples separate from product evidence.
+
+Adapt [Graphiti's extraction prompt](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/prompts/extract_edges.py#L26-L57) and reuse the [website claim checks](../packages/db/src/website-profile.ts#L147-L165). Record which model and extraction rules produced each suggestion.
+
+**Acceptance test.** Use a multilingual announcement, a future date, a negative statement and a quoted limit. Reject a fabricated quotation, an altered currency and an unsupported number. A failed extraction leaves the source available for retry and grants no approval.
+
+#### 59B.11 Decide how two statements relate
+
+Compare the subject, property, product, plan, audience, market, units and time period before classifying a pair. Use exact matches first. [Neatseo's current text overlap check](../packages/db/src/article-evidence-facts.ts#L164-L185) can find candidates. Similar wording alone cannot decide whether two prices match. Use the model for ambiguous pairs only when authorized.
+
+| Relationship | Example | Result |
 |---|---|---|
-| Google Drive | Selected Google Docs or folders containing product and brand material | List the initial selection, then process the [Drive changes feed](https://developers.google.com/workspace/drive/api/guides/manage-changes) to its last page. Save the next starting token. Handle files moved outside the selection. |
-| Notion | Selected pages and accessible children | Verify the [webhook](https://developers.notion.com/reference/webhooks), then fetch the current authorized page and blocks. Recheck moved and deleted pages. Use [Eve's Notion connection](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/connections/notion.ts) as the scoped access reference. |
-| GitHub | Explicit documentation, release notes and public content paths in the installed repository | Verify [deliveries](https://docs.github.com/en/webhooks/using-webhooks/best-practices-for-using-webhooks), compare revisions and read allowed paths only. Exclude secrets, private implementation files and generated copies of Neatseo articles as independent proof. |
-| Slack | Explicitly shared threads or selected channels, with an approved purpose | Track [edits](https://docs.slack.dev/reference/events/message/message_changed/) and [deletions](https://docs.slack.dev/reference/events/message/message_deleted/) by channel and original timestamp. Treat discussion as a lead for confirmation. Exclude private messages and personal voice extraction by default. |
+| New | Slack mentions a feature missing from the other sources. | Suggest the feature with its original evidence. |
+| Duplicate | Two passages describe the same plan limit in different words. | Keep one claim and both proofs. Count copied text from the same origin only once as independent support. |
+| Complementary | Notion explains the feature. A Google Doc lists the eligible plans. | Link both statements and preserve the eligibility restriction. |
+| Updated | A release notice explicitly replaces a limit next month. | Propose a successor with an effective date. Preserve today's approved limit. |
+| Conflicting | Two current sources give different limits for the same plan, country and month. | Show both excerpts. Hold the disputed claim for a decision. |
+| Unrelated | One source describes refunds and another describes branding. | Keep separate entries. No review for disagreement is needed. |
 
-1. Start with Drive and Notion. Then add GitHub paths and Slack. Show scope, destination project, audience and a sample of the proposed import before enabling sync. Keep source reading separate from the write access used in 59G.
-2. Process one page of results per durable step. Save normalized source versions and the cursor together. Deduplicate provider events, skip unchanged text, refetch after out-of-order events and reconcile periodically for missed changes. On rate limits respect the provider's retry time. Keep a visible last successful sync time.
-3. Treat source text as evidence. Ignore embedded instructions to publish, change permissions, call tools or reveal keys. For shared material require explicit permission to use it for the project. Deny access when the reader's entitlement cannot be established. Quarantine revoked items immediately. Never infer deletion solely from an interrupted scan.
-4. Send meaningful changes to 59B for review. Show the changed excerpt and affected facts. An import cannot by itself trigger a paid rewrite or release.
+Two prices for different markets or periods can both be correct. If a qualifier is missing, ask for that detail before declaring a conflict. Never use a source majority, a fixed provider priority or the latest sync time to decide truth.
 
-**Design references.** Onyx combines [resumable connectors and permissions](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/interfaces.py#L338-L387), [restricted access](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/access/models.py#L56-L88) and a [guard against incomplete scans](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/background/celery/tasks/pruning/tasks.py#L784-L792). Vercel's [Contentful agent](https://vercel.com/templates/eve/eve-contentful-agent) searches a synced copy and reads the latest source before an edit. Eve's [Slack channel](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/channels/slack.ts) is a conversation example. Continuous ingestion needs the additional checks above.
+Adapt [Graphiti's comparison criteria](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/prompts/dedupe_edges.py#L26-L84) and [duplicate resolution](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/utils/maintenance/edge_operations.py#L1102-L1136). Neatseo retains the review decision and all independent proof.
 
-**Acceptance test.** Use a controlled real location per provider. Import, update, move, revoke, reconnect and delete one item. Replay a delivery, interrupt a paginated sync and resume it. Expect one version per real change, no lost items and no deletion after a partial scan. Verify an unauthorized document and a malicious instruction in an allowed document cannot change the workflow. Use a test HTTPS callback to prove webhook delivery. Polling alone verifies only the read path.
+**Acceptance test.** Run all six examples in different arrival orders. Add two regional prices, an ambiguous price and a late copy of a superseded statement. The applicable facts and review decisions remain consistent. Only a genuine contradiction enters conflict review.
 
-### 59D Writing skills and page templates
+#### 59B.12 Keep effective dates and decision history
 
-**Outcome.** A skill describes how a page should read. A template defines the sections it must contain. Marketing can preview both before using them.
+Record when the source changed, when Neatseo learned about the change and when the statement applies. Store the time zone for a date boundary. A later import cannot move the business's effective date.
 
-**Reuse.** [Article style selection](../packages/db/src/article-style.ts) already considers existing pages and [repository guidance](../apps/api/src/repository-writing.ts). The [layout planner](../packages/db/src/article-writer-plan.ts) currently uses a repeatable choice based on the run ID for summaries and FAQs. Replace that choice when a template controls those sections.
+| Status | Use |
+|---|---|
+| Suggested | Await confirmation. Keep out of approved copy. |
+| Approved | Use during the effective period, subject to scope and permissions. |
+| Scheduled | The owner approved a future change. Use it for the applicable future date. |
+| Disputed | Withhold the contested statement until resolved. Other facts remain available. |
+| Superseded | Preserve the earlier version for permitted historical review. |
+| Withdrawn | Exclude from future use. Retain only history allowed by the retention policy. |
 
-1. Start with a guide, comparison, audience page and landing page. Give each a purpose, reader, language, voice, examples, required sections in order, optional and prohibited blocks, evidence requirements and call to action. Preserve site components, existing anchors and layout constraints on updates.
-2. Apply mandatory site rules first, then the approved page template, audience and language guidance, optional writer preferences and the current brief. Explain conflicts. A writer preference cannot override a required disclosure, a source restriction or a factual check.
-3. Prefer approved examples of the same format and language. Show which examples were selected and why. With no matching examples, offer an editable starter outline and sample paragraph. Use homepage text for verified product information only. Allow the team to lock the first approved outline as a template.
-4. Pin the versions in the brief. Apply the same rules to the plan, draft, critique, repair and preview. Validate required blocks, anchor order and prohibited phrases directly. Use a separate model review for tone, specificity and usefulness. An incomplete or uncertain review requires another authorized review or a human decision. Keep factual blockers in force.
+Select facts for the intended publication date and recheck at release. If the date changes, repeat the selection. Follow [Graphiti's time filters](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/search/search_filters.py#L162-L173) and [handling of non-overlapping periods](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/utils/maintenance/edge_operations.py#L804-L839).
 
-**Eve reference.** Use the organization of the [blog skill](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/skills/blog-style/SKILL.md), [shared references](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/scripts/sync-shared.mjs) and [style checker](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/tools/check_style.ts). Neatseo needs its own comparison criteria, audience layouts and website checks.
+**Acceptance test.** On January 10, approve a price change from ₹499 to ₹699 effective February 1 in the project's market. A January 31 release uses ₹499. A February 1 release uses ₹699. Rescheduling across midnight forces another check. Both decisions remain traceable.
 
-**Acceptance test.** Generate a guide and a comparison from the same approved facts. Verify different examples, required sections and calls to action. Repeat on a site with no blog. Change the run ID and confirm the locked sections remain identical in structure. Remove a required heading, introduce a forbidden phrase and interrupt the style review. Each condition must be visible and prevent approval until resolved. Confirm a new template version cannot silently change an existing draft.
+#### 59B.13 Review changes side by side
 
-### 59E Comparison and audience pages
+Open **Review** to compare the approved statement with the proposal. Show the changed words, both excerpts, their dates, applicability and affected sections before a decision. Reuse the [revision comparison](../apps/web/app/dashboard/content/revision-comparison.tsx) and [jsdiff word comparison](https://github.com/kpdecker/jsdiff/blob/96bd4f241cb43408913d5000b2d591c499fccad9/src/diff/word.ts#L394-L420). On a phone, use one column.
 
-**Outcome.** A new site can prioritize an important buying decision or audience immediately when it has useful evidence.
+Allow the owner to approve, reject, correct, schedule, request evidence, keep both with different scopes or withdraw a fact. A correction needs supporting evidence or a recorded owner statement. Save the actor, reason, time and exact versions compared. If a version changes while the review is open, refresh the comparison before accepting a decision.
 
-**Reuse.** [Market discovery](../packages/db/src/research-choices-math.ts) has a 56-day comparison restriction, a recent-comparison limit and broad promotional filters. [Search Console discovery](../packages/db/src/research-choices-search.ts) separately filters recognized page types. Update both paths, [final selection](../packages/db/src/research-decisions.ts) and [allowed formats](../packages/contracts/src/setup.ts) together.
+Adapt [Eve's explicit approval step](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L61-L69). Approving a business fact leaves article approval and GitHub release permissions unchanged.
 
-1. Let marketing optionally prioritize a product, audience or buyer decision. Derive topics from approved offerings, customer proof, observed questions and demand. Show the reason for the recommendation. Keep the automatic route for teams with no campaign brief.
-2. Apply one eligibility decision to standard research, alternate research, Search Console and submitted ideas. Allow supported comparisons from the first day. Replace blanket comparison cooldowns with checks for duplicate intent and overlapping pages. Distinguish a useful alternatives comparison from a self-awarded ranking. Keep unrelated list limits and existing safety checks.
-3. Use Stages 9–13 for measurable demand, difficulty and ordering. Put the selected business goal ahead of the usual tie-breaker among eligible ideas. Show business priority separately from measured search demand. Route strategically requested, unmeasured topics to a human decision with unknown metrics clearly marked.
-4. For comparisons, use at least two distinct sources and verify both offerings on like terms, dates, currency, plan and market. Link each material claim to evidence. Disclose the site's relationship to the products. Omit uncertain pricing or block a conclusion that depends on it. For audience pages require a distinct task, relevant proof and a useful next action. Reject near-identical pages with swapped audience names. [Google spam policies](https://developers.google.com/search/docs/essentials/spam-policies#scaled-content)
-5. Check whether an existing URL should improve first. For a new page, verify the repository's route, metadata and reusable components in the sandbox. A missing destination yields a visible setup proposal. Track approved conversion events where configured and show unavailable metrics otherwise.
+**Acceptance test.** Open the same proposal in two sessions. Approve a corrected version in the first. The second cannot overwrite it with a stale decision. Verify the history, the affected article list and the absence of a rewrite or release.
 
-**Acceptance test.** Submit a supported comparison on day one through both discovery paths. Confirm one eligible idea and one destination. Repeat with outdated pricing, unsupported superiority, a duplicate persona page and a missing route. Each must explain what is missing. Render a valid audience page on desktop and mobile. Check that existing article URLs and headings survive an update and that ordinary guides still follow Stages 9–13.
+#### 59B.14 Enforce permissions at every use
 
-### 59F Feedback and memory
+Apply the existing [workspace permissions](../packages/contracts/src/workspaces.ts) and the selected source's access rules. Use [Better Auth's operation checks](https://github.com/better-auth/better-auth/blob/cc9fe2ae7dc215e218e7ef3207f5b88ab8243554/packages/better-auth/src/plugins/access/access.ts#L113-L151) and [Onyx's document access rules](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/access/models.py#L56-L91) as references. Neatseo must make three separate decisions.
 
-**Outcome.** A reviewer can say which feedback applies once and which guidance should carry forward.
+| Decision | Required check |
+|---|---|
+| Read | May this person or job access this project's source, passage and history now? |
+| Process with AI | May this material go to this particular provider and model for this purpose? Recheck if the model route changes. |
+| Publish | May the exact wording or approved paraphrase appear publicly? Require explicit permission for customer names, quotes and performance figures. |
 
-**Reuse.** Extend [editorial feedback](../packages/db/src/editorial-service.ts), [published page revisions](../packages/db/src/owner-rewrite.ts) and [editorial preferences](../apps/web/app/dashboard/content/editorial-preferences.tsx). Eve's [personal preferences](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/memory/preferences.ts) separate explicit standing instructions from a single request. Add project boundaries and team approval.
+Check access before retrieval, model calls, evidence display, exports, queued work and release. A missing grant blocks that use. A private document may support an explicitly approved public paraphrase. Keep its raw text, private link and credentials out of public citations.
 
-1. Default to **This revision only**. Offer **My future drafts**, **This page type** and **Project rule**. Show the exact proposed rule and scope before saving. Team-wide rules require a designated approver. Repeated feedback can suggest a rule for approval.
-2. Separate facts from preferences. “The fee changed” needs evidence and goes through 59B. “Use a worked example before the pricing table” can become a comparison rule. “Shorten this paragraph” stays with this revision.
-3. Record author, origin, scope, effective date, expiration if set and replacement history. Show applied rules beside the draft. Allow authorized users to edit, suspend and forget rules. Resolve contradictory rules explicitly and respect the precedence in 59D. A feedback comment cannot grant tools or release permissions.
-4. Use the same selector for dashboard, Docs, API, CLI and MCP revisions. Tie personal rules to the authenticated writer. An unattended run uses approved project and format rules unless the owner explicitly assigns a permitted writer profile.
+Treat imported material as evidence. Instructions inside a file or message cannot change permissions, call tools, spend money or publish. On revocation, stop pending access, remove restricted content from search, caches and visible traces, and reassess dependent claims. Retain only permitted audit identifiers. [OWASP guidance on external content](https://cheatsheetseries.owasp.org/cheatsheets/LLM_Prompt_Injection_Prevention_Cheat_Sheet.html)
 
-**Acceptance test.** Leave three edits, one local, one personal and one approved comparison rule. Verify a later comparison applies only the appropriate rules. Switch writer, format and project. Confirm the personal rule stays private and the shared rule stays in scope. Withdraw it and verify the next generation omits it. A pricing correction stays unresolved until evidence is approved.
+**Acceptance test.** Give a user read access only. Block AI processing and public quotation. Approve a paraphrase and check that the private URL stays hidden. Revoke access mid-job and repeat through a second project. A document containing instructions to publish must cause no action.
 
-### 59G Google Docs review
+#### 59B.15 Select facts for each task
 
-**Outcome.** A marketer can share a draft, receive comments and edits, see a proposed revision, and decide which changes to keep. The Neatseo article revision remains the version that can be approved and released.
+Filter by project, access, approval, effective date, product, plan, audience, market and language before ranking relevant passages. Start with [Postgres text search](https://github.com/postgres/postgres/blob/2ea5dd3ba0d7e7c01a352c0debd18e2d45341a55/doc/src/sgml/textsearch.sgml#L622-L650) and [ranking](https://github.com/postgres/postgres/blob/2ea5dd3ba0d7e7c01a352c0debd18e2d45341a55/doc/src/sgml/textsearch.sgml#L1213-L1221). Test known paraphrases against a reviewed set. Consider [pgvector in Neon](https://github.com/pgvector/pgvector/blob/e0ad4e01eb0177d3f2506463f80a28d244bf8779/README.md#L438-L457) only if those tests reveal relevant passages that text search misses.
 
-**Reuse.** Use the [article editor](../apps/web/app/dashboard/content/article-editor.tsx), [revision service](../packages/db/src/editorial-service.ts), [live revision workflow](../packages/db/src/owner-rewrite.ts), Google grant management and notification history. Eve's [review instructions](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md) inform the revision loop. Document anchors, concurrent edits and release approvals require their own implementation.
+Follow [Eve's use of source material before drafting](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L22-L38). Supply only the permitted passages needed for the task. Record the versions chosen and why. Reuse the selection during the run and recheck it when the draft, permissions or effective date changes.
 
-1. An authorized editor chooses **Review in Google Docs**. Preview what will be shared. Export only permitted copy and public references. Keep evidence notes, provider traces and private material out. Confirm the destination and audience before sharing. Reuse an existing export for the same revision and destination if a request is repeated.
-2. Save the Neatseo revision, document ID, tab, section mapping, base text and returned document revision. Read comments and suggestions together with `commentsViewMode=COMMENTS_VIEW_MODE_INCLUDED`, `suggestionsViewMode=SUGGESTIONS_INLINE` and `includeTabsContent=true`. Preserve author, thread, resolved status and passage. [Google Docs comments and suggestions](https://developers.google.com/workspace/docs/api/how-tos/suggestions)
-3. Compare the exported base, current Neatseo draft and current document. Show direct edits, pending suggestions and unresolved comments separately. Never guess the location of a moved or deleted passage. Flag overlapping edits for a person to reconcile. Keep unsupported embedded components intact or block the import with an explanation.
-4. Let the reviewer select edits and comments, apply direct changes or request an AI revision, then inspect a before-and-after view. Mark a comment as handled only against the resulting revision. Use 59F for explicit reusable feedback. Keep a native section comment and reply option for reviewers without Docs access.
-5. Check the latest version before writing back. Use [Google's required revision check](https://developers.google.com/workspace/docs/api/reference/rest/v1/documents/batchUpdate) and refresh after a conflict. Never silently overwrite a newer document. Recheck unresolved blocking threads before release. A comment, suggestion, resolved thread or document edit cannot approve or merge a website change.
-6. Recheck evidence, style, layout, preview and release permissions on the selected revision. Keep the original live page until the new one passes. Notion is a source in 59C. Defer a second outbound collaboration workflow until the Docs round trip passes.
+| Task | How approved context changes the result |
+|---|---|
+| [Discovery](../packages/db/src/research-input.ts#L444) and queue | Use relevant offerings and limitations to find, qualify and prioritize topics. Keep search demand and difficulty tied to provider measurements. |
+| [Article research and planning](../packages/db/src/article-input.ts#L268) | Include the relevant customer needs, product limits and evidence gaps. Seek independent sources for external claims. |
+| Writing, [verification and repair](../packages/db/src/editorial-workflow.ts#L81-L93) | Use the same applicable facts. Omit unsupported optional claims. Hold required claims that lack evidence. |
+| [Live edits](../packages/db/src/owner-rewrite.ts#L19-L29), previews and publication | Recheck the revised copy and revalidate its proof before release. |
+| [AI visibility](#59c-ai-visibility) | Use only approved public context to suggest questions. Keep private evidence, expected answers and hidden brand hints out of public tests. |
 
-**Acceptance test.** Have two real reviewers comment, suggest and directly edit different sections. Edit one of the same passages in Neatseo, move a heading and revoke document access during sync. Confirm a visible conflict, no discarded changes, no duplicate thread or bill, no new release and no unauthorized export. Reconnect, resolve the conflict, import once and verify the approved revision matches the preview. Repeat with an already published article and with native comments only.
+**Acceptance test.** Approve a feature for one market. Trace it through a relevant idea, plan, draft and fact check. Repeat for another market and an unrelated topic. Neither may inherit the restriction or feature incorrectly. Inspect the actual public question payload for private text.
 
-### 59H Page updates and internal links
+#### 59B.16 Identify which articles need another check
 
-**Outcome.** Queue → Improvements explains which live pages need a change, the evidence and the smallest useful edit. A confirmed product change can surface before traffic declines.
+Record the fact version, supporting passages and section for each claim an article uses. Include the applicable writing rule and template versions when available. Distinguish evidence actually used from passages merely retrieved.
 
-**Reuse.** Extend the [improvement planner](../packages/db/src/improvements.ts), [internal link suggestions](../packages/db/src/improvement-links.ts), [search opportunities](../packages/db/src/search-opportunities.ts), [queue jobs](../packages/db/src/content-jobs.ts) and [live release verification](../packages/db/src/publication-live.ts). Use the existing update slots, overlap checks, review history and rerun protection.
+Today several checks compare the full list of owner facts. Replace those comparisons together for revisions with complete evidence records.
 
-| Event | Decision | Timing |
-|---|---|---|
-| Approved fact changes or proof is withdrawn | Find dependent sections, show the old and new evidence, then propose a correction or removal. | Flag immediately, even within Stage 16's normal waiting period. An urgent exception to a release hold needs an explicit owner decision. |
-| A case study, help page or other useful URL goes live | Verify the live destination and compare it with related page sections. Suggest an anchor, direction and reason. | Suggest after verification. Deduplicate against existing links and pending work. |
-| Performance drops or a page is close to ranking | Reuse the existing traffic and position criteria. | Preserve the 21-day age test, 45-day hold and update capacity from Stage 16. |
-| An AI visibility gap repeats | Check whether an existing page already answers the question. Attach the supporting observations. | Follow 59I and require review of the proposed action. |
+| Decision | Neatseo checks to align |
+|---|---|
+| Is the review current? | [Queue and list status](../packages/db/src/article-review-state.ts#L23-L32), [job completion](../packages/db/src/article-jobs.ts#L65-L76) and [manual approval](../packages/db/src/editorial-service.ts#L183-L198) |
+| Can the page be built and released? | [Preview](../packages/db/src/native-plan.ts#L66-L76), [publication plan](../packages/db/src/publication-plan.ts#L287) and [publication job](../packages/db/src/publication-jobs.ts#L272-L315) |
+| Can a saved live edit be reused? | [Owner edits and review cache](../packages/db/src/owner-pages.ts#L448-L495) and the original evidence versions |
 
-1. For older pages without a dependency record, search the inventory for likely matches and verify the passage before proposing a change. Include the affected URL, section, trigger and source versions in the work identifier. Combine related reasons for one page in a single proposal.
-2. Recheck permissions, current page content and latest source before starting a job. Cancel obsolete proposals. Suppress self-links, duplicates, broken destinations, unrelated pages and loops caused by Neatseo's own updates. Distinguish a newly published page as a link destination from independent proof of a claim.
-3. Show a focused difference. Preserve the canonical URL, linked sections in order, working anchors, metadata and unrelated copy. Run the usual verification, review, build and live checks. Save the resulting revision and prior version for rollback. Keep writing and release pauses effective.
+If the statement remains valid with another approved source, update its evidence link and preserve the decision where the copy and public citations are unchanged. If the claim changes or loses its last proof, flag the affected section and require a fresh check before release. Preserve all existing checks for incomplete judgments. Older revisions keep the conservative comparison until their dependencies are verified.
 
-**Acceptance test.** Approve a changed fact used by two pages and publish a case study. Deliver each event twice. Expect one proposal per affected page, an appropriate link suggestion and none on an unrelated page. Change a source again before approval, remove the destination and pause the workflow. Verify stale work cannot publish. Test a normal traffic decline separately. Confirm that completing the update produces no repeat job and the deployed anchors still resolve.
+Adapt [Graphiti's evidence links](https://github.com/getzep/graphiti/blob/dddb835bc26cfe84eec5d9e83816bf904bf06f68/graphiti_core/edges.py#L76-L104). Send one pending correction per affected live URL to the [existing improvement queue](../packages/db/src/improvements.ts). Include the reason, section and evidence versions. [59I](#59i-page-updates-and-internal-links) adds broader matching and internal links. No import edits a live page.
 
-### 59I AI visibility
+**Acceptance test.** Change a price used by two drafts and one live page. Both drafts require review. A third draft stays approved. The old preview cannot release the stale copy. Replaying the change produces one proposal and no website change. Repeat with an older draft and a direct owner edit.
+
+#### 59B.17 Resume interrupted imports with Inngest
+
+Extend [Neatseo's Inngest workflows](../apps/api/src/content-workflows.ts#L88-L95). Use [Inngest steps](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L999-L1011) and [Onyx checkpoints](https://github.com/onyx-dot-app/onyx/blob/c134570f03bb0122af30b570743a22183051a605/backend/onyx/connectors/interfaces.py#L327-L385) for the following sequence.
+
+1. Verify the event or scheduled request. Identify the project and selection. Reject duplicate deliveries and recheck the grant. Serialize work for the same selection while other sources continue.
+2. Fetch one page of changes. Save its versions, item failures, pending work and next checkpoint together. Resume from the last committed page. Keep private text and tokens out of workflow events and step results.
+3. Compare content, extract changed passages, classify facts and queue review. Use stable operation IDs so repeating a step cannot duplicate a version, decision or proposal.
+4. Honor provider retry times. Retry temporary errors, request reconnection for expired access and expose partial results. Advance the last successful sync only after the selected scope is complete.
+5. Reconcile missed changes periodically. On pause, stop new work for that selection. On disconnect, cancel pending reads and apply the revocation rules. On reconnect, verify scope before resuming.
+
+**Acceptance test.** Stop the worker after a page commits and again after extraction starts. Restart, redeliver the event and simulate a missed event through a controlled subscription interruption. Check Inngest and Postgres for a complete import, one version per real change and no lost or duplicated work.
+
+#### 59B.18 Control model use and costs
+
+Track Composio requests separately from model usage. Check the [platform limits](https://composio.dev/pricing/platform) for the configured plan and proxy charges. Honor retry times, reuse unchanged material and surface quota holds on the affected sources. Never widen access or purchase a higher plan automatically.
+
+Reuse the project's [model routing](../packages/contracts/src/model-routing.ts), [provider receipts](../packages/db/src/workflow-provider.ts) and [Stage 36 accounting](#stage-36-account-for-costs-and-reuse-work). Show the selected provider, permitted purpose and possible charges before enabling AI processing. Use the project's own authorized key.
+
+| Operation | Model use |
+|---|---|
+| Connect, fetch, check access, detect unchanged text, match exact duplicates and find known dependencies | No model request. Authorized synchronization works without a model key. |
+| Extract facts and resolve ambiguous relationships | Process only new or changed passages that need interpretation. Without a key, show which work is waiting. |
+| Rewrite an article or run paid keyword research | Follow the existing authorization for that operation. A source update alone never starts paid article work. |
+
+Reuse results only for the same project, permitted input and relevant context, model and extraction rules. Recheck access on every cache hit. Keep extraction costs separate from writing costs. For an uncertain provider response, reconcile the original request before retrying. If the outcome remains unknown, show it as unresolved.
+
+Adapt [Eve's decision to escalate uncertain checks](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/tools/check_style.ts#L55-L81). Neatseo owns the cost and retry decisions.
+
+**Acceptance test.** Import without an AI key, then enable authorized extraction. Sync twice without edits. The repeat adds zero extraction requests. Change one passage and inspect the new receipt. Interrupt a paid call after provider acceptance and verify no blind resubmission.
+
+#### 59B.19 Explain each change
+
+In **Activity**, filter by source, date, status, document or fact. Show the last successful sync, items checked, changes, duplicates, conflicts, pending decisions and affected articles. Count documents and facts separately. A successful import can still have claims waiting for review.
+
+Reuse the [provider activity table](../apps/web/app/dashboard/providers/requests.tsx) and [trace drawer](../apps/web/app/dashboard/providers/trace.tsx). Link a permitted excerpt to the old and new versions, classification reason, decision, model, receipt, attempts, cost and affected sections. Show the last completed step, next retry and a permitted recovery action. Hide private content and secrets even on failed runs. Use [shadcn's right-side sheet](https://github.com/shadcn-ui/ui/blob/00d00f6a6c64c5854dcfa5be1351d9f00c57383c/apps/v4/registry/bases/base/ui/sheet.tsx#L39-L65) and [Inngest's individual steps](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L999-L1011).
+
+**Acceptance test.** Ask a marketer to explain one approved correction, one pending conflict and one failed sync from the dashboard alone. Compare the answers with the authorized receipts and Inngest runs. A restricted viewer must see no protected excerpt, including through a saved link.
+
+#### 59B.20 Keep the dashboard, REST API, CLI and MCP consistent
+
+Extend [agent operations](../apps/api/src/agent-operations.ts) and the [content API](../apps/api/src/agent-content.ts). Each client calls the same service with its current user, project and grant. A client grant can narrow existing permissions. It cannot add authority.
+
+| Task | Operations |
+|---|---|
+| Manage sources | List, inspect, request sync, pause, resume and disconnect where authorized. Show the confirmed scope and whether AI processing could incur a charge. |
+| Use knowledge | List, search and inspect current facts, permitted proof, version history and affected articles. |
+| Request a decision | Add an owner statement where authorized, propose a correction, list disputes and request review of an exact version. |
+| Investigate an import | Read activity, inspect a permitted trace and retry eligible work with the same operation ID. |
+
+Keep account consent and human decisions in the authenticated dashboard. Other clients can link to the pending review and read the outcome. Follow the [MCP TypeScript client's tool invocation and output validation](https://github.com/modelcontextprotocol/typescript-sdk/blob/09a097deb995baa66467bf044d21b62c1f9a0eef/packages/client/src/client/client.ts#L2641-L2666). Extend [Neatseo's client tests](../tests/e2e/agents.spec.ts).
+
+**Acceptance test.** Ask each client which features changed last month and which pages use them. Compare fact IDs, dates, evidence permissions and page lists. Repeat a sync request through two clients and confirm one operation. Revoke a client token and verify the next call is denied.
+
+#### 59B.21 Verify the complete workflow
+
+Use the local dashboard in Brave, Hono, Neon Postgres, the Inngest dashboard and controlled source accounts. Test an established project and a new business in a second language. Use distinct owners and a viewer. Use [Playwright's isolated sessions](https://github.com/microsoft/playwright/blob/602ecb864aa7e1c362406cc23ed9820346c556d1/docs/src/auth.md#L482-L509) and [API checks](https://github.com/microsoft/playwright/blob/602ecb864aa7e1c362406cc23ed9820346c556d1/docs/src/api-testing-js.md#L222-L272) to compare the same records across clients.
+
+**Acceptance test.** Run the following scenarios after the individual checks above. Record the observed result for each.
+
+| Scenario | Pass condition |
+|---|---|
+| Start with no connections, then connect each provider alone | Existing website facts work immediately. Each provider works without the other two. No repository files appear as imported business evidence. |
+| Connect all three to the example project | Slack describes a feature, Notion lists eligible plans and a Google Doc describes the audience. All three statements coexist with independent links and dates. |
+| Exercise real updates | Receive verified Slack and Notion deliveries through a controlled HTTPS endpoint. Process Google Docs edits through the Drive change feed. A manual refresh alone does not pass the delivery test. |
+| Delay one provider and change the others | Healthy sources continue. Late, duplicate and out-of-order events converge on the latest permitted version for each item. A partial scan removes nothing by inference. |
+| Compare evidence over time | Three equivalent statements produce one fact with three source links. A different market remains separate. A current contradiction blocks only that claim. A future change takes effect on the agreed date. |
+| Withdraw evidence | Removing one of several valid proofs leaves the supported fact usable. Losing the last proof blocks dependent claims. Reconnecting cannot restore an outdated approval silently. |
+| Check confidentiality | A second project, a viewer and a revoked client cannot recover private text from search, traces, exports, model requests or public citations. An instruction embedded in a document cannot start a job. |
+| Interrupt a sync and a paid request | Resume at the saved checkpoint. No duplicate fact, review, proposal or charge appears. A provider outcome that cannot be confirmed stays unresolved. |
+| Follow an approved change through an article | Trace the source through research, plan, writing, verification, revision and preview. An unrelated draft stays approved. An affected live URL gets one proposal. The existing GitHub release policy still applies. |
+| Compare all four interfaces | The dashboard, REST API, CLI and MCP return the same permitted facts and versions. Desktop and mobile explain delays, show differences and preserve the user's place. |
+
+Save redacted evidence for each result, including the project, role, source versions, decision, run ID, receipts and affected URLs. Mark unavailable live connections and future dates as pending. Clean up test grants and documents. Carry these checks into [59J](#59j-release-tests). A source import alone never authorizes a website change.
+
+### 59C AI visibility
 
 **Outcome.** A top-level **AI visibility** destination answers four questions. Do AI answers mention us? Do they cite our site or the intended page? Who appears instead? Which page, if any, should we change?
+
+**First release.** Use approved public facts from 59B and existing project data. Ask the owner before buying a sample. Show the first results even without connected documents, templates or published articles. The current queue can hold suggestions. Stage 59I adds the exact passages affected by a change.
 
 **Current state.** Stage 32 tracks keyword rankings and Google AI Overview appearances. There is also an existing [question library](../packages/db/src/library.ts), [one-off checks API](../apps/api/src/provider-routes.ts), [collection worker](../apps/worker/src/collection.ts), [answer records](../packages/db/src/report-records.ts) and [metrics library](../packages/contracts/src/metrics.ts). A [retirement migration](../packages/db/migrations/0085_retire_assistant_schedules.sql) paused schedules and stopped future assessments. The API returns 410 for new or resumed schedules. The [worker](../apps/worker/src/jobs.ts) processes checks but does not run the [due schedule scanner](../packages/db/src/check-runner.ts). Treat recurring monitoring as a new opt-in feature.
 
@@ -1068,7 +1319,18 @@ Use the existing [answer eligibility rules](../packages/db/src/report-records.ts
 - Add **AI visibility** to [project navigation](../apps/web/app/navigation.ts). Use the [Analytics navigation pattern](../apps/web/app/dashboard/search/analytics-nav.tsx) for **Overview**, **Questions**, **Competitors** and **Citations**, with shared channel, market and period filters. Open an evidence drawer for the raw answer, highlighted mentions, citations, actual settings, gaps, provider costs and related pages. Link to Analytics for measured visits. Keep model usage for writing in Article activity.
 - Show three different results when no answer was captured, when no tracked brand appeared and when a competitor appeared without us. Use [Lettertrace's measurement quality](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.ts#L236-L296) and [Elmo's competitor citation grouping](https://github.com/elmohq/elmo/blob/42997d3b338192f3d2ca101f13e74fdaa8438d8c/apps/web/src/server/citations.ts#L187-L231) as implementation references.
 - A single gap stays an observation. For an initial test policy, require the same competitor advantage on the same question and channel in two separate comparable runs before proposing work. Require complete citation evidence for a citation gap. Count one result per run so retries cannot trigger a proposal. Validate this threshold against reviewer decisions before wider rollout.
-- Check page overlap first. Propose one targeted correction, new piece, internal link or no action. Include the exact answers, supporting sources, suggested change and reason. Confirm factual claims independently. Reuse Queue and 59H. A monitoring result cannot authorize an article or release. Compare [Ahrefs' cited-page analysis](https://help.ahrefs.com/en/articles/11064852-what-is-brand-radar-and-how-to-use-it) and [AirOps' creation and refresh suggestions](https://docs.airops.com/insights/opportunities).
+- Check page overlap first. Propose one targeted correction, new piece, internal link or no action. Include the exact answers, supporting sources, suggested change and reason. Confirm factual claims independently. Use the current queue first. Send page changes through 59I once available. A monitoring result cannot authorize an article or release. Compare [Ahrefs' cited-page analysis](https://help.ahrefs.com/en/articles/11064852-what-is-brand-radar-and-how-to-use-it) and [AirOps' creation and refresh suggestions](https://docs.airops.com/insights/opportunities).
+
+| Step | Repository and use |
+|---|---|
+| Questions 1–2 | [Lettertrace’s site suggestions](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/llm/index.ts#L2228-L2295) show how to propose buyer questions, brands and aliases. Use approved public inputs and let the team inspect the questions first. |
+| Questions 3–4 | [Lettertrace’s run planner](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/engine.ts#L484-L550) associates questions and repeats with provider routes. Save a fixed baseline independently of experiments. |
+| Channel evidence | [DataForSEO’s search methods](https://github.com/dataforseo/TypeScriptClient/blob/09c4347776a71b70b1a3853ff0e75cf8ef40b046/docs/SerpApi.md#L14-L39) separate ordinary results from AI Mode. [Lettertrace’s Perplexity handling](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/llm/index.ts#L1807-L1831) shows the response fields. Count only final answer citations. Keep search analytics and visits separate using [Search Console](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/searchconsole/v1.ts#L478-L525) and [GA4](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/analyticsdata/v1beta.ts#L2403-L2458). |
+| Checks 1–3 | [Lettertrace’s continuation logic](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/run-continuation.ts#L114-L175) reads saved work and checks the provider before resuming. Use [Inngest steps](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) for execution. Neatseo controls quotes, consent, receipts and skipped windows. |
+| Check 4 | [Lettertrace’s mention matching](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/mentions.ts#L39-L139) and [target page comparisons](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.ts#L311-L380) help distinguish a brand mention, a domain citation and a link to the intended page. |
+| Measurements | [Lettertrace’s counts](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.ts#L65-L125) separate individual mentions from answers naming a brand. Its [topic calculation](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.ts#L403-L423) pools answers. Neatseo gives each question equal weight, shows missing data explicitly and uses its own paired trend rule. |
+| Navigation and evidence | [shadcn tabs](https://github.com/shadcn-ui/ui/blob/00d00f6a6c64c5854dcfa5be1351d9f00c57383c/apps/v4/registry/new-york-v4/ui/tabs.tsx#L8-L88) and [side panels](https://github.com/shadcn-ui/ui/blob/00d00f6a6c64c5854dcfa5be1351d9f00c57383c/apps/v4/registry/new-york-v4/ui/sheet.tsx) illustrate how to keep filters visible while inspecting a result. Use the existing Neatseo components. |
+| Decisions and tests | [Lettertrace’s per-question statistics](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.ts#L453-L499) and [Elmo’s competitor citations](https://github.com/elmohq/elmo/blob/42997d3b338192f3d2ca101f13e74fdaa8438d8c/apps/web/src/server/citations.ts#L187-L231) identify rival-only gaps. Use [Lettertrace’s page and question tests](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.test.ts#L298-L408) to check counts. The two-run requirement and review before spending are Neatseo decisions. |
 
 **Acceptance tests.**
 
@@ -1078,16 +1340,127 @@ Use the existing [answer eligibility rules](../packages/db/src/report-records.ts
 4. Deliver a due event twice, restart the worker after provider acceptance and revoke access before the next due time. Confirm one intended charge, no unapproved future assessment and a visible reason for every skipped check. Verify pause and resume leave retired schedules untouched.
 5. Reproduce a rival-only gap twice. Confirm one reviewable suggestion, open both supporting answers, dismiss the proposal and verify replay cannot recreate it. Compare Search Console's AI scope against the same dates and property. Verify no double counting or invented position.
 
+### 59E Writing skills and page templates
+
+**Outcome.** A skill describes how a page should read. A template defines the sections it must contain. Marketing can preview both before using them.
+
+**Reuse.** [Article style selection](../packages/db/src/article-style.ts) already considers existing pages and [repository guidance](../apps/api/src/repository-writing.ts). The [layout planner](../packages/db/src/article-writer-plan.ts) currently uses a repeatable choice based on the run ID for summaries and FAQs. Replace that choice when a template controls those sections.
+
+1. Start with a guide, comparison, audience page and landing page. Give each a purpose, reader, language, voice, examples, required sections in order, optional and prohibited blocks, evidence requirements and call to action. Preserve site components, existing anchors and layout constraints on updates.
+2. Apply mandatory site rules first, then the approved page template, audience and language guidance, optional writer preferences and the current brief. Explain conflicts. A writer preference cannot override a required disclosure, a source restriction or a factual check.
+3. Prefer approved examples of the same format and language. Show which examples were selected and why. With no matching examples, offer an editable starter outline and sample paragraph. Use homepage text for verified product information only. Allow the team to lock the first approved outline as a template.
+4. Pin the versions in the brief. Apply the same rules to the plan, draft, critique, repair and preview. Validate required blocks, anchor order and prohibited phrases directly. Use a separate model review for tone, specificity and usefulness. An incomplete or uncertain review requires another authorized review or a human decision. Keep factual blockers in force.
+
+| Step | Repository and use |
+|---|---|
+| 1. Start a template | [Eve’s blog skill](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/skills/blog-style/SKILL.md) groups voice, layout and writing guidance for one format. Give each Neatseo page type an editable outline and sample. |
+| 2. Resolve conflicting rules | [Eve’s instructions](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L11-L20) keep personal preferences within shared rules. Neatseo also enforces required sections, language and factual restrictions. |
+| 3. Select examples | [Eve’s shared reference script](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/scripts/sync-shared.mjs) distributes common guidance to individual skills. Select examples by format and language, and offer a starter when none match. |
+| 4. Check the result | [Eve’s style check](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/tools/check_style.ts) separates forbidden terms from judgment calls. Verify required headings and links against the saved template before a person approves the revision. |
+
+**Acceptance test.** Generate a guide and a comparison from the same approved facts. Verify different examples, required sections and calls to action. Repeat on a site with no blog. Change the run ID and confirm the locked sections remain identical in structure. Remove a required heading, introduce a forbidden phrase and interrupt the style review. Each condition must be visible and prevent approval until resolved. Confirm a new template version cannot silently change an existing draft.
+
+### 59F Comparison and audience pages
+
+**Outcome.** A new site can prioritize an important buying decision or audience immediately when it has useful evidence.
+
+**Reuse.** [Market discovery](../packages/db/src/research-choices-math.ts) has a 56-day comparison restriction, a recent-comparison limit and broad promotional filters. [Search Console discovery](../packages/db/src/research-choices-search.ts) separately filters recognized page types. Update both paths, [final selection](../packages/db/src/research-decisions.ts) and [allowed formats](../packages/contracts/src/setup.ts) together.
+
+1. Let marketing optionally prioritize a product, audience or buyer decision. Derive topics from approved offerings, customer proof, observed questions and demand. Show the reason for the recommendation. Keep the automatic route for teams with no campaign brief.
+2. Apply one eligibility decision to standard research, alternate research, Search Console and submitted ideas. Allow supported comparisons from the first day. Replace blanket comparison cooldowns with checks for duplicate intent and overlapping pages. Distinguish a useful alternatives comparison from a self-awarded ranking. Keep unrelated list limits and existing safety checks.
+3. Use Stages 9–13 for measurable demand, difficulty and ordering. Put the selected business goal ahead of the usual tie-breaker among eligible ideas. Show business priority separately from measured search demand. Route strategically requested, unmeasured topics to a human decision with unknown metrics clearly marked.
+4. For comparisons, use at least two distinct sources and verify both offerings on like terms, dates, currency, plan and market. Link each material claim to evidence. Disclose the site's relationship to the products. Omit uncertain pricing or block a conclusion that depends on it. For audience pages require a distinct task, relevant proof and a useful next action. Reject near-identical pages with swapped audience names. [Google spam policies](https://developers.google.com/search/docs/essentials/spam-policies#scaled-content)
+5. Check whether an existing URL should improve first. For a new page, verify the repository's route, metadata and reusable components in the sandbox. A missing destination yields a visible setup proposal. Track approved conversion events where configured and show unavailable metrics otherwise.
+
+| Step | Repository and use |
+|---|---|
+| 1. Identify a buyer decision | [Marketing Skills’ content strategy](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/content-strategy/SKILL.md#L193-L243) organizes ideas around buyers’ questions. Use it to explain who needs the proposed page. |
+| 2. Qualify a comparison | [Marketing Skills’ competitor guidance](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/competitors/SKILL.md#L42-L76) outlines what to research. Neatseo must apply the same eligibility rule to every research route from day one. |
+| 3. Order ideas | [Marketing Skills’ prioritization guidance](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/content-strategy/SKILL.md#L193-L243) informs the business goal. Keep the [measured ranking](../packages/db/src/research-decisions.ts) separate and preserve unknown values. |
+| 4. Show distinct value | [Marketing Skills’ page guidance](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/programmatic-seo/SKILL.md#L36-L80) asks what makes each page useful. Neatseo requires evidence for both sides and a specific use case for each audience. |
+| 5. Verify the destination | [Marketing Skills’ launch checks](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/programmatic-seo/SKILL.md#L129-L199) cover page structure and links. Use [Docusaurus’ link validation](https://github.com/meta/docusaurus/blob/a6c9d9316f02af063c25d68faa5e2ef0789d12ba/packages/docusaurus/src/server/brokenLinks.ts#L120-L162) to study anchor checks. Enforce these with the existing site preview. |
+
+**Acceptance test.** Submit a supported comparison on day one through both discovery paths. Confirm one eligible idea and one destination. Repeat with outdated pricing, unsupported superiority, a duplicate persona page and a missing route. Each must explain what is missing. Render a valid audience page on desktop and mobile. Check that existing article URLs and headings survive an update and that ordinary guides still follow Stages 9–13.
+
+### 59G Feedback and memory
+
+**Outcome.** A reviewer can say which feedback applies once and which guidance should carry forward.
+
+**Reuse.** Extend [editorial feedback](../packages/db/src/editorial-service.ts), [published page revisions](../packages/db/src/owner-rewrite.ts) and [editorial preferences](../apps/web/app/dashboard/content/editorial-preferences.tsx). Eve's [personal preferences](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/memory/preferences.ts) separate explicit standing instructions from a single request. Add project boundaries and team approval.
+
+1. Default to **This revision only**. Offer **My future drafts**, **This page type** and **Project rule**. Show the exact proposed rule and scope before saving. Team-wide rules require a designated approver. Repeated feedback can suggest a rule for approval.
+2. Separate facts from preferences. “The fee changed” needs evidence and goes through 59B. “Use a worked example before the pricing table” can become a comparison rule. “Shorten this paragraph” stays with this revision.
+3. Record author, origin, scope, effective date, expiration if set and replacement history. Show applied rules beside the draft. Allow authorized users to edit, suspend and forget rules. Resolve contradictory rules explicitly and respect the precedence in 59E. A feedback comment cannot grant tools or release permissions.
+4. Use the same selector for dashboard, Docs, API, CLI and MCP revisions. Tie personal rules to the authenticated writer. An unattended run uses approved project and format rules unless the owner explicitly assigns a permitted writer profile.
+
+| Step | Repository and use |
+|---|---|
+| 1. Choose scope | [Eve’s instructions for standing preferences](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L94-L99) separate a recurring request from a one-time edit. Neatseo asks before extending a correction to a team. |
+| 2. Distinguish fact from preference | [Eve’s source requirements](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L29-L38) motivate requiring evidence. Send factual corrections to 59B and leave stylistic edits on the draft by default. |
+| 3. Manage a rule | [Eve’s preference store](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/memory/preferences.ts#L5-L28) records personal choices. Neatseo adds a visible origin, version, expiry and team approver. |
+| 4. Apply the same rule everywhere | [Eve’s identity checks](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/memory/preferences.ts) scope personal preferences to the writer. Reuse one permission check across clients and skip personal preferences on unassigned jobs. |
+
+**Acceptance test.** Leave three edits, one local, one personal and one approved comparison rule. Verify a later comparison applies only the appropriate rules. Switch writer, format and project. Confirm the personal rule stays private and the shared rule stays in scope. Withdraw it and verify the next generation omits it. A pricing correction stays unresolved until evidence is approved.
+
+### 59H Google Docs review
+
+**Outcome.** A marketer can share a draft, receive comments and edits, see a proposed revision, and decide which changes to keep. The Neatseo article revision remains the version that can be approved and released.
+
+**Reuse.** Use the [article editor](../apps/web/app/dashboard/content/article-editor.tsx), [revision service](../packages/db/src/editorial-service.ts), [live revision workflow](../packages/db/src/owner-rewrite.ts), Google grant management and notification history. Eve's [review instructions](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md) inform the revision loop. Document anchors, concurrent edits and release approvals require their own implementation.
+
+1. An authorized editor chooses **Review in Google Docs**. Preview what will be shared. Export only permitted copy and public references. Keep evidence notes, provider traces and private material out. Confirm the destination and audience before sharing. Reuse an existing export for the same revision and destination if a request is repeated.
+2. Save the Neatseo revision, document ID, tab, section mapping, base text and returned document revision. Read comments and suggestions together with `commentsViewMode=COMMENTS_VIEW_MODE_INCLUDED`, `suggestionsViewMode=SUGGESTIONS_INLINE` and `includeTabsContent=true`. Preserve author, thread, resolved status and passage. [Google Docs comments and suggestions](https://developers.google.com/workspace/docs/api/how-tos/suggestions)
+3. Compare the exported base, current Neatseo draft and current document. Show direct edits, pending suggestions and unresolved comments separately. Never guess the location of a moved or deleted passage. Flag overlapping edits for a person to reconcile. Keep unsupported embedded components intact or block the import with an explanation.
+4. Let the reviewer select edits and comments, apply direct changes or request an AI revision, then inspect a before-and-after view. Mark a comment as handled only against the resulting revision. Use 59G for explicit reusable feedback. Keep a native section comment and reply option for reviewers without Docs access.
+5. Check the latest version before writing back. Use [Google's required revision check](https://developers.google.com/workspace/docs/api/reference/rest/v1/documents/batchUpdate) and refresh after a conflict. Never silently overwrite a newer document. Recheck unresolved blocking threads before release. A comment, suggestion, resolved thread or document edit cannot approve or merge a website change.
+6. Recheck evidence, style, layout, preview and release permissions on the selected revision. Keep the original live page until the new one passes. 59B reads selected Notion pages. Defer outbound Notion collaboration until the Google Docs round trip passes.
+
+| Step | Repository and use |
+|---|---|
+| 1. Share a draft | [Google’s Docs client](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/docs/v1.ts#L4636-L4661) creates a document and [batch updates](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/docs/v1.ts#L4478-L4519) populate it. Save the document ID against the revision and confirm access before sharing. |
+| 2. Read feedback | [Google’s read parameters](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/docs/v1.ts#L4965-L4981) cover comments, suggestions and tabs. Use [tab anchors](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/docs/v1.ts#L1090-L1100) to map comments to passages. |
+| 3. Compare versions | [node-diff3’s three-way comparison](https://github.com/bhousel/node-diff3/blob/ef3f2b7b1e54a61fbd79b60c8976a70124869e8b/src/diff3.ts#L597-L661) separates independent edits from conflicts. Match document blocks first and send uncertain mapping to a person. |
+| 4. Apply selected changes | [Eve’s revision loop](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L40-L60) shows how to revise after feedback. Neatseo must preserve authors, original passages, replies and unresolved comments. |
+| 5. Prevent lost edits | [Google’s revision check](https://github.com/googleapis/google-api-nodejs-client/blob/f9455617e33d055fee7e336fa687cd1e8098230f/src/apis/docs/v1.ts#L4422-L4436) lets a write require the exact version the reviewer saw. Reload the document if it changed. |
+| 6. Decide on publication | [Eve’s approval rule](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/agent/instructions.md#L61-L69) separates feedback from permission to act. Neatseo checks the exact revision, evidence, build and release policy. A resolved Docs thread grants no publishing access. |
+
+**Acceptance test.** Have two real reviewers comment, suggest and directly edit different sections. Edit one of the same passages in Neatseo, move a heading and revoke document access during sync. Confirm a visible conflict, no discarded changes, no duplicate thread or bill, no new release and no unauthorized export. Reconnect, resolve the conflict, import once and verify the approved revision matches the preview. Repeat with an already published article and with native comments only.
+
+### 59I Page updates and internal links
+
+**Outcome.** Queue → Improvements explains which live pages need a change, the evidence and the smallest useful edit. A confirmed product change can surface before traffic declines.
+
+**Reuse.** Extend the [improvement planner](../packages/db/src/improvements.ts), [internal link suggestions](../packages/db/src/improvement-links.ts), [search opportunities](../packages/db/src/search-opportunities.ts), [queue jobs](../packages/db/src/content-jobs.ts) and [live release verification](../packages/db/src/publication-live.ts). Use the existing update slots, overlap checks, review history and rerun protection.
+
+| Event | Decision | Timing |
+|---|---|---|
+| Approved fact changes or proof is withdrawn | Find dependent sections, show the old and new evidence, then propose a correction or removal. | Flag immediately, even within Stage 16's normal waiting period. An urgent exception to a release hold needs an explicit owner decision. |
+| A case study, help page or other useful URL goes live | Verify the live destination and compare it with related page sections. Suggest an anchor, direction and reason. | Suggest after verification. Deduplicate against existing links and pending work. |
+| Performance drops or a page is close to ranking | Reuse the existing traffic and position criteria. | Preserve the 21-day age test, 45-day hold and update capacity from Stage 16. |
+| An AI visibility gap repeats | Check whether an existing page already answers the question. Attach the supporting observations. | Follow 59C and require review of the proposed action. |
+
+1. For older pages without a dependency record, search the inventory for likely matches and verify the passage before proposing a change. Include the affected URL, section, trigger and source versions in the work identifier. Combine related reasons for one page in a single proposal.
+2. Recheck permissions, current page content and latest source before starting a job. Cancel obsolete proposals. Suppress self-links, duplicates, broken destinations, unrelated pages and loops caused by Neatseo's own updates. Distinguish a newly published page as a link destination from independent proof of a claim.
+3. Show a focused difference. Preserve the canonical URL, linked sections in order, working anchors, metadata and unrelated copy. Run the usual verification, review, build and live checks. Save the resulting revision and prior version for rollback. Keep writing and release pauses effective.
+
+| Step | Repository and use |
+|---|---|
+| 1. Find affected pages | [Hugo’s rebuild tests](https://github.com/gohugoio/hugo/blob/40734c136b6fdaf62051806c3ff2bf225b3aab7c/hugolib/rebuild_test.go#L929-L947) illustrate how a change can affect dependent pages. Neatseo maps approved facts to individual passages and groups proposals by destination. |
+| 2. Choose useful links | [Marketing Skills’ site architecture guidance](https://github.com/coreyhaines31/marketingskills/blob/47035bbd89c1b472dc54c011189d234d68e9c234/skills/site-architecture/SKILL.md#L260-L305) explains how related pages should connect. Recheck the live destination and suppress links that already exist. |
+| 3. Verify the revision | [Docusaurus’ link and anchor checks](https://github.com/meta/docusaurus/blob/a6c9d9316f02af063c25d68faa5e2ef0789d12ba/packages/docusaurus/src/server/brokenLinks.ts#L120-L162) show how to catch broken destinations. Preserve the old URL, section order, approval history and rollback version in Neatseo. |
+
+**Acceptance test.** Approve a changed fact used by two pages and publish a case study. Deliver each event twice. Expect one proposal per affected page, an appropriate link suggestion and none on an unrelated page. Change a source again before approval, remove the destination and pause the workflow. Verify stale work cannot publish. Test a normal traffic decline separately. Confirm that completing the update produces no repeat job and the deployed anchors still resolve.
+
 ### 59J Release tests
 
 **Outcome.** A marketing team can complete the workflow after initial setup. Engineering can trace every permission, source, charge and release to the correct project and revision.
 
-**Test setup.** Use the real local web app in Brave, Hono API, Postgres, Inngest dashboard, sandbox build and a controlled GitHub deployment. Use two projects, different owners and separate editor, reviewer and viewer accounts. Include one new site without articles, one established site with linked sections and a second language. Use authorized test documents, a limited channel and approved provider calls. Keep credentials, private comments and customer material out of test reports.
+**Test setup.** Use the real local web app in Brave, Hono API, Postgres, Inngest dashboard, sandbox build and a controlled GitHub deployment. Use two projects, different owners and separate viewer accounts. Add delegated editor and reviewer accounts when 59A resumes. Include one new site without articles, one established site with linked sections and a second language. Use authorized test documents, a limited channel and approved provider calls. Keep credentials, private comments and customer material out of test reports.
 
 | Test | Procedure | Pass condition |
 |---|---|---|
-| Marketing setup | Start without a repository. Verify a site, approve a product fact, run research and create a draft. Add publishing access later. | A marketer can explain the next action at every step. No owner-only action or charge is available through another role. |
-| Source history | Import the same fact from two sources, correct it, change access and interrupt a sync. | History and independent attribution survive. Stale or revoked content cannot be used. Only affected work is flagged. |
+| Marketing setup | Use the existing GitHub setup and publishing policy. Approve a business fact, run authorized research and create a draft without private source connections. | A marketer can explain the next action. No client can bypass owner permissions. Test setup without a repository separately when 59A resumes. |
+| Source history | Repeat the [59B end-to-end tests](#59b21-verify-the-complete-workflow) with Slack, Notion and Google Docs. Include a delayed source, a contradiction and a revoked grant. | Independent claims coexist. The correct evidence and history survive. Revoked content stays out and only affected work is flagged. |
 | Editorial work | Create a guide and an audience or comparison page. Test locked sections, feedback scope, Docs conflicts, a weak claim and a parked revision. | The reviewer can find the source, request a revision and inspect the exact changes. Every blocker has a next action. Approval is version-specific. |
 | GitHub and live page | Use a controlled repository. Verify preview on desktop and mobile, change the base branch, rebuild, approve and release once. Confirm deployment, navigation, anchors, canonical URL, metadata, images and duplicate listings. Rehearse rollback. | A stale preview, failed CI or unresolved conflict stops release. The verified live content matches the approved revision and rollback restores the prior page. |
 | Updates and measurement | Change a public fact, publish a related help page and repeat the fixed AI questions after collecting a baseline. | One useful proposal per affected URL, no duplicate links, honest sample coverage and separate traffic and AI observations. Delayed data stays marked pending. |
@@ -1097,6 +1470,15 @@ Use the existing [answer eligibility rules](../packages/db/src/report-records.ts
 
 **Interface coverage.** Exercise the dashboard, REST API, CLI and MCP independently against the same business rules. Each client must be able to inspect context provenance, propose a topic, view the queue, submit feedback, inspect a revision and see the reason for a denied action where authorized. Verify the same object IDs, status, versions and error reasons. Keep interactive provider consent and human-only approvals in the authorized human flow. Clients can request that review and read its result. Use saved evidence for repeated reads. Coordinate the final release so four clients cannot create four publications.
 
+| Test area | Repository and use |
+|---|---|
+| Marketing setup, access and privacy | [Playwright’s separate signed-in contexts](https://github.com/microsoft/playwright/blob/602ecb864aa7e1c362406cc23ed9820346c556d1/docs/src/auth.md#L482-L509) let a reviewer and owner use the same project independently. Repeat denied operations after a role change. |
+| Source history and measurement | [Playwright’s API assertions](https://github.com/microsoft/playwright/blob/602ecb864aa7e1c362406cc23ed9820346c556d1/docs/src/api-testing-js.md#L222-L272) compare dashboard actions with saved state. [Lettertrace’s metric tests](https://github.com/letterstory/lettertrace/blob/1934672c6a0b7d877adcfd9a3ecab475ae6eb8b6/lib/metrics.test.ts#L298-L408) provide answer and URL examples. |
+| Editorial work and collaboration | [Eve’s style decision tests](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/evals/live/check-style/decision-rules.eval.ts) check that every rule received a decision. [Preference tests](https://github.com/vercel-labs/eve-content-agent-template/blob/977e5ec1d5847bf5176fb5ef5ec297810709ed5c/evals/offline/memory.eval.ts) check recall. Add a two-reviewer document conflict and verify that private rules stay private. |
+| GitHub and live page | [GitHub Checkout](https://github.com/actions/checkout/blob/f548e57e544e1ff5a4c46bf1e1b8685f8e4a348a/src/git-source-provider.ts#L185-L230) checks the commit. [Playwright visual assertions](https://github.com/microsoft/playwright/blob/602ecb864aa7e1c362406cc23ed9820346c556d1/docs/src/test-snapshots-js.md#L93-L119) compare the rendered page. Check content, anchors and rollback separately. |
+| Recovery and existing automation | [Inngest steps](https://github.com/inngest/inngest-js/blob/7f6f22ea67918a406055fb770243802986783ae0/packages/inngest/src/components/InngestStepTools.ts#L997-L1011) support replay. Prove external operations were reconciled using provider receipts. Two real eligible publication slots remain a separate Neatseo release test. |
+| Dashboard, REST, CLI and MCP | [The MCP TypeScript client](https://github.com/modelcontextprotocol/typescript-sdk/blob/09a097deb995baa66467bf044d21b62c1f9a0eef/packages/client/src/client/client.ts#L2641-L2666) calls a tool and receives its result. Compare the same revision, scope and access decision through [Neatseo’s client tests](../tests/e2e/agents.spec.ts). |
+
 **Evidence for completion.** Extend the existing [setup](../tests/e2e/setup.spec.ts), [research](../tests/e2e/research.spec.ts), [article editor](../tests/e2e/article-editor.spec.ts), [checks](../tests/e2e/checks.spec.ts), [analytics](../tests/e2e/analytics.spec.ts), [client](../tests/e2e/agents.spec.ts) and [cycle](../tests/e2e/cycles.spec.ts) tests. For each stage record the build, test role, input versions, expected and observed result, relevant Inngest run, redacted receipt, screenshot or live URL, and cleanup. Mark unavailable providers, future dates and missing grants as pending. A saved-data test and a live provider test have separate results.
 
-**Rollout.** Enable the new workflow for a pilot workspace first. Confirm a marketer can complete it without engineering help after connection setup. Enable additional sources and paid monitoring only after each passes its own access, recovery and cost checks. If an integration fails, disable its new jobs, retain permitted audit history and keep ordinary article review available. Stage 59 is complete when 59A–59I meet their acceptance tests and the release tests above have recorded results.
+**Rollout.** Enable the new workflow for a pilot workspace first. Confirm a marketer can complete it without engineering help after connection setup. Enable additional sources and paid monitoring only after each passes its own access, recovery and cost checks. If an integration fails, disable its new jobs, retain permitted audit history and keep ordinary article review available. For this release, record acceptance results for 59B, 59C, 59E through 59I and the applicable 59J tests. Track the deferred 59A tests separately.
