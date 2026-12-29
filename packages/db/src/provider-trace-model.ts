@@ -136,7 +136,12 @@ function claimChoices(
           ? "None selected"
           : (field(picked?.quote) ?? "Passage unavailable"),
       url: sourceUrl(picked?.url),
-      detail: "Confidence " + choice.confidence,
+      detail:
+        "Confidence " +
+        choice.confidence.toLocaleString("en", {
+          style: "percent",
+          maximumFractionDigits: 1,
+        }),
     });
   }
   for (const [key, label] of [

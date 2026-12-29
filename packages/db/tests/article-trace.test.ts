@@ -85,6 +85,7 @@ test("Saved claim traces show the reviewed sentence and only the passages chosen
     value: "Open every Sunday",
     url,
   });
+  expect(result[1]?.items[0]?.detail).toMatch(/^Confidence \d+(?:\.\d)?%$/);
   expect(result[1]?.items[1]?.value).toBe("None selected");
 });
 
