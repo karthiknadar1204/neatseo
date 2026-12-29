@@ -26,7 +26,7 @@ import {
 import { observations, usd } from "../dashboard/providers/format";
 import { useMutation } from "../dashboard/mutation";
 import { Choice } from "./planner-fields";
-import { Recurring } from "./planner-schedules";
+import { Recurring, type PrepareMonitoring } from "./planner-schedules";
 import {
   availableChannels,
   planFor,
@@ -39,6 +39,7 @@ type Props = {
   path: string;
   set: QuestionSet;
   automated?: boolean;
+  prepare?: PrepareMonitoring;
   onSaved: () => void;
   done: (resultHref: string | null) => void;
 };
@@ -100,6 +101,7 @@ function Channels({
   set,
   settings,
   automated,
+  prepare,
   access,
   base,
   onSaved,
@@ -306,21 +308,23 @@ function Channels({
         </div>
         {otherMarkets}
         <QuotedRoutes quote={quote} set={set} compact={automated} />
-        <Choice
-          label="Frequency"
-          value={mode}
-          options={[
-            { value: "once", label: "One time" },
-            {
-              value: "schedule",
-              label: automated ? "Start now and repeat" : "Recurring",
-            },
-          ]}
-          change={(value) => {
-            setMode(value);
-            mutation.clearError();
-          }}
-        />
+        {!prepare && (
+          <Choice
+            label="Frequency"
+            value={mode}
+            options={[
+              { value: "once", label: "One time" },
+              {
+                value: "schedule",
+                label: automated ? "Start now and repeat" : "Recurring",
+              },
+            ]}
+            change={(value) => {
+              setMode(value);
+              mutation.clearError();
+            }}
+          />
+        )}
         {!ready ? (
           <p role="alert">
             Choose fewer observations or remove unsupported combinations.
@@ -344,6 +348,7 @@ function Channels({
           </>
         ) : (
           <Recurring
+            prepare={prepare}
             requestKey={price.requestKey}
             path={path}
             quote={quote}

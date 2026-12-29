@@ -75,6 +75,7 @@ export const steps = [
     },
     label: "Activate",
     title: "Enable automation",
-    detail: "Decide how often Neatseo writes and what it can publish.",
+    detail:
+      "Choose how often to write, what to publish and whether to track your visibility in AI answers.",
   },
 ] as const;

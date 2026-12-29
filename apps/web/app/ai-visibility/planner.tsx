@@ -2,7 +2,6 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import {
   ArrowLeft,
   CalendarClock,
@@ -37,7 +36,7 @@ import { trackLabels } from "./planner-fields";
 import { QuestionEditor } from "./planner-questions";
 import { Discovery, useProposal } from "./planner-discovery";
 import { ChannelPlan } from "./planner-channels";
-import { Schedules } from "./planner-schedules";
+import { Schedules, type PrepareMonitoring } from "./planner-schedules";
 
 type Props = {
   base: string;
@@ -45,7 +44,8 @@ type Props = {
   role: Workspace["role"];
   scheduled: boolean;
   onSaved: () => void;
-  onboarding?: boolean;
+  onboarding?: "add" | "edit" | "manage";
+  prepare?: PrepareMonitoring;
 };
 type Panel =
   | "discover"
@@ -86,22 +86,6 @@ const labels: Record<Panel, [string, string]> = {
   ],
 };
 
-export function MonitoringSetup(props: Omit<Props, "onSaved" | "onboarding">) {
-  const router = useRouter();
-  return (
-    <section className="flex flex-wrap items-center gap-4 rounded-xl border p-4 text-sm">
-      <div className="grid min-w-48 flex-1 gap-1">
-        <h2 className="font-medium">AI visibility · Optional</h2>
-        <p className="text-muted-foreground">
-          See which assistants recommend your business. Review questions and
-          costs separately from publishing.
-        </p>
-      </div>
-      <Planner {...props} onboarding onSaved={() => router.refresh()} />
-    </section>
-  );
-}
-
 export function Planner(props: Props) {
   const [panel, setPanel] = useState<"discover" | "sets" | "schedules" | null>(
     null,
@@ -123,16 +107,30 @@ export function Planner(props: Props) {
           Plan a check
         </Button>
       )}
-      {owner && (
+      {props.onboarding && owner ? (
         <Button
-          variant={props.onboarding ? "outline" : "default"}
-          onClick={() => setPanel("discover")}
+          variant="outline"
+          size="sm"
+          onClick={() =>
+            setPanel(props.onboarding === "manage" ? "schedules" : "sets")
+          }
         >
-          <Sparkles />
-          {proposal?.status === "completed"
-            ? "Review suggestions"
-            : "Set up monitoring"}
+          <CalendarClock />
+          {props.onboarding === "manage"
+            ? "Manage schedules"
+            : props.onboarding === "edit"
+              ? "Edit plan"
+              : "Set up monitoring"}
         </Button>
+      ) : (
+        owner && (
+          <Button onClick={() => setPanel("discover")}>
+            <Sparkles />
+            {proposal?.status === "completed"
+              ? "Review suggestions"
+              : "Set up monitoring"}
+          </Button>
+        )
       )}
       <DetailSheet
         open={!!panel}
@@ -163,6 +161,8 @@ function Session({
   initial,
   proposal,
   close,
+  prepare,
+  onboarding,
 }: Props & {
   initial: "discover" | "sets" | "schedules";
   proposal: ReturnType<typeof useProposal>;
@@ -215,7 +215,8 @@ function Session({
   }
   function save(saved?: QuestionSet) {
     setSet(saved);
-    if (saved?.questions[0]?.track === "experiment") automate(false);
+    if (prepare) automate(true);
+    else if (saved?.questions[0]?.track === "experiment") automate(false);
     go(saved && owner ? "plan" : "sets");
     refresh();
     onSaved();
@@ -244,7 +245,8 @@ function Session({
         <div className="flex items-center gap-2">
           {panel !== "sets" &&
             panel !== "submitted" &&
-            panel !== "discover" && (
+            (panel !== "discover" || onboarding) &&
+            (panel !== "schedules" || !onboarding) && (
               <Button
                 size="icon-sm"
                 variant="ghost"
@@ -256,15 +258,19 @@ function Session({
               </Button>
             )}
           <SheetTitle>
-            {panel === "plan" && automated
-              ? "Review monitoring"
-              : labels[panel][0]}
+            {panel === "sets" && onboarding
+              ? "Set up AI monitoring"
+              : panel === "plan" && automated
+                ? "Review monitoring"
+                : labels[panel][0]}
           </SheetTitle>
         </div>
         <SheetDescription>
-          {panel === "plan" && automated
-            ? "Review your DataForSEO channels, timing and estimated costs before starting."
-            : labels[panel][1]}
+          {panel === "sets" && onboarding
+            ? "Choose saved buyer questions or create a set. You’ll see the cost before you start."
+            : panel === "plan" && automated
+              ? "Review your DataForSEO channels, timing and estimated costs before starting."
+              : labels[panel][1]}
         </SheetDescription>
       </DetailHeader>
       <DetailBody
@@ -302,6 +308,13 @@ function Session({
           />
         ) : panel === "plan" && set ? (
           <ChannelPlan
+            prepare={
+              prepare &&
+              ((plan) => {
+                prepare(plan);
+                close();
+              })
+            }
             automated={automated}
             base={base}
             path={path}
@@ -327,6 +340,7 @@ function Session({
           </>
         ) : panel === "discover" ? (
           <Discovery
+            forLaunch={!!prepare}
             path={path}
             setup={setup}
             proposal={proposal}
@@ -335,6 +349,19 @@ function Session({
         ) : panel === "sets" ? (
           <>
             <div className="flex flex-wrap items-center justify-between gap-3">
+              {onboarding && (
+                <Button
+                  onClick={() => {
+                    automate(true);
+                    go("discover");
+                  }}
+                >
+                  <Sparkles />
+                  {proposal?.status === "completed"
+                    ? "Review suggestions"
+                    : "Suggest questions with AI"}
+                </Button>
+              )}
               <Button
                 variant="outline"
                 onClick={() => {
@@ -346,6 +373,7 @@ function Session({
                 Brand & competitors
               </Button>
               <Button
+                variant={onboarding ? "outline" : "default"}
                 onClick={() => {
                   setSet(undefined);
                   go("questions");
@@ -356,6 +384,7 @@ function Session({
               </Button>
             </div>
             {(["monitoring", "experiment"] as const).map((track) => {
+              if (onboarding && track === "experiment") return null;
               const rows = setup.sets.filter((item) => item.track === track);
               return (
                 <section key={track} className="grid gap-2">
@@ -422,10 +451,10 @@ function Session({
                                 disabled={mutation.pending}
                                 onClick={() => choose(row.id, "automate")}
                               >
-                                Schedule
+                                {onboarding ? "Use this set" : "Schedule"}
                               </Button>
                             )}
-                            {owner && (
+                            {owner && !onboarding && (
                               <Button
                                 size="sm"
                                 variant="outline"
@@ -460,6 +489,7 @@ function Session({
           </>
         ) : (
           <QuestionEditor
+            monitoringOnly={!!onboarding}
             path={path}
             setup={setup}
             initial={set}

@@ -71,11 +71,13 @@ export function Discovery({
   setup,
   proposal,
   save,
+  forLaunch,
 }: {
   path: string;
   setup: VisibilitySetup;
   proposal: VisibilityProposal | undefined;
   save: (set?: QuestionSet) => void;
+  forLaunch?: boolean;
 }) {
   const [plan, show] = useState<VisibilityDiscovery>();
   const [unavailable, setUnavailable] = useState(false);
@@ -162,6 +164,7 @@ export function Discovery({
         path={path}
         setup={plan}
         automated
+        monitoringOnly={forLaunch}
         candidates={plan.candidates}
         identityOnly={!plan.suggestions.length}
         saved={save}
@@ -180,8 +183,9 @@ export function Discovery({
         </p>
         {refresh && (
           <p className="text-muted-foreground">
-            Existing questions and schedules stay unchanged. To repeat an
-            existing set, choose Plan a check → Schedule.
+            Existing questions and schedules stay unchanged.
+            {!forLaunch &&
+              " To repeat an existing set, choose Plan a check → Schedule."}
           </p>
         )}
       </section>
@@ -189,7 +193,9 @@ export function Discovery({
         {[
           "Review the suggested questions and competitors",
           "Preview available channels and costs",
-          "Run once or start weekly monitoring",
+          forLaunch
+            ? "Review your schedule before launch"
+            : "Run once or start weekly monitoring",
         ].map((line, i) => (
           <li key={line} className="flex items-center gap-3 py-3">
             <span className="grid size-6 shrink-0 place-items-center rounded-full bg-muted text-xs">

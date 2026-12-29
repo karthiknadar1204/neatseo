@@ -5,6 +5,7 @@ import {
   projects,
   providerState,
   qualification,
+  schedules,
   resourceId,
   workspaces,
   type SetupState,
@@ -23,7 +24,6 @@ import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
 import { buttonVariants } from "@/components/ui/button";
-import { MonitoringSetup } from "../ai-visibility/planner";
 import { Brand } from "../brand";
 import { account, read, request } from "../dashboard/api";
 import { workspacePath, workspacesPath } from "../dashboard/paths";
@@ -38,6 +38,32 @@ import { GithubProjects } from "./github";
 import { projectAPI, setupPath, steps } from "./paths";
 import { Setup } from "./setup";
 import { BusinessSummary, type SiteSummary } from "./business";
+
+async function checkSchedules(path: string) {
+  const response = await request(path + "/schedules").catch(() => null);
+  if (!response?.ok) return null;
+  const parsed = schedules.safeParse(await response.json());
+  if (!parsed.success) return null;
+  return parsed.data
+    .filter((row) => row.status !== "canceled")
+    .map(
+      ({
+        status,
+        nextDueAt,
+        timing,
+        capMicros,
+        monthlyLimitMicros,
+        targets,
+      }) => ({
+        status,
+        nextDueAt,
+        timing,
+        capMicros,
+        monthlyLimitMicros,
+        targets,
+      }),
+    );
+}
 
 export const metadata = {
   title: "Website setup | Neatseo",
@@ -328,6 +354,9 @@ export default async function Start({
     );
   }
   const path = projectAPI(current);
+  const owner = can(workspace.role, "spend");
+  const scheduleRequest =
+    owner && query.step === "activate" ? checkSchedules(path) : null;
   const recheck = query.step !== "website" && query.step !== "providers";
   const response = await request(
     path + (recheck ? "/setup?refresh=1" : "/setup"),
@@ -381,6 +410,15 @@ export default async function Start({
         site={site}
         step={step}
         githubResult={query.github}
+        monitoring={
+          step === "activate" && owner
+            ? {
+                role: workspace.role,
+                scheduled: selected.scheduled,
+                items: await (scheduleRequest ?? checkSchedules(path)),
+              }
+            : undefined
+        }
       >
         {step === "website" && !site.verified && (
           <Website
@@ -405,14 +443,6 @@ export default async function Start({
             project={selected}
             status={await read(path + "/google", googleStatus)}
             result={query.google}
-          />
-        )}
-        {step === "activate" && can(workspace.role, "spend") && (
-          <MonitoringSetup
-            base={setupPath(site)}
-            path={path}
-            role={workspace.role}
-            scheduled={selected.scheduled}
           />
         )}
         {step === "providers" && (

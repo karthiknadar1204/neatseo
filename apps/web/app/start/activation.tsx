@@ -31,6 +31,9 @@ import { Choice } from "../dashboard/search/keywords/market";
 import { articleHref, projectHref } from "../routes";
 import { checks } from "./checks";
 import { projectAPI, setupPath, steps } from "./paths";
+import { Monitoring, type MonitoringStatus } from "./monitoring";
+import type { MonitoringPlan } from "../ai-visibility/planner-schedules";
+import { usd } from "../dashboard/providers/format";
 
 const stage = {
   website: "Website scan",
@@ -42,6 +45,17 @@ const stage = {
   live: "Live article",
 };
 const errors = {
+  MONITORING_ACTIVE:
+    "Monitoring is already active. Refresh to see the existing schedule.",
+  QUOTE_CHANGED:
+    "The channel or price changed. Edit your monitoring plan for a fresh estimate.",
+  QUOTE_EXPIRED:
+    "The monitoring quote expired. Edit the plan for a new estimate.",
+  APPROVAL_CHANGED:
+    "The monitoring plan changed. Review the channels and limit again.",
+  CONNECTION_UNAVAILABLE: "Verify the monitoring connection in Providers.",
+  ROUTE_UNAVAILABLE:
+    "A selected monitoring channel is unavailable. Edit the plan to choose another.",
   RESEARCH_NOT_READY:
     "Review the website profile, repository and research providers.",
   REQUEST_CONFLICT: "Research is already running for this project.",
@@ -350,9 +364,31 @@ function useSchedule(site: SetupState) {
   return { policy, choose, draftKey };
 }
 
-export function Activation({ site }: { site: SetupState }) {
+export function Activation({
+  site,
+  monitoring,
+}: {
+  site: SetupState;
+  monitoring?: MonitoringStatus;
+}) {
   const router = useRouter();
-  const { run, pending, error } = useMutation();
+  const { run, pending, error, clearError } = useMutation();
+  const [selected, setSelected] = useState<MonitoringPlan>();
+  const [expired, setExpired] = useState(false);
+  const plan =
+    !site.active &&
+    monitoring?.items &&
+    !monitoring.items.some((item) => item.status === "active")
+      ? selected
+      : undefined;
+  useEffect(() => {
+    if (!plan) return;
+    const timer = setTimeout(
+      () => setExpired(true),
+      Math.max(0, Date.parse(plan.quote.expiresAt) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [plan]);
   const { policy, choose, draftKey } = useSchedule(site);
   const { publishing, articlesPerWeek, ranking, improvements, research } =
     policy;
@@ -379,7 +415,12 @@ export function Activation({ site }: { site: SetupState }) {
         const response = await send(
           projectAPI(site) + "/setup/activate",
           "POST",
-          { revision: site.revision, firstResearch: true, automation },
+          {
+            revision: site.revision,
+            firstResearch: true,
+            automation,
+            monitoring: recurring ? plan?.input : undefined,
+          },
           errors,
         );
         const accepted: SetupState = await response.json();
@@ -425,12 +466,28 @@ export function Activation({ site }: { site: SetupState }) {
       {action === "review" && failure}
     </div>
   );
+  const visibility = monitoring && (
+    <Monitoring
+      site={site}
+      status={monitoring}
+      plan={plan}
+      expired={!!plan && expired}
+      select={(next) => {
+        clearError();
+        setExpired(false);
+        setSelected(next);
+      }}
+    />
+  );
   return (
     <div className="grid min-w-0 gap-6 text-sm leading-relaxed wrap-anywhere">
       {!site.active && <Requirements site={site} />}
       {launch && <LaunchProgress launch={launch} base={base} />}
       {site.active ? (
-        <div className="border-t pt-1">{review}</div>
+        <div className="grid gap-1">
+          {visibility}
+          {review}
+        </div>
       ) : (
         <>
           <fieldset disabled={pending} className="grid min-w-0 gap-3">
@@ -497,6 +554,7 @@ export function Activation({ site }: { site: SetupState }) {
                 }
               />
             </div>
+            {visibility}
             <div className="grid gap-3 rounded-xl border bg-card p-4">
               {repository && (
                 <div className="grid gap-1.5" aria-live="polite">
@@ -516,47 +574,58 @@ export function Activation({ site }: { site: SetupState }) {
                 </div>
               )}
               <p className="text-[13px] text-muted-foreground">
-                Your AI and DataForSEO accounts may incur recurring charges.
-                Selected repository files may be sent to your AI provider to
-                prepare pages. Pause automation in Settings.
+                SEO costs vary with keywords, sources and writing volume. Your
+                AI provider and DataForSEO bill you directly. Selected
+                repository files may be sent to your AI provider to prepare
+                pages. Pause automation in Settings.
               </p>
+              {plan && !expired && (
+                <p className="text-[13px]">
+                  You also approve recurring AI checks up to{" "}
+                  {usd(plan.input.monthlyLimitMicros)} per month. This limit
+                  covers monitoring only.
+                </p>
+              )}
               <Button
                 size="lg"
                 className="h-10 px-5 sm:justify-self-start"
-                disabled={pending || !site.canActivate}
+                disabled={pending || !site.canActivate || (!!plan && expired)}
                 onClick={() => activate(true)}
               >
                 {pending && action === "schedule" && (
                   <LoaderCircle className="motion-safe:animate-spin" />
                 )}
-                Enable automation
+                {plan ? "Enable SEO and AI monitoring" : "Enable automation"}
               </Button>
               {action === "schedule" && failure}
             </div>
           </fieldset>
-          <div className="flex flex-wrap items-center gap-4 border-t pt-5">
-            <div className="grid min-w-0 flex-1 basis-72 gap-1">
-              <h2 className="font-medium">Research only</h2>
-              <p className="text-[13px] text-muted-foreground">
-                This starts one research run when your profile is ready.
-                Provider charges may apply. This does not enable recurring
-                research. No articles will be written or published by this run.
-              </p>
+          {!plan && (
+            <div className="flex flex-wrap items-center gap-4 border-t pt-5">
+              <div className="grid min-w-0 flex-1 basis-72 gap-1">
+                <h2 className="font-medium">Research only</h2>
+                <p className="text-[13px] text-muted-foreground">
+                  This starts one research run when your profile is ready.
+                  Provider charges may apply. This does not enable recurring
+                  research. No articles will be written or published by this
+                  run.
+                </p>
+              </div>
+              <Button
+                variant="outline"
+                size="lg"
+                className="w-full sm:w-auto"
+                disabled={pending || !site.canActivate}
+                onClick={() => activate(false)}
+              >
+                {pending && action === "research" && (
+                  <LoaderCircle className="motion-safe:animate-spin" />
+                )}
+                Run research once
+              </Button>
+              {action === "research" && failure}
             </div>
-            <Button
-              variant="outline"
-              size="lg"
-              className="w-full sm:w-auto"
-              disabled={pending || !site.canActivate}
-              onClick={() => activate(false)}
-            >
-              {pending && action === "research" && (
-                <LoaderCircle className="motion-safe:animate-spin" />
-              )}
-              Run research once
-            </Button>
-            {action === "research" && failure}
-          </div>
+          )}
         </>
       )}
     </div>

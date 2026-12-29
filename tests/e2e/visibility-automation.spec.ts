@@ -39,10 +39,35 @@ test("59C · one approval starts the recommended channels now and repeats weekly
         .replace("&view=google", "&step=activate");
       await page.goto(setup);
       await page.getByRole("button", { name: "Set up monitoring" }).click();
+      const launch = page.getByRole("dialog");
+      await launch
+        .getByRole("button", { name: "Suggest questions with AI" })
+        .click();
       await expect(page.getByRole("dialog")).toContainText(
         "Find new questions",
       );
-      await page.keyboard.press("Escape");
+      await launch
+        .getByRole("button", { name: "Back to question sets" })
+        .click();
+      await launch.getByRole("button", { name: "Use this set" }).click();
+      await expect(
+        launch.getByRole("button", { name: /Start now/ }),
+      ).toHaveCount(0);
+      await launch.getByRole("button", { name: /Add to launch/ }).click();
+      await expect(launch).toBeHidden();
+      const summary = page.getByRole("region", { name: "AI visibility" });
+      await expect(summary).toContainText("Included at launch");
+      await expect(summary).toContainText("estimated per check");
+      await expect(
+        page.getByRole("button", { name: "Enable SEO and AI monitoring" }),
+      ).toBeDisabled();
+      await page.setViewportSize({ width: 390, height: 844 });
+      await fitsPhone(page);
+      await summary.getByRole("button", { name: "Remove" }).click();
+      await expect(
+        page.getByRole("button", { name: "Enable automation" }),
+      ).toBeVisible();
+      await page.setViewportSize({ width: 1280, height: 900 });
       expect(changes).toEqual([]);
       await page.goto(site.settings.replace("&view=google", ""));
       await page

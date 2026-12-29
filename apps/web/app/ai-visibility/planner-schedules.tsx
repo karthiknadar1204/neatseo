@@ -10,6 +10,7 @@ import {
   type CheckSettings,
   type QuestionSet,
   type Schedule,
+  type ScheduleInput,
   type SpendQuote,
   type Timing,
 } from "@repo/contracts";
@@ -61,13 +62,18 @@ const days = [
 function reason(code: string) {
   return messages[code] ?? code.replaceAll("_", " ").toLowerCase();
 }
-function cadence(rule: Timing) {
+export function cadence(rule: Timing) {
   if (rule.weekday !== null) return "Every " + days[rule.weekday];
   if (rule.intervalDays && rule.intervalDays > 1)
     return "Every " + rule.intervalDays + " days";
   return "Daily";
 }
 type Common = { path: string; scheduled: boolean; onSaved: () => void };
+export type MonitoringPlan = {
+  input: ScheduleInput;
+  quote: SpendQuote;
+};
+export type PrepareMonitoring = (plan: MonitoringPlan) => void;
 function schedulingAllowed(settings: CheckSettings) {
   return (
     settings.scheduleReady || settings.scheduleBlocked === "MONITORING_REQUIRED"
@@ -90,10 +96,12 @@ export function Recurring({
   quote,
   automated,
   requestKey,
+  prepare,
   done,
 }: Omit<Common, "scheduled"> & {
   settings: CheckSettings;
   automated?: boolean;
+  prepare?: PrepareMonitoring;
   quote: SpendQuote;
   requestKey: string;
   done: () => void;
@@ -157,6 +165,7 @@ export function Recurring({
   const enough = monthlyLimitMicros >= quote.cost.total;
   function save() {
     if (!parsed.success || !enough) return;
+    if (prepare) return prepare({ input: parsed.data, quote });
     run(async (send) => {
       if (grantAccess) {
         await send(path, "PATCH", { scheduled: true });
@@ -174,8 +183,10 @@ export function Recurring({
   if (!schedulingAllowed(current))
     return (
       <p className="rounded-lg border p-3">
-        {current.scheduleBlocked && reason(current.scheduleBlocked)} Choose One
-        time to run a single check.
+        {current.scheduleBlocked && reason(current.scheduleBlocked)}{" "}
+        {prepare
+          ? "You can still start SEO on its own."
+          : "Choose One time to run a single check."}
       </p>
     );
   return (
@@ -224,7 +235,11 @@ export function Recurring({
       </div>
       {rule.success ? (
         <p className="text-xs text-muted-foreground">
-          {automated ? "First check now. Next checks on " : "Next checks · "}
+          {prepare
+            ? "First check at launch. Then "
+            : automated
+              ? "First check now. Next checks on "
+              : "Next checks · "}
           {dates.map((d) => localDate(d, rule.data.timeZone)).join(" and ")}.
           Missed checks are skipped.
         </p>
@@ -273,6 +288,12 @@ export function Recurring({
         </label>
       )}
       {grantAccess && <PermissionNotice />}
+      {prepare && (
+        <p className="text-xs text-muted-foreground">
+          You’ll approve these checks on the activation screen. You can remove
+          them before launch.
+        </p>
+      )}
       {limit && !enough && (
         <p role="alert">
           Allow at least {usd(quote.cost.total)} to cover one check.
@@ -291,13 +312,15 @@ export function Recurring({
         {pending
           ? "Scheduling…"
           : parsed.success && enough
-            ? automated
-              ? "Start now · " +
-                cadence(parsed.data.timing) +
-                " · " +
-                usd(monthlyLimitMicros) +
-                "/month"
-              : "Approve up to " + usd(monthlyLimitMicros) + " per month"
+            ? prepare
+              ? "Add to launch · " + usd(quote.cost.total) + " per check"
+              : automated
+                ? "Start now · " +
+                  cadence(parsed.data.timing) +
+                  " · " +
+                  usd(monthlyLimitMicros) +
+                  "/month"
+                : "Approve up to " + usd(monthlyLimitMicros) + " per month"
             : "Approve schedule"}
       </Button>
     </>

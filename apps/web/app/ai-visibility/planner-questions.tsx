@@ -238,6 +238,7 @@ type Props = {
   path: string;
   initial?: QuestionSet;
   automated?: boolean;
+  monitoringOnly?: boolean;
   candidates?: RivalInput[];
   identityOnly: boolean;
   saved: (set?: QuestionSet) => void;
@@ -319,6 +320,7 @@ function Editor({
   initial,
   identityOnly,
   automated,
+  monitoringOnly,
   candidates,
   saved,
 }: Props & { locales: Locales }) {
@@ -369,7 +371,10 @@ function Editor({
     : !languages.has(code)
       ? "Choose a supported language and check the wording of each question."
       : "";
-  const options = initial ? [track] : (["monitoring", "experiment"] as const);
+  const options =
+    initial || monitoringOnly
+      ? [track]
+      : (["monitoring", "experiment"] as const);
 
   function update(i: number, patch: Partial<VisibilityQuestion>) {
     setProblem("");
@@ -525,20 +530,30 @@ function Editor({
               </section>
             )}
             <section className="grid gap-2">
-              <div className="grid grid-cols-2 gap-3 sm:grid-cols-[1.1fr_1fr_0.8fr]">
-                <div className="col-span-2 sm:col-span-1">
-                  <Choice
-                    label="Question set"
-                    value={track}
-                    options={options.map((value) => ({
-                      value,
-                      label: trackLabels[value],
-                    }))}
-                    change={(v) =>
-                      setTrack(v === "monitoring" ? "monitoring" : "experiment")
-                    }
-                  />
-                </div>
+              <div
+                className={
+                  monitoringOnly
+                    ? "grid grid-cols-2 gap-3"
+                    : "grid grid-cols-2 gap-3 sm:grid-cols-[1.1fr_1fr_0.8fr]"
+                }
+              >
+                {!monitoringOnly && (
+                  <div className="col-span-2 sm:col-span-1">
+                    <Choice
+                      label="Question set"
+                      value={track}
+                      options={options.map((value) => ({
+                        value,
+                        label: trackLabels[value],
+                      }))}
+                      change={(v) =>
+                        setTrack(
+                          v === "monitoring" ? "monitoring" : "experiment",
+                        )
+                      }
+                    />
+                  </div>
+                )}
                 <Choice
                   label="Market"
                   value={locales.has(market) ? market : null}

@@ -11,6 +11,7 @@ import { useRefresh } from "../dashboard/refresh";
 import { Progress } from "./progress";
 import { Github } from "./github";
 import { Activation } from "./activation";
+import type { MonitoringStatus } from "./monitoring";
 import { checks } from "./checks";
 import { Preferences } from "./preferences";
 import { projectHref } from "../routes";
@@ -20,11 +21,13 @@ export function Setup({
   site,
   step,
   githubResult,
+  monitoring,
   children,
 }: {
   site: SetupState;
   step: SetupStep;
   githubResult?: string;
+  monitoring?: MonitoringStatus;
   children: ReactNode;
 }) {
   const router = useRouter();
@@ -125,6 +128,7 @@ export function Setup({
           {children}
           {step === "activate" && (
             <Activation
+              monitoring={monitoring}
               key={JSON.stringify([
                 site.projectId,
                 site.repository?.repositoryId,
