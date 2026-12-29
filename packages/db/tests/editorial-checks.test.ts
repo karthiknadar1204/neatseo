@@ -1,0 +1,851 @@
+import { expect, test } from "bun:test";
+import type { ArticlePlan, EvidenceSheet } from "@repo/contracts";
+import { pageSource, siteContext } from "../src/article-evidence-sources";
+import { formatArticle } from "../src/article-writer-text";
+import {
+  editorialChecks,
+  editorialSignature,
+  editorialScore,
+  editorialWeights,
+  synchronizeArticle,
+} from "../src/editorial-checks";
+import {
+  editorialNumbers,
+  editorialUnits,
+  verifyNumbers,
+  numberSupported,
+} from "../src/editorial-check-numbers";
+import type { EditorialContext } from "../src/editorial-context";
+import { removeUnresolved } from "../src/editorial-judge-repair";
+import { inventory, url } from "./inventory-fixture";
+
+test("editorial scoring counts each check once at its highest severity", () => {
+  const warning = {
+    code: "keyword_h2",
+    severity: "warning",
+    message: "Missing topic",
+  } as const;
+  const block = { ...warning, severity: "block" } as const;
+  const clear = editorialWeights([]);
+  expect(clear).toMatchObject({ checks: 0, lost: 0, score: 100 });
+  const repeated = editorialWeights([
+    warning,
+    { ...warning, message: "Another section" },
+  ]);
+  expect(repeated).toMatchObject({ checks: 1, lost: 1, total: clear.total });
+  const issues = [warning, block, { ...warning, code: "new_observation" }];
+  const result = editorialWeights(issues);
+  expect(result).toEqual(editorialWeights([...issues].reverse()));
+  expect(result).toMatchObject({ checks: 2, lost: 4, total: clear.total + 3 });
+  expect(editorialScore(issues)).toBe(Math.round(100 * (1 - 4 / result.total)));
+});
+
+const keyword = "lesson length";
+const title = "Lesson length for adults studying after work";
+const introduction =
+  "Choose a lesson length that fits your schedule and concentration after work.";
+const practice =
+  "Listen to the pronunciation of a single phrase before trying it at conversational speed. Record yourself and compare your consonant sounds to the example from your teacher.";
+const sourceText =
+  "Learners can practice speaking by repeating a short expression from the lesson and comparing their own recording against a sample spoken slowly by a teacher.";
+function context(): EditorialContext {
+  const input: EditorialContext["input"] = {
+    runId: "language",
+    keyword,
+    intent: "informational",
+    profile: {
+      name: "School",
+      domain: new URL(url).hostname,
+      url,
+      about: "Speaking classes.",
+      details: "",
+      categories: [],
+      tags: [],
+      market: "US",
+      language: "en",
+      blockedTopics: [],
+    },
+    history: {
+      pages: [],
+      topics: [],
+      approved: [],
+      tracked: [],
+      rejected: [],
+      search: [],
+    },
+    pages: inventory().pages,
+    market: { country: "US", language: "en" },
+    now: "2026-12-01T00:00:00Z",
+    requireSources: true,
+    minFacts: 1,
+    target: null,
+    instructions: "",
+    style: "",
+    tone: "",
+    ownerFacts: [],
+    internalLinks: true,
+    colors: [],
+    prior: [],
+    crossSite: [],
+    disabledBlocks: [],
+    disabledArchetypes: [],
+    latinSlugs: false,
+    cachedSheet: null,
+  };
+  const sources = ["school", "college"].map((host, i) =>
+    pageSource(
+      {
+        url: "https://" + host + ".edu/costs",
+        title: host,
+        publishedAt: null,
+        text: i ? "Evening classes" : sourceText,
+        wordCount: 25,
+        headings: [],
+      },
+      "en",
+      i + 1,
+    ),
+  );
+  const evidence: EvidenceSheet = {
+    keyword,
+    intent: input.intent,
+    grounding: "serp",
+    sources,
+    facts: sources.map((s, i) => ({
+      id: "f" + (i + 1),
+      url: s.url,
+      claim: "Tuition",
+      quote: i ? "Evening class costs 40 USD" : "Day class costs $20.",
+      support: 1,
+      kind: "price",
+      date: null,
+    })),
+    site: siteContext(input),
+    coverage: [],
+    medianWords: 900,
+    peopleAlsoAsk: [],
+    relatedSearches: [],
+    organic: [],
+    unread: [],
+    retrievedAt: input.now,
+  };
+  const plan: ArticlePlan = {
+    mode: "new",
+    targetUrl: null,
+    archetype: "tutorial",
+    angle: "Study after work",
+    intent: [],
+    title,
+    slug: "lesson-length",
+    reader: "Adults",
+    description:
+      "Compare what you can learn during brief evening lessons, then build a practice schedule around work, commuting and childcare.",
+    introduction,
+    gain: { type: "example", backedBy: ["f1"], where: "Class length" },
+    targetWords: 900,
+    sections: ["Class length", "Lesson schedule", "Study practice"].map(
+      (heading) => ({
+        heading,
+        outcome: "Plan lessons",
+        format: "text",
+        factIds: ["f1"],
+      }),
+    ),
+    faq: [],
+    layout: { summary: false, table: false, faq: false },
+    reviews: [],
+  };
+  const article = [
+    introduction,
+    "The day class costs $20 [f1].",
+    ...plan.sections.map(
+      (s) => "## " + s.heading + "\n\n" + (practice + "\n\n").repeat(9),
+    ),
+  ].join("\n\n");
+  const draft = {
+    ...formatArticle(article, input, evidence, plan),
+    cover: null,
+    figures: [],
+  };
+  return {
+    draft,
+    plan,
+    evidence,
+    input,
+    corpus: [],
+    key: "first",
+    cacheKey: "profile",
+    round: 0,
+  };
+}
+test("a draft missing external citations reaches repair but cannot pass until the evidence is linked", () => {
+  const ctx = context();
+  const prose = "## Class length\n\n" + practice;
+  const draft = formatArticle(prose, ctx.input, ctx.evidence, ctx.plan);
+  expect(draft.warnings).toContain(
+    "The draft needs a supported external citation before approval.",
+  );
+  ctx.draft = { ...ctx.draft, ...draft };
+  expect(codes(ctx)).toContain("sources_present");
+  ctx.draft.markdown +=
+    "\n\nThe day class costs $20 [school](https://school.edu/costs).";
+  expect(codes(ctx)).not.toContain("sources_present");
+});
+
+function codes(ctx: EditorialContext) {
+  return editorialChecks(ctx)
+    .issues.filter((i) => i.severity === "block")
+    .map((i) => i.code);
+}
+test("the actual writer's submission passes structure, numeric and link preflight", () => {
+  const ctx = context();
+  expect(codes(ctx)).toEqual([]);
+  const checked = editorialChecks(ctx);
+  expect(
+    checked.issues.some(
+      (i) => i.code === "keyword_h2" && i.severity === "warning",
+    ),
+  ).toBe(true);
+  expect(editorialScore([])).toBe(100);
+  expect(editorialScore([...checked.issues, ...checked.issues])).toBe(
+    checked.score,
+  );
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    introduction,
+    practice.repeat(5) + " " + introduction,
+  );
+  expect(codes(ctx)).toContain("keyword_intro");
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    practice,
+    (" " + keyword).repeat(25),
+  );
+  expect(codes(ctx)).toContain("keyword_stuffing");
+});
+test("repaired URL labels use the verified citation host before repeat, figure and FAQ checks", () => {
+  const ctx = context();
+  const source = "https://www.school.edu/lesson-length/7521?view=notes";
+  ctx.evidence.sources[0]!.url = source;
+  ctx.evidence.facts[0]!.url = source;
+  const raw = "[" + source + "](" + source + ")";
+  const compact = "[school.edu](" + source + ")";
+  const question = "How can I plan a day class?";
+  const answer =
+    "The day class costs $20 and includes a group session " + raw + ".";
+  ctx.draft.faqHeading = "Questions";
+  ctx.draft.faq = [{ question, answer }];
+  ctx.draft.markdown = [
+    ctx.draft.markdown.replace("[school.edu](https://school.edu/costs)", raw),
+    ("Class schedule " + raw + ". ").repeat(28),
+    "## Questions",
+    "**" + question + "**",
+    answer,
+  ].join("\n\n");
+  const expected = ctx.draft.markdown.replaceAll(raw, compact);
+  const synced = synchronizeArticle(ctx);
+  expect(synced.markdown).toBe(expected);
+  expect(synced.faq[0]?.answer).toBe(answer.replace(raw, compact));
+  expect(synced.citations.find((c) => c.section === question)).toMatchObject({
+    url: source,
+    factIds: ["f1"],
+  });
+  expect(synchronizeArticle({ ...ctx, draft: synced })).toEqual(synced);
+  const checked = editorialChecks(ctx);
+  expect(checked.draft.markdown).toBe(expected);
+  expect(checked.draft.faq).toEqual(synced.faq);
+  expect(
+    checked.issues.filter((i) =>
+      ["unsupported_number", "invalid_link", "keyword_stuffing"].includes(
+        i.code,
+      ),
+    ),
+  ).toEqual([]);
+});
+
+test("literal citation cleanup leaves prose labels, headings, examples and unverified links alone", () => {
+  const ctx = context();
+  const source = ctx.evidence.sources[0]!.url;
+  const other = source + "?different";
+  const raw = "[" + source + "](" + source + ")";
+  const authored = [
+    "## " + raw,
+    "[See tuition](" + source + ")",
+    "[" + other + "](" + source + ")",
+    "[" + other + "](" + other + ")",
+    "`" + raw + "`",
+    "~~~",
+    raw,
+    "~~~",
+    "[javascript:alert](javascript:alert)",
+  ].join("\n");
+  ctx.draft.markdown = authored;
+  expect(synchronizeArticle(ctx).markdown).toBe(authored);
+  expect(codes(ctx)).toContain("invalid_link");
+});
+
+test("a repaired URL label can be reattributed to the sole supporting source", () => {
+  const ctx = context();
+  const url = ctx.evidence.sources[0]!.url;
+  ctx.draft.markdown = ctx.draft.markdown
+    .replace("day class costs $20", "evening class costs $40")
+    .replace("[school.edu]", "[" + url + "]");
+  const checked = editorialChecks(ctx);
+  expect(checked.draft.markdown).toContain(
+    "[college.edu](https://college.edu/costs)",
+  );
+  expect(checked.issues.some((i) => i.code === "unsupported_number")).toBe(
+    false,
+  );
+});
+
+test("localized digits, suffixes, units, currency and versions retain their meaning", () => {
+  expect(
+    editorialNumbers("٢٠٠٬٠٠٠. €١.٥k. २ million. 18% v2.1.3 1999", "en"),
+  ).toEqual(["200000", "€1500", "2000000", "18%", "2.1.3"]);
+  expect(numberSupported("$29", "29 pages")).toBe(false);
+  expect(numberSupported("$29", "USD 29.00 for admission")).toBe(true);
+  expect(numberSupported("5%", "5 per cent")).toBe(true);
+  expect(numberSupported("2000000000", "٢ million")).toBe(false);
+  expect(numberSupported("150", "1500 applications")).toBe(false);
+  expect(editorialNumbers("料金は3円です", "ja")).toEqual(["¥3"]);
+  expect(editorialNumbers("`250` H264 2026-11-16 &#123; [f99]", "en")).toEqual(
+    [],
+  );
+});
+test("number preflight fixes a uniquely misattributed source while preserving adjacent sentences", () => {
+  const ctx = context();
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    "day class costs $20",
+    "evening class costs $40",
+  );
+  const fixed = editorialChecks(ctx);
+  expect(fixed.fixes[0]).toContain("college.edu");
+  expect(fixed.draft.citations.some((c) => c.factIds.includes("f2"))).toBe(
+    true,
+  );
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    "evening class costs $40",
+    "day class costs $450",
+  );
+  const issue = editorialChecks(ctx).issues.find(
+    (i) => i.code === "unsupported_number",
+  );
+  expect(issue?.passage).toContain("$450");
+  expect(issue?.factIds).toEqual([]);
+  const text =
+    "## Intro\n\nThis is an example. This costs $27.\n\n| One | $8 |\n\n~~~\n$300\n~~~";
+  const units = editorialUnits(text, "en");
+  expect(units.map((u) => u.raw)).toEqual([
+    "## Intro",
+    "This is an example.",
+    "This costs $27.",
+    "| One | $8 |",
+  ]);
+  expect(
+    units.every((u) => text.slice(u.start, u.start + u.raw.length) === u.raw),
+  ).toBe(true);
+});
+test("table numbers are verified against their own cell and a wrong marker is fixed in place", () => {
+  const ctx = context();
+  const school = "([school.edu](https://school.edu/costs))";
+  const college = "([college.edu](https://college.edu/costs))";
+  const markdown = [
+    "| Class | Day | Evening |",
+    "|---|---|---|",
+    "| Course | $20 " + college + " | $40 " + school + " |",
+    "| Other | $20 " + school + " | $450 " + college + " |",
+  ].join("\n");
+  ctx.draft.markdown = markdown;
+  const issues: Parameters<typeof verifyNumbers>[1] = [];
+  const fixes: string[] = [];
+  const fixed = verifyNumbers(ctx, issues, fixes);
+  expect(fixed).toEqual(
+    markdown
+      .replace("$20 " + college, "$20 " + school)
+      .replace("$40 " + school, "$40 " + college),
+  );
+  expect(fixes).toHaveLength(2);
+  expect(issues).toHaveLength(1);
+  expect(issues[0]).toMatchObject({
+    code: "unsupported_number",
+    severity: "block",
+    passage: "$450 " + college,
+  });
+  expect(issues[0]?.message).toContain("Evening");
+  expect(issues[0]?.message).toContain("Other");
+  ctx.draft = removeUnresolved(
+    { ...ctx.draft, markdown: fixed },
+    issues,
+    "en",
+  ).draft;
+  expect(ctx.draft.markdown).toEqual(fixed.split("\n").slice(0, 3).join("\n"));
+  const remaining: Parameters<typeof verifyNumbers>[1] = [];
+  expect(verifyNumbers(ctx, remaining, [])).toBe(ctx.draft.markdown);
+  expect(remaining).toEqual([]);
+});
+test("copying a style example blocks its section even when the example is absent from factual sources", () => {
+  const ctx = context();
+  ctx.input.writing = {
+    skills: [],
+    examples: [
+      { url: url + "practice", title: "Pronunciation", text: practice },
+    ],
+  };
+  expect(
+    editorialChecks(ctx).issues.find((i) => i.code === "style_overlap"),
+  ).toMatchObject({
+    severity: "block",
+    passage: "## Class length",
+  });
+  ctx.draft.markdown = ctx.draft.markdown.replaceAll(
+    practice,
+    "Try a single vowel first. Compare the recording to your tutor's example.",
+  );
+  expect(codes(ctx)).not.toContain("style_overlap");
+});
+test("quoted passages are exempt from source overlap, unattributed copies point to their actual section", () => {
+  const ctx = context();
+  ctx.draft.markdown = ctx.draft.markdown.replace(practice, `“${sourceText}”`);
+  expect(codes(ctx)).not.toContain("source_overlap");
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    `“${sourceText}”`,
+    sourceText,
+  );
+  expect(
+    editorialChecks(ctx).issues.find((i) => i.code === "source_overlap")
+      ?.passage,
+  ).toBe("## Class length");
+});
+test("local reuse is identified by title and cross-project reports never expose another title or excerpt", () => {
+  const ctx = context();
+  const other = {
+    title: "Private article",
+    markdown: ctx.draft.markdown,
+    keyword,
+    slug: "other",
+  };
+  ctx.corpus = Array.from({ length: 19 }, (_, index) => ({
+    title: "Article " + index,
+    keyword: "unrelated",
+    slug: "article-" + index,
+    markdown: "A distinct subject.",
+  }));
+  ctx.corpus.push(other);
+  const here = editorialChecks(ctx);
+  expect(
+    here.issues.find((i) => i.code === "opening_overlap")?.message,
+  ).toContain(other.title);
+  ctx.corpus.unshift({
+    title: "Newest",
+    keyword: "separate",
+    slug: "newest",
+    markdown: "Another topic.",
+  });
+  expect(codes(ctx)).not.toContain("opening_overlap");
+  ctx.corpus = [];
+  const signature = editorialSignature(
+    { ...ctx.plan, title: other.title },
+    ctx.draft,
+    keyword,
+  );
+  expect(JSON.stringify(signature)).not.toContain("lesson");
+  ctx.input.crossSite = [signature];
+  const away = editorialChecks(ctx);
+  expect(away.issues.map((i) => i.code)).toEqual(
+    expect.arrayContaining([
+      "opening_overlap",
+      "heading_overlap",
+      "phrase_overlap",
+    ]),
+  );
+  expect(JSON.stringify(away.issues)).not.toContain(other.title);
+  expect(JSON.stringify(away.issues)).not.toContain(introduction.slice(0, 36));
+});
+test("shared phrases require at least half the corpus and four distinct runs", () => {
+  const ctx = context();
+  const phrases = [
+    "turn left near that entrance",
+    "select another short example before",
+    "add further examples as needed",
+    "use plain words where possible",
+  ];
+  ctx.draft.markdown += "\n\n" + phrases.join(" here ");
+  ctx.corpus = Array.from({ length: 8 }, (_, i) => ({
+    keyword,
+    title: "Study " + i,
+    slug: String(i),
+    markdown: i < 4 ? phrases.join(" there ") : "Unrelated text",
+  }));
+  expect(codes(ctx)).toContain("phrase_overlap");
+  ctx.draft.markdown = ctx.draft.markdown.replace(phrases[3]!, "");
+  expect(codes(ctx)).not.toContain("phrase_overlap");
+});
+test("missing related links receive a fallback only after repair and the best available anchor is linked once", () => {
+  const ctx = context();
+  const page = {
+    n: 1,
+    url: url + "guides/speaking",
+    title: "Consonant sounds",
+    snippet: "Spoken exercises",
+    why: "Related",
+    says: [],
+  };
+  ctx.evidence.site.pages = [page];
+  const linked = editorialChecks(ctx);
+  expect(linked.draft.markdown.split("](" + page.url + ")").length).toBe(2);
+  expect(linked.draft.markdown).toContain("[consonant sounds]");
+  expect(synchronizeArticle({ ...ctx, draft: linked.draft })).toEqual(
+    linked.draft,
+  );
+  page.title = "Speech exercises";
+  expect(codes(ctx)).toContain("internal_link");
+  ctx.round = 2;
+  expect(editorialChecks(ctx).draft.markdown).toContain(
+    "[Speech exercises](" + page.url + ")",
+  );
+  page.url = url + "blog";
+  expect(codes(ctx)).not.toContain("internal_link");
+});
+test("an exact article title outranks the same heading on a listing, including after an explicit citation", () => {
+  const ctx = context();
+  const listing = {
+    ...ctx.input.pages[0]!,
+    title: "Practice library",
+    url: url + "library/lessons",
+    headings: ["Consonant sounds", "single phrase"],
+  };
+  const article = {
+    ...listing,
+    title: "  CONSONANT   Sounds ",
+    url: url + "lessons/consonants",
+    headings: [],
+  };
+  for (const pages of [
+    [listing, article],
+    [article, listing],
+  ]) {
+    ctx.input.pages = pages;
+    const first = editorialChecks(ctx).draft;
+    expect(first.markdown).toContain("[consonant sounds](" + article.url + ")");
+    expect(first.markdown).toContain("[single phrase](" + listing.url + ")");
+    expect(editorialChecks({ ...ctx, draft: first }).draft).toEqual(first);
+  }
+  ctx.input.pages = [{ ...listing, headings: ["Consonant sounds"] }, article];
+  const citation = "[Exercises](" + article.url + ")";
+  ctx.draft.markdown += "\n\n" + citation;
+  const linked = editorialChecks(ctx).draft;
+  expect(linked.markdown).toContain(citation);
+  expect(linked.markdown).not.toContain(listing.url);
+  expect(linked.markdown.split(article.url)).toHaveLength(2);
+});
+
+test("matching a page title preserves whitespace and never spans inline code or an existing link", () => {
+  const ctx = context();
+  const page = {
+    ...ctx.input.pages[0]!,
+    title: "Lesson plans",
+    url: url + "classes/plans",
+    headings: [],
+  };
+  ctx.input.pages = [page];
+  const untouched = "Lesson `A` plans. Lesson [sample](" + url + ") plans.";
+  ctx.draft.markdown += "\n\n" + untouched + " LeSsOn   Plans.";
+  const linked = editorialChecks(ctx).draft;
+  expect(linked.markdown).toContain(untouched);
+  expect(linked.markdown).toContain("[LeSsOn   Plans](" + page.url + ")");
+});
+
+test("39 · unavailable website pages never return as automatic links on a subsequent revision", () => {
+  const ctx = context();
+  const page = {
+    n: 1,
+    url: url + "guides/pronunciation",
+    title: "Consonant sounds",
+    snippet: "Exercises",
+    why: "Related",
+    says: [],
+  };
+  ctx.evidence.site.pages = [page];
+  ctx.input.pages.push({
+    ...inventory().home!,
+    url: page.url,
+    title: page.title,
+  });
+  ctx.evidence.unread.push({
+    url: page.url,
+    reason: "blocked-status",
+    why: "HTTP 404",
+  });
+  for (const pass of [0, 2]) {
+    ctx.round = pass;
+    const result = editorialChecks(ctx);
+    expect(result.draft.markdown).not.toContain(page.url);
+    expect(result.issues.some((i) => i.code === "internal_link")).toBeFalse();
+  }
+  ctx.evidence.unread = [
+    { url: page.url, reason: "timeout", why: "Timed out" },
+  ];
+  expect(editorialChecks(ctx).draft.markdown).toContain(page.url);
+});
+test("distinguish product descriptions from model disclaimers in prose and search metadata", () => {
+  for (const sentence of [
+    "The app describes itself as an AI tutor for conversation practice.",
+    "A speech recognizer can also work as a language model for transcription.",
+    "As an AI assistant, the tool can replay a recorded lesson.",
+    "I work as an AI engineer.",
+  ]) {
+    const ctx = context();
+    ctx.draft.markdown += "\n\n" + sentence;
+    ctx.plan.description = sentence;
+    expect(codes(ctx)).not.toContain("placeholder");
+  }
+  for (const sentence of [
+    "As an AI, I have no personal experience.",
+    "As an AI language model trained on text, my knowledge is limited.",
+    "As a language model I do not have opinions.",
+    "As an AI language model I have no internet connection.",
+    "I work as an AI assistant.",
+    "I cannot check this source.",
+    "Here is the revised draft.",
+  ]) {
+    const ctx = context();
+    ctx.draft.markdown += "\n\n" + sentence;
+    expect(codes(ctx)).toContain("placeholder");
+    const meta = context();
+    meta.plan.description = sentence;
+    expect(codes(meta)).toContain("placeholder");
+  }
+});
+test("reject unsafe prose, placeholders, prohibited topics, invalid layout and duplicate metadata without matching code", () => {
+  const ctx = context();
+  ctx.draft.markdown +=
+    "\n\n```html\n<script>danger</script>\n```\n\n**Useful words**";
+  expect(codes(ctx)).toEqual([]);
+  ctx.draft.markdown +=
+    "\n\n**open\n\n[missing](javascript:foo) [f99] lorem ipsum\n\nIn this article we delve into prohibited matters.";
+  ctx.input.profile.blockedTopics = ["prohibited matters"];
+  ctx.input.ownerFacts = ["Every student receives monthly tuition rebates"];
+  ctx.plan.archetype = "reference";
+  ctx.plan.layout = { summary: true, table: true, faq: true };
+  ctx.input.prior = [{ title, slug: ctx.plan.slug, headings: [] }];
+  expect(codes(ctx)).toEqual(
+    expect.arrayContaining([
+      "unsafe_markup",
+      "invalid_link",
+      "placeholder",
+      "generated_phrase",
+      "prohibited_claim",
+      "owner_evidence",
+      "layout_summary",
+      "layout_table",
+      "duplicate_title",
+      "duplicate_slug",
+    ]),
+  );
+});
+test("canonical page links allow only known aliases and internal paths, excluding code and third-party URLs", () => {
+  const ctx = context();
+  const page = url + "resources/classes";
+  ctx.evidence.site.pages.push({
+    n: 1,
+    title: "Schools",
+    url: page,
+    snippet: "Class details",
+    why: "Schools",
+    says: [],
+  });
+  ctx.draft.markdown +=
+    "\n\n[school](https://www.studio.example.org) [sessions](/resources/classes/?from=study#days) `[inline](/resources/classes)` [external](https://www.school.edu/costs)";
+  const result = editorialChecks(ctx);
+  expect(result.draft.markdown).toContain(
+    "[school](" + url + ") [sessions](" + page + ")",
+  );
+  expect(result.draft.markdown).toContain("`[inline](/resources/classes)`");
+  expect(result.draft.markdown).toContain(
+    "[external](https://www.school.edu/costs)",
+  );
+  expect(
+    result.issues
+      .filter((i) => i.code === "invalid_link")
+      .map((i) => i.passage),
+  ).toEqual(["[external](https://www.school.edu/costs)"]);
+});
+test("link placement never grows after replay or inserts into a heading, code or existing anchor", () => {
+  const ctx = context();
+  const labels = [
+    "our evening",
+    "the example",
+    "your teacher",
+    "spoken lesson",
+    "a sample phrase",
+    "study practice",
+    "their tutor",
+  ];
+  const more = labels.join(". ");
+  ctx.input.pages = labels.map((title, n) => ({
+    ...inventory().pages[0]!,
+    title,
+    url: url + "classes/" + n,
+  }));
+  ctx.draft.markdown +=
+    "\n\n[Other information](" + url + "classes/6)\n\n" + more;
+  const first = editorialChecks(ctx).draft;
+  expect(
+    first.citations.filter(
+      (c) => c.insertedAnchor && c.url.startsWith(url + "classes/"),
+    ),
+  ).toHaveLength(5);
+  expect(
+    first.citations.filter((c) => c.url.startsWith(url + "classes/")),
+  ).toHaveLength(6);
+  expect(first.markdown).toContain("## Study practice\n");
+  expect(editorialChecks({ ...ctx, draft: first }).draft).toEqual(first);
+});
+test("table in a tutorial body is allowed after a heading, comparison pages need one before the first section", () => {
+  const ctx = context();
+  ctx.plan.layout.table = true;
+  ctx.draft.markdown += "\n\n| Choice | Cost |\n| --- | --- |\n| Day | $20 |";
+  expect(codes(ctx)).not.toContain("layout_table");
+  ctx.plan.archetype = "comparison";
+  expect(codes(ctx)).toContain("layout_table");
+  ctx.input.disabledBlocks = ["comparison_table"];
+  expect(codes(ctx)).not.toContain("layout_table");
+  expect(codes(ctx)).toContain("disabled_block");
+});
+
+test("39 · restored references keep their original anchor and remain subject to live checks without becoming new facts", () => {
+  const ctx = context();
+  const original = ctx.input.pages[0]!;
+  const handbook = "https://schoolbooks.org/published/guide";
+  original.articleLinks = [{ url: handbook, text: "Lesson handbook" }];
+  ctx.input.target = original.url;
+  expect(editorialChecks(ctx).draft.markdown).not.toContain(handbook);
+  ctx.input.improvement = {
+    id: "a",
+    kind: "refresh",
+    url: original.url,
+    title,
+    keyword,
+    reason: "Review",
+    blocked: null,
+    evidence: [],
+    links: [],
+    related: [],
+    fingerprint: original.fingerprint,
+  };
+  const first = editorialChecks(ctx);
+  expect(first.draft.markdown).toContain("[Lesson handbook](" + handbook + ")");
+  expect(first.draft.citations.find((c) => c.url === handbook)).toMatchObject({
+    internal: false,
+    factIds: [],
+  });
+  expect(editorialChecks({ ...ctx, draft: first.draft }).draft.markdown).toBe(
+    first.draft.markdown,
+  );
+  original.articleLinks[0]!.text = "150 weekly lessons";
+  const restored = editorialChecks(ctx);
+  expect(restored.draft.markdown).toContain("[guide](" + handbook + ")");
+  expect(restored.draft.markdown).not.toContain("150 weekly lessons");
+  ctx.evidence.unread.push({
+    url: handbook,
+    reason: "blocked-status",
+    why: "HTTP 410",
+  });
+  expect(editorialChecks(ctx).draft.markdown).not.toContain(handbook);
+});
+
+test("39 · a revision cannot discard published section destinations before approval", () => {
+  const ctx = context();
+  const page = ctx.input.pages[0]!;
+  ctx.input.target = page.url;
+  const titles = Array.from(
+    ctx.draft.markdown.matchAll(/^## (.+)$/gm),
+    (m) => m[1]!,
+  );
+  page.linkedSections = [...titles, "Conversation practice"];
+  expect(codes(ctx)).toContain("heading_hierarchy");
+  page.linkedSections = titles;
+  expect(codes(ctx)).not.toContain("heading_hierarchy");
+});
+
+test("adjacent counters in source text retain scales, units and exact bounds", () => {
+  const source = "Lessons142KQuizzes32.6KAuthors4.2K";
+  expect(numberSupported("142000", source)).toBe(true);
+  expect(numberSupported("32.6K", source)).toBe(true);
+  expect(numberSupported("4200", source)).toBe(true);
+  for (const other of ["142", "42", "$142000", "142000%", "32000"])
+    expect(numberSupported(other, source)).toBe(false);
+  expect(numberSupported("264", "H264")).toBe(false);
+  const ctx = context();
+  ctx.evidence.facts[0]!.quote = source;
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    "day class costs $20",
+    "school offers 142K lessons",
+  );
+  expect(editorialChecks(ctx).issues.map((i) => i.code)).not.toContain(
+    "unsupported_number",
+  );
+});
+
+test("article verification removes repeated tables across sections and preserves distinct rows and code", () => {
+  const ctx = context();
+  const table =
+    "| Course | Language |\n| :--- | ---: |\n| Speaking | English |";
+  const copy = "Course | Language\n---|---\nSpeaking|English";
+  const distinct = table.replace("Speaking", "Reading");
+  const fenced = "~~~\n" + table + "\n~~~";
+  ctx.draft.markdown =
+    ctx.draft.markdown.replace(introduction, introduction + "\n\n" + table) +
+    "\n\n" +
+    [copy, distinct, fenced, "After the examples."].join("\n\n");
+  const result = editorialChecks(ctx);
+  expect(result.draft.markdown).not.toContain(copy);
+  expect(result.draft.markdown).toContain(table);
+  expect(result.draft.markdown).toContain(distinct);
+  expect(result.draft.markdown).toContain(fenced);
+  expect(result.draft.markdown).toContain("After the examples.");
+  expect(
+    result.fixes.some((f) => f.includes("duplicate comparison table")),
+  ).toBe(true);
+  expect(
+    editorialChecks({ ...ctx, draft: result.draft }).draft.markdown,
+  ).toEqual(result.draft.markdown);
+});
+
+test("edited drafts keep only figures supported by the final section list and visible quantities", () => {
+  const ctx = context();
+  ctx.draft.figures = [
+    {
+      kind: "chart",
+      caption: "Day tuition",
+      alt: "Cost of a daytime lesson",
+      factIds: ["f1"],
+      heading: "Class length",
+      hue: "#553388",
+      svg: '<svg><text x="20">$20</text></svg>',
+    },
+  ];
+  expect(synchronizeArticle(ctx).figures).toEqual(ctx.draft.figures);
+  const old = ctx.draft.markdown;
+  ctx.draft.markdown = old.replace("Class length", "Duration");
+  expect(synchronizeArticle(ctx).figures[0]?.heading).toBe("Duration");
+  ctx.draft.markdown = old.replace("## Class length", "");
+  expect(synchronizeArticle(ctx).figures).toEqual([]);
+  ctx.draft.markdown = old.replace("$20", "$200") + "\n\n```\n$20\n```";
+  expect(synchronizeArticle(ctx).figures).toEqual([]);
+  expect(editorialChecks(ctx).draft.figures).toEqual([]);
+});
+
+test("a descriptive citation to the wrong pricing page is corrected before numerical review", () => {
+  const ctx = context();
+  ctx.draft.markdown = ctx.draft.markdown
+    .replace("day class costs $20", "evening class costs $40")
+    .replace("[school.edu]", "[daytime tuition]");
+  const checked = editorialChecks(ctx);
+  expect(checked.draft.markdown).toContain(
+    "[college.edu](https://college.edu/costs)",
+  );
+  expect(checked.draft.markdown).not.toContain("[daytime tuition]");
+  expect(
+    checked.draft.citations.some((c) => c.factIds.includes("f2")),
+  ).toBeTrue();
+});
