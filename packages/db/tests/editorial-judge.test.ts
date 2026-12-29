@@ -131,6 +131,40 @@ test("a project can exclude its own phrases without matching code, links or unre
   expect(introducedTerms("", "sin coste", plan)).toEqual([]);
 });
 
+test("repairs keep existing sections out of the introduction and neighboring sections", () => {
+  const article = {
+    ...ctx,
+    plan: {
+      ...plan,
+      sections: [
+        { heading: "Check", outcome: "Verify", format: "list", factIds: [] },
+      ],
+    },
+  };
+  const targets = repairTargets(article, [
+    { code: "word_count", severity: "block", message: "Expand" },
+  ]);
+  const response = [
+    "@@section_0",
+    "Choose the size.",
+    "### Extra heading",
+    "Unplanned content.",
+    "@@section_1",
+    "### CHECK",
+    "Duplicate checklist.",
+    "@@section_2",
+    "### Access",
+    "Check the user count.",
+  ].join("\n");
+  const result = applyRepair(article, targets, response);
+  expect(result.draft.markdown).toEqual(
+    draft.markdown.replace(
+      "Keep this intact.",
+      "### Access\nCheck the user count.",
+    ),
+  );
+});
+
 test("length repairs leave checklists alone and factual fixes keep the requested list shape", () => {
   const brief = {
     ...plan,
