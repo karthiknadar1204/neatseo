@@ -202,6 +202,7 @@ export type ArticleDetail = ArticleSummary & {
   } | null;
   timeZone: string;
   focus?: {
+    visibility?: import("./ai-visibility").VisibilityInsight[];
     intent: string | null;
     topic: string | null;
     rationale: string | null;

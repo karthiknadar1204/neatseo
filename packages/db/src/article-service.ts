@@ -421,7 +421,7 @@ export function articleService(
           focus: sql<NonNullable<ArticleDetail["focus"]>>`jsonb_build_object(
             'intent',${runs.input}->>'intent','topic',${runs.input}#>>'{selection,suggestedTitle}',
             'rationale',${runs.input}#>>'{selection,rationale}', 'country',${runs.input}#>>'{market,country}',
-            'language',${runs.input}#>>'{market,language}')`,
+            'language',${runs.input}#>>'{market,language}') || jsonb_strip_nulls(jsonb_build_object('visibility',${runs.input}->'visibility'))`,
           improvement: sql<
             ArticleDetail["improvement"]
           >`${runs.input}->'improvement'`,

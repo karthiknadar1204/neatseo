@@ -1,14 +1,12 @@
 import { and, eq, isNull, sql } from "drizzle-orm";
 import type { CurrentUser, EvidenceRead } from "@repo/contracts";
-import { visibilityObservations } from "./ai-visibility";
+import { recentReviews } from "./visibility-observations";
 import { analysisVersions as versions } from "./analysis-schema";
-import { citationPairs } from "./citation-pairs";
 import {
   conflict,
   pairVersion,
   sameSources,
   readReviews,
-  reviewFor,
   saveReview,
   type Review,
 } from "./citation-store";
@@ -35,17 +33,7 @@ export async function citationProjects(
     )
   ).rows;
 }
-export async function recentReviews(tx: Tx, scope: ProviderScope, site: Site) {
-  const { all, samples } = await visibilityObservations(
-    tx,
-    scope,
-    site.timeZone || "UTC",
-    { days: "90" },
-  );
-  return citationPairs(all, samples).map((pair) =>
-    reviewFor(scope, site.url, pair),
-  );
-}
+export { recentReviews };
 export async function analysisGrant(
   tx: Tx,
   scope: ProviderScope,

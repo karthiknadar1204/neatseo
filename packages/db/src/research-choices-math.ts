@@ -1,5 +1,9 @@
 import { day } from "./keyword-rules";
-import type { BusinessPriority, PageFormat } from "@repo/contracts";
+import type {
+  BusinessPriority,
+  PageFormat,
+  VisibilityInsight,
+} from "@repo/contracts";
 
 export type Candidate = {
   keyword: string;
@@ -21,6 +25,7 @@ export type JudgedCandidate = {
 };
 
 export type TopicPolicy = {
+  visibility?: VisibilityInsight[];
   blockedTopics: string[];
   takenKeywords: Set<string>;
   existingTexts: string[];
@@ -75,6 +80,67 @@ export function covered(query: Set<string>, existing: Set<string>) {
     (query.size >= 3 && query.size === count) ||
     (count > 0 && count / (query.size + existing.size - count) >= 0.6)
   );
+}
+
+export const stopWords = new Set(
+  "a an the and or but of in on at to for with by from as is are was were be been being it its this that these those you your we our they their he she his her them i my me us not no do does did can could will would should may might must have has had if than then so such up down out about into over under again further just also how what when where why which who whom".split(
+    " ",
+  ),
+);
+
+export function relatedInsights(
+  insights: VisibilityInsight[] | undefined,
+  keyword: string,
+) {
+  if (!insights?.length) return [];
+  const query = new Set(
+    [...topicTerms(keyword)].filter((term) => !stopWords.has(term)),
+  );
+  return insights
+    .flatMap((insight) => {
+      const score = (text: string) => {
+        const subject = topicTerms(text);
+        if (keyword && normalizeKeyword(text) === normalizeKeyword(keyword))
+          return 1;
+        const shared = sharedTerms(query, subject);
+        return shared >= 2 && shared / query.size >= 0.6
+          ? shared / query.size
+          : 0;
+      };
+      const match = Math.max(
+        score(insight.question),
+        insight.omission ? score(insight.omission) : 0,
+      );
+      return match ? [{ insight, match }] : [];
+    })
+    .sort((a, b) => b.match - a.match)
+    .slice(0, 3)
+    .map((r) => r.insight);
+}
+
+export function visibilityContext(insights?: VisibilityInsight[]) {
+  return {
+    ...(insights?.length && {
+      visibility: insights.map(({ question, signals, omission }) => ({
+        question,
+        signals,
+        ...(omission && { omission }),
+      })),
+    }),
+  };
+}
+
+export function visibilityMatch(insights: VisibilityInsight[] | undefined) {
+  const scores = new Map<string, number>();
+  return ({ keyword }: { keyword: string }) => {
+    if (!insights?.length) return 0;
+    if (!scores.has(keyword))
+      scores.set(
+        keyword,
+        Number(relatedInsights(insights, keyword).length > 0),
+      );
+    return scores.get(keyword)!;
+  };
 }
 
 export function matchesBlockedTopic(keyword: string, blocked: string[]) {
@@ -364,10 +430,12 @@ export function filterCandidates(raw: Candidate[], ctx: FilterContext) {
   }
   const focus = (row: Candidate) =>
     Number(priorityMatch(row.keyword, ctx.priority));
+  const match = visibilityMatch(ctx.visibility);
   kept.sort(
     (a, b) =>
       focus(b) - focus(a) ||
       opportunity(b) - opportunity(a) ||
+      match(b) - match(a) ||
       (b.volume ?? 0) - (a.volume ?? 0),
   );
   return { kept, dropped, reasons };
@@ -446,9 +514,11 @@ export function selectRanked<
   const { policy } = limits;
   const focus = (row: T) => Number(supportsGoal(row, policy?.priority));
   const history = policy?.existingTexts.map(topicTerms) ?? [];
-  const ordered = policy?.priority
-    ? [...ranked].sort((a, b) => focus(b) - focus(a))
-    : ranked;
+  const match = visibilityMatch(policy?.visibility);
+  const ordered =
+    policy?.priority || policy?.visibility?.length
+      ? [...ranked].sort((a, b) => focus(b) - focus(a) || match(b) - match(a))
+      : ranked;
   return ordered.map((row) => {
     if (remaining <= 0)
       return {
@@ -482,17 +552,18 @@ export function selectRanked<
     }
     history.push(topicTerms(row.keyword));
     remaining--;
+    const signal = match(row) ? ". Matches a repeated AI citation gap." : "";
     if (visible <= 0)
       return {
         ...row,
         status: "pending" as const,
-        reason: "Reserved for later",
+        reason: "Reserved for later" + signal,
       };
     visible--;
     return {
       ...row,
       status: "approved" as const,
-      reason: "Selected for the visible queue",
+      reason: "Selected for the visible queue" + signal,
     };
   });
 }

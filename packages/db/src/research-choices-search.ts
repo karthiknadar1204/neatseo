@@ -15,6 +15,7 @@ import {
   researchFormat,
   rejectionReason,
   supportsGoal,
+  visibilityMatch,
   type JudgedCandidate,
 } from "./research-choices-math";
 import { judgeCandidates, type ResearchModel } from "./research-choices-model";
@@ -81,6 +82,7 @@ export function searchPlan(
   history: ResearchHistory,
   now: Date,
   stats: SearchStats,
+  visibility?: import("@repo/contracts").VisibilityInsight[],
 ) {
   const { days, rows } = windowDemand(history.search, now);
   const room = Math.max(
@@ -94,6 +96,7 @@ export function searchPlan(
   const batch: SearchDecision[] = [];
   const policy = {
     ...topicPolicy(profile, history),
+    visibility,
     pageTypeRoom: { listLike: 0 },
   };
   const vocabulary = topicWords(profile);
@@ -116,7 +119,9 @@ export function searchPlan(
   }
   const focus = (row: Observation) =>
     Number(priorityMatch(row.keyword, profile.priority));
-  if (profile.priority) rows.sort((a, b) => focus(b) - focus(a));
+  const match = visibilityMatch(visibility);
+  if (profile.priority || visibility?.length)
+    rows.sort((a, b) => focus(b) - focus(a) || match(b) - match(a));
   const decisions = rows.map((row): SearchDecision => {
     const cause = skip(row);
     if (cause)
@@ -149,6 +154,7 @@ export function applySearchJudgments(
     );
   for (const [index, row] of plan.batch.entries())
     row.verdict = votes[index] ?? null;
+  const match = visibilityMatch(policy.visibility);
   const ordered = policy.priority
     ? [...plan.batch].sort((a, b) => matched(b) - matched(a))
     : plan.batch;
@@ -174,7 +180,9 @@ export function applySearchJudgments(
       row.status = "rejected";
     } else {
       row.status = approved + queued < 6 ? "approved" : "pending";
-      row.reason = "Qualified from Search Console demand";
+      row.reason =
+        "Qualified from Search Console demand" +
+        (match(row) ? ". Matches a repeated AI citation gap." : "");
       policy.existingTexts.push(row.keyword);
       queued++;
     }
@@ -187,8 +195,9 @@ export async function searchDemand(
   now: Date,
   stats: SearchStats,
   model: ResearchModel,
+  visibility?: import("@repo/contracts").VisibilityInsight[],
 ) {
-  const plan = searchPlan(profile, history, now, stats);
+  const plan = searchPlan(profile, history, now, stats, visibility);
   const { decisions, batch, room, days } = plan;
   const candidates = batch.map(({ keyword }) => ({
     keyword,

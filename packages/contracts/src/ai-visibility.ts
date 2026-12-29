@@ -16,6 +16,16 @@ export const visibilityQuery = z.strictObject({
   sources: z.optional(z.enum(["selected", "apps", "dataforseo"])),
 });
 export type VisibilityQuery = z.infer<typeof visibilityQuery>;
+export type VisibilityInsight = {
+  answers?: import("./citation-results").CitationAnswer[];
+  id: string;
+  question: string;
+  signals: ("citation" | "wrong-page")[];
+  assistant: string;
+  checks: string[];
+  observedAt: string;
+  omission?: string;
+};
 export const visibilityDecision = z.strictObject({
   query: visibilityQuery,
   id: resourceId,

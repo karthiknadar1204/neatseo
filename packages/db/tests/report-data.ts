@@ -1340,6 +1340,7 @@ async function extend(actor: CurrentUser, scope: Scope) {
 export const reportFixture = {
   api,
   owner,
+  citationGaps,
   questions,
   catalog,
   store,

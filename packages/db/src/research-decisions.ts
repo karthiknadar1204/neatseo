@@ -300,7 +300,14 @@ export async function decideResearch(
   const { profile, history, stats, articlesPerWeek } = input;
   const search = request.shadow
     ? { decisions: [], days: 0, room: 0 }
-    : await searchDemand(profile, history, now, stats, io.model);
+    : await searchDemand(
+        profile,
+        history,
+        now,
+        stats,
+        io.model,
+        input.visibility,
+      );
   const demand = search.decisions.map((row) =>
     recommendPage(searchCandidate(row), row.verdict, profile, history),
   );
@@ -374,6 +381,7 @@ export async function decideResearch(
     kdCeiling: strength.kdCeiling,
     languageCode: profile.language,
     ...topicPolicy(profile, effective),
+    visibility: input.visibility,
     pageTypeRoom: pageTypeRoom(recent),
   };
   const open = young ? input.open : [];
@@ -394,7 +402,14 @@ export async function decideResearch(
     },
     {
       ...researchModels(
-        { profile, history: effective, dead, open, strength },
+        {
+          profile,
+          history: effective,
+          dead,
+          open,
+          strength,
+          visibility: input.visibility,
+        },
         io.model,
       ),
       purchase: io.purchase,

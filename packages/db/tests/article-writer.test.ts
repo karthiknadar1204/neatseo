@@ -11,6 +11,7 @@ import {
   type ArticleReview,
   type EvidenceSheet,
   type PinnedTemplate,
+  type VisibilityInsight,
 } from "@repo/contracts";
 import { checkSubmission, submittedBody } from "../src/article-writer-intake";
 import { articleFormat, draftOutline } from "../src/article-input";
@@ -452,6 +453,27 @@ test("only digest comparisons cross projects, recent local outlines extend beyon
   expect(() =>
     articleRequest({ ...input, target: url + "missing" }, sheet, plan),
   ).toThrow(ArticlePark);
+});
+
+test("the writer receives visibility leads separately from evidence, approvals and private monitoring identifiers", () => {
+  const lead: VisibilityInsight = {
+    id: "private-finding",
+    assistant: "Public assistant",
+    question: "Which language courses fit rotating shifts?",
+    signals: ["citation"],
+    checks: ["first-private-check", "second-private-check"],
+    observedAt: input.now,
+    omission: "The guide lacks an example for rotating night shifts.",
+  };
+  const request = articleRequest({ ...input, visibility: [lead] }, sheet, plan);
+  const ordinary = articleRequest(input, sheet, plan);
+  expect(ordinary.state).not.toHaveProperty("visibility");
+  const { question, signals, omission } = lead;
+  expect(request.state).toEqual({
+    ...ordinary.state,
+    visibility: [{ question, signals, omission }],
+  });
+  expect(modelTask.parse(request).state).toEqual(request.state);
 });
 
 test("writing uses a complete related article, respects language and excludes the update target and external pages", () => {

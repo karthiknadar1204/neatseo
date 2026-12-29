@@ -20,6 +20,7 @@ import { executionPlan } from "./automation";
 import { sourceFor } from "./native-plan";
 import { bindScheduledMerge } from "./publication-policy";
 import { selectWriting, pageConstraints, profileVoice } from "./article-style";
+import { visibilityInsights } from "./visibility-intelligence";
 import { includesCitationFacts } from "./citation-evidence";
 import { resolvePageTemplate } from "./page-templates";
 import { pageKey } from "./article-evidence-sources";
@@ -391,6 +392,21 @@ export async function enqueueArticle(
     !includesCitationFacts(business.facts, diagnosis.contextVersions)
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
+  const visibility =
+    !site ||
+    citation ||
+    submission ||
+    improvement?.linkOnly ||
+    improvement?.contextCorrection
+      ? []
+      : await visibilityInsights(
+          tx,
+          scope,
+          site,
+          input.market,
+          input.profile.blockedTopics,
+          idea.keyword,
+        );
   await tx.insert(runs).values({
     ...scope,
     id,
@@ -407,6 +423,7 @@ export async function enqueueArticle(
       earliest: config.earliest,
     },
     input: {
+      ...(visibility.length && { visibility }),
       ...(improvement && { improvement }),
       ...(citation && { citation }),
       ...(originalCopy && { citationOriginal: originalCopy }),

@@ -28,6 +28,7 @@ import {
   earlyResearchAllowed,
   researchEveryMs,
 } from "./research-choices";
+import { visibilityInsights } from "./visibility-intelligence";
 import { researchInput } from "./research-input";
 import { researchRuns as runs, type ResearchRun } from "./research-schema";
 
@@ -43,6 +44,7 @@ type ReportRow = Pick<
   | "checkpoints"
 > & {
   market: ResearchRun["input"]["market"];
+  visibility: ResearchReport["visibility"] | null;
   days: number;
   discovery: ResearchReport["discovery"] | null;
   report: Omit<NonNullable<ResearchRun["result"]>, "engine"> | null;
@@ -66,6 +68,7 @@ function researchReport(
   } = row;
   return {
     ...request,
+    ...(row.visibility && { visibility: row.visibility }),
     status,
     step,
     reason,
@@ -118,6 +121,7 @@ function reports(tx: Tx, scope: ProviderScope, runId: string | undefined) {
       step: runs.step,
       reason: runs.reason,
       checkpoints: runs.checkpoints,
+      visibility: sql<ReportRow["visibility"]>`${runs.input}->'visibility'`,
       market: sql<ReportRow["market"]>`${runs.input}->'market'`,
       days: sql<number>`jsonb_array_length(${runs.input}->'history'->'search')`,
       discovery: sql<
@@ -380,6 +384,16 @@ export function researchService(
       }
       if (!input || blockers.length)
         throw new WorkspaceError(409, "RESEARCH_NOT_READY");
+      const visibility = site
+        ? await visibilityInsights(
+            tx,
+            scope,
+            site,
+            input.market,
+            input.profile.blockedTopics,
+          )
+        : [];
+      if (visibility.length) input.visibility = visibility;
       const [created] = await tx
         .insert(runs)
         .values({

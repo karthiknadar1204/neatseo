@@ -38,6 +38,7 @@ import {
 import { type BackoffState, nextBackoffState } from "./research-engine-policy";
 
 export type ResearchInput = {
+  visibility?: import("@repo/contracts").VisibilityInsight[];
   business?: Selection;
   authorization: string;
   market: Market;
