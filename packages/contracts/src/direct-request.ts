@@ -310,14 +310,21 @@ function buildRequest(
         ...(search && { tools: [{ google_search: {} }] }),
       };
     case "agent":
-      if (output) return null;
+      if (output || (search && !country.has(input.market))) return null;
       return {
         model,
         instructions,
         input: question,
         max_output_tokens: outputTokens,
         max_steps: search ? 2 : 1,
-        ...(search && { tools: [{ type: "web_search" }] }),
+        ...(search && {
+          tools: [
+            {
+              type: "web_search",
+              user_location: { country: country.get(input.market) },
+            },
+          ],
+        }),
         tool_choice: search ? "required" : "none",
         store: false,
       };

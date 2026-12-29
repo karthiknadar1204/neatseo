@@ -249,3 +249,140 @@ test("unknown sessions are limited to approved US customer routes", async () => 
     });
   }
 });
+
+test("AI Mode requires its own verified route, result and search parameters", () => {
+  const base = request("google-mode");
+  const input = {
+    ...base,
+    model: "Google Search",
+    route: {
+      ...base.route,
+      login: "signed-out" as const,
+      model: "Google Search",
+    },
+  };
+  const path = "v3/serp/google/ai_mode/live/advanced";
+  const check_url =
+    "https://www.google.com/search?q=albert%20einstein&hl=en&gl=US&udm=50";
+  const source = {
+    type: "ai_overview_reference",
+    url: "https://example.org/biography",
+    title: "Biography",
+  };
+  const response = {
+    type: "ai_mode",
+    check_url,
+    items_count: 1,
+    item_types: ["ai_overview"],
+    items: [
+      {
+        type: "ai_overview",
+        items: [
+          {
+            type: "ai_overview_element",
+            text: "A biography.",
+            references: [source],
+          },
+        ],
+      },
+    ],
+  };
+  const raw = receipt(input, path, response);
+  expect(completeCollection(raw, input)).toMatchObject({
+    outcome: "answered",
+    capture: {
+      searchRan: true,
+      observedLogin: null,
+      observedMarket: "United States",
+      citationsComplete: true,
+    },
+    answer: {
+      text: "A biography.",
+      observedModel: null,
+      citations: [{ url: source.url }],
+    },
+  });
+  expect(completeCollection(raw, base).answer).toBeNull();
+  expect(
+    completeCollection(raw, {
+      ...input,
+      route: { ...input.route, id: "google-overview" },
+    }).answer,
+  ).toBeNull();
+  for (const mismatch of [
+    { type: "organic" },
+    { check_url: check_url.replace("&udm=50", "") },
+    { items: [{ type: "organic", url: source.url }] },
+    { spell: { keyword: "relativity" } },
+  ]) {
+    expect(
+      completeCollection(
+        receipt(input, path, { ...response, ...mismatch }),
+        input,
+      ),
+    ).toMatchObject({ outcome: "failed", answer: null, costMicros: 4000 });
+  }
+});
+
+test("ChatGPT search candidates remain separate from cited sources and fan-out queries", () => {
+  const input = request("app");
+  const path = "v3/ai_optimization/chat_gpt/llm_scraper/live/advanced";
+  const query = "theory of relativity";
+  const result = {
+    model: "web",
+    markdown: "Answer.",
+    fan_out_queries: [query],
+    search_results: [{ url: "https://example.org/candidate" }],
+    sources: [{ url: "https://example.org/cited" }],
+  };
+  const { answer, capture } = completeCollection(
+    receipt(input, path, result),
+    input,
+  );
+  expect(capture).toMatchObject({
+    searchRan: true,
+    queriesCaptured: true,
+    observedLogin: null,
+    observedMarket: null,
+  });
+  const evidence = extractSources(answer!, capture);
+  expect(evidence.queries).toEqual([query]);
+  expect(evidence.sources.map((item) => [item.role, item.path])).toEqual([
+    ["returned", "/candidate"],
+    ["cited", "/cited"],
+  ]);
+  expect(
+    completeCollection(
+      receipt(input, path, { ...result, location_code: 2356 }),
+      input,
+    ),
+  ).toMatchObject({ outcome: "failed", answer: null });
+});
+
+test("a Google search failure is separate from a confirmed absent Overview", () => {
+  const input = request("google-overview");
+  const raw = JSON.stringify({
+    status_code: 20000,
+    cost: 0,
+    tasks_count: 1,
+    tasks_error: 1,
+    tasks: [
+      {
+        id: crypto.randomUUID(),
+        path: ["v3", "serp", "google", "organic", "live", "advanced"],
+        data: { tag: input.attemptId },
+        status_code: 40101,
+        cost: 0,
+        result_count: 0,
+        result: null,
+      },
+    ],
+  });
+  expect(completeCollection(raw, input)).toMatchObject({
+    outcome: "failed",
+    error: "DATAFORSEO_40101",
+    costMicros: 0,
+    answer: null,
+    capture: null,
+  });
+});

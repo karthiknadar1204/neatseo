@@ -54,7 +54,7 @@ function target(input: RequestSpec) {
     case "google-mode":
       return {
         path: "serp/google/ai_mode",
-        body: { ...fields, device: "desktop", resolve_goto_urls: false },
+        body: { ...fields, device: "desktop", resolve_goto_urls: true },
       };
     case "google-overview":
       return {

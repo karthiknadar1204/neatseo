@@ -228,6 +228,60 @@ export function monitoringId({ supplier, model }: Route, data: ObjectFields) {
   }
 }
 
+function perplexityOutput(data: ObjectFields): ModelOutput {
+  const items = records(data.output);
+  const final = items
+    .filter((item) => item.type === "message" && item.role === "assistant")
+    .at(-1);
+  const output = responseOutput({
+    ...data,
+    output: items.filter((item) => item.type !== "message" || item === final),
+  });
+  if (!("text" in output) || output.citations?.length) return output;
+  const sources = new Map<number, { url: string; title: string } | null>();
+  for (const item of items) {
+    if (item.type !== "search_results") continue;
+    for (const { id, url, title } of records(item.results ?? [])) {
+      if (!count(id)) continue;
+      if (!safeUrl(url) || (sources.has(id) && sources.get(id)?.url !== url)) {
+        sources.set(id, null);
+        continue;
+      }
+      sources.set(id, { url, title: nonblank(title) ? title : "" });
+    }
+  }
+  const citations: Citation[] = [];
+  let complete = output.citationsComplete;
+  const markers = /(`+)[\s\S]*?\1|(?<![!\\])\[(\d+)\](?!\()/g;
+  for (const marker of output.text.matchAll(markers)) {
+    if (!marker[2]) continue;
+    const source = sources.get(Number(marker[2]));
+    if (!source) {
+      complete = false;
+      continue;
+    }
+    citations.push({
+      ...source,
+      start: marker.index,
+      end: marker.index + marker[0].length,
+    });
+    complete ??= true;
+  }
+  return { ...output, citations, citationsComplete: complete };
+}
+
+function perplexityCalls(data: ObjectFields, usage: ObjectFields) {
+  const tools = usage.tool_calls_details;
+  if (
+    object(tools) &&
+    object(tools.search_web) &&
+    count(tools.search_web.invocation)
+  )
+    return tools.search_web.invocation;
+  return records(data.output).filter((item) => item.type === "search_results")
+    .length;
+}
+
 export function monitoringOutput(
   route: Route,
   data: ObjectFields,
@@ -240,6 +294,7 @@ export function monitoringOutput(
     case "messages":
       return claude(data);
     case "agent":
+      return perplexityOutput(data);
     case "responses":
       return responseOutput(data);
     default:
@@ -258,8 +313,7 @@ function tokens(route: Route, data: ObjectFields, usage: ObjectFields) {
         : 0;
       const calls =
         route.supplier === "perplexity"
-          ? records(data.output).filter((x) => x.type === "search_results")
-              .length
+          ? perplexityCalls(data, usage)
           : searchCount(data);
       return [usage.input_tokens, usage.output_tokens, cached, calls];
     }

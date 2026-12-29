@@ -88,14 +88,14 @@ export function responseOutput(response: ObjectFields): ModelOutput {
       searches.push(searchAction(item.action));
     }
     if (item.type === "search_results" && Array.isArray(item.results)) {
-      const urls = records(item.results)
-        .map((result) => result.url)
-        .filter(safeUrl);
-      searches.push({
-        type: "search",
-        queries: nonblank(item.query) ? [item.query] : null,
-        urls,
-      });
+      searches.push(
+        searchAction({
+          type: "search",
+          query: item.query,
+          queries: item.queries,
+          sources: item.results,
+        }),
+      );
     }
     if (item.type !== "message" || item.role !== "assistant") continue;
     for (const part of records(item.content)) {
