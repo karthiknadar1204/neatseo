@@ -1,0 +1,148 @@
+{
+  "$schema": "https://turborepo.dev/schema.json",
+  "ui": "stream",
+  "globalPassThroughEnv": ["WRITER_MIN_FACTS"],
+  "tasks": {
+    "build": {
+      "dependsOn": ["^build", "check-types"],
+      "inputs": ["$TURBO_DEFAULT$", ".env*"],
+      "env": ["API_ORIGIN"],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
+    },
+    "@repo/db#test:migrations": {
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "WORKER_DATABASE_URL",
+        "DATABASE_URL_UNPOOLED",
+        "UPGRADE_DATABASE_URL",
+        "UPGRADE_DATABASE_URL_UNPOOLED",
+        "RESEARCH_CYCLE_INPUTS",
+        "RESEARCH_CYCLE_USER"
+      ]
+    },
+    "@repo/db#test:publication-trace": {
+      "cache": false,
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "STAGE44_OWNER_ID",
+        "STAGE44_WORKSPACE_ID",
+        "STAGE44_PROJECT_ID",
+        "STAGE44_ARTICLE_ID",
+        "STAGE44_STARTED_AT",
+        "STAGE44_MONITORING"
+      ]
+    },
+    "db:check": { "cache": false },
+    "db:migrate": {
+      "cache": false,
+      "passThroughEnv": ["DATABASE_URL_UNPOOLED"]
+    },
+    "lint": { "dependsOn": ["^lint"] },
+    "check-types": { "dependsOn": ["^check-types"] },
+    "test": { "dependsOn": ["^test"] },
+    "api#test:integration": {
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DATABASE_POOL_MAX",
+        "REDIS_URL",
+        "LIVE_ARTICLE_URL",
+        "ARTICLE_JS_EVIDENCE_URL",
+        "PLAYWRIGHT_EXECUTABLE_PATH"
+      ],
+      "dependsOn": ["build"],
+      "cache": false
+    },
+    "worker#test:integration": {
+      "passThroughEnv": ["WORKER_DATABASE_URL", "DATABASE_POOL_MAX"],
+      "dependsOn": ["build"],
+      "cache": false
+    },
+    "@repo/e2e#test:e2e": {
+      "dependsOn": ["web#build", "api#build", "worker#build"],
+      "passThroughEnv": [
+        "CI",
+        "API_ORIGIN",
+        "RESEARCH_CYCLE_INPUTS",
+        "PLAYWRIGHT_BROWSERS_PATH",
+        "REDIS_URL",
+        "DATABASE_URL_UNPOOLED",
+        "DATABASE_URL",
+        "WORKER_DATABASE_URL",
+        "DATABASE_POOL_MAX",
+        "PLAYWRIGHT_EXECUTABLE_PATH"
+      ],
+      "cache": false
+    },
+    "//#dev:inngest": {
+      "passThroughEnv": ["INNGEST_PORT", "API_PORT", "WORKER_PORT"],
+      "cache": false,
+      "persistent": true
+    },
+    "api#dev": {
+      "passThroughEnv": [
+        "DATABASE_URL",
+        "DATABASE_POOL_MAX",
+        "REDIS_URL",
+        "NODE_ENV",
+        "PATH",
+        "HOME",
+        "PUBLICATION_SANDBOX",
+        "AGENT37_API_KEY",
+        "AGENT37_ALLOWED_PROJECT_IDS",
+        "GITHUB_APP_ID",
+        "GITHUB_APP_WEBHOOK_SECRET",
+        "GITHUB_APP_PRIVATE_KEY_BASE64",
+        "GITHUB_APP_SLUG",
+        "GITHUB_APP_CLIENT_ID",
+        "GITHUB_APP_CLIENT_SECRET",
+        "BETTER_AUTH_URL",
+        "BETTER_AUTH_SECRET",
+        "GOOGLE_CLIENT_ID",
+        "GOOGLE_CLIENT_SECRET",
+        "GOOGLE_REPORTING_CLIENT_ID",
+        "GOOGLE_REPORTING_CLIENT_SECRET",
+        "GOOGLE_SETUP_SCOPES",
+        "PROVIDER_VAULT_KEY",
+        "OPENAI_WEBHOOK_SECRET",
+        "SLACK_CLIENT_ID",
+        "SLACK_CLIENT_SECRET",
+        "SLACK_SIGNING_SECRET",
+        "RESEND_API_KEY",
+        "RESEND_WEBHOOK_SECRET",
+        "REPORT_FROM_EMAIL",
+        "REPORT_INBOX_URL",
+        "PLAYWRIGHT_EXECUTABLE_PATH",
+        "INNGEST_DEV",
+        "INNGEST_BASE_URL",
+        "INNGEST_EVENT_KEY",
+        "INNGEST_SIGNING_KEY"
+      ],
+      "env": ["API_PORT", "BUILD_REVISION"],
+      "cache": false,
+      "persistent": true
+    },
+    "worker#dev": {
+      "passThroughEnv": [
+        "WORKER_DATABASE_URL",
+        "DATABASE_POOL_MAX",
+        "WORKER_PORT",
+        "INNGEST_DEV",
+        "INNGEST_BASE_URL",
+        "INNGEST_EVENT_KEY",
+        "INNGEST_SIGNING_KEY",
+        "CHECK_VAULT_KEY",
+        "GOOGLE_REPORTING_CLIENT_ID",
+        "GOOGLE_REPORTING_CLIENT_SECRET"
+      ],
+      "env": ["BUILD_REVISION"],
+      "cache": false,
+      "persistent": true
+    },
+    "dev": {
+      "env": ["API_ORIGIN", "API_PORT", "WEB_PORT", "BUILD_REVISION"],
+      "cache": false,
+      "persistent": true
+    }
+  }
+}
