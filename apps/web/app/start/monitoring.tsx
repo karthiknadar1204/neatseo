@@ -1,4 +1,5 @@
 import {
+  matchesResearchMarket,
   type Schedule,
   type SetupState,
   type Workspace,
@@ -14,6 +15,7 @@ import {
 } from "../ai-visibility/planner-schedules";
 import { localDate, time, usd } from "../dashboard/providers/format";
 import { projectAPI, setupPath } from "./paths";
+import { marketLabel } from "./preferences";
 
 type Summary = Pick<
   Schedule,
@@ -65,6 +67,16 @@ export function Monitoring({
   const next = active[0];
   const held = !active.length && !!items?.length;
   const pending = plan && !site.active;
+  const sameMarket = plan?.quote.coverage.some(
+    (row) =>
+      !row.reason &&
+      row.count > 0 &&
+      matchesResearchMarket(
+        site.preferences,
+        row.market,
+        plan.quote.plan.language,
+      ),
+  );
   return (
     <section
       aria-label="AI visibility"
@@ -148,6 +160,13 @@ export function Monitoring({
             perRun={plan.quote.cost.total}
             limit={plan.input.monthlyLimitMicros}
           />
+          {site.preferences.country && site.preferences.language && (
+            <p className="text-[13px]">
+              {sameMarket
+                ? `Only repeated gaps for ${marketLabel(site.preferences)} can guide SEO research.`
+                : `These checks will appear in AI visibility only. To guide SEO research, include ${marketLabel(site.preferences)} in your plan.`}
+            </p>
+          )}
           {expired ? (
             <p className="text-destructive">
               Edit the plan for a new quote or remove it to start SEO alone.

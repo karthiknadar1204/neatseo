@@ -88,6 +88,25 @@ export type KeywordCountry = keyof typeof keywordLocations;
 export const keywordCountry = z.enum(
   Object.keys(keywordLocations) as KeywordCountry[],
 );
+
+export function matchesResearchMarket(
+  research: { country: string; language: string },
+  market: string,
+  language: string,
+) {
+  const country = keywordCountry.safeParse(research.country);
+  if (!country.success || !research.language) return false;
+  const location = keywordLocations[country.data];
+  const label = market.trim().toLowerCase().replace(/\s+/g, " ");
+  return (
+    language.toLowerCase().split(/[-_]/)[0] ===
+      research.language.toLowerCase() &&
+    [country.data, location.country, location.label].some(
+      (name) => name.toLowerCase() === label,
+    )
+  );
+}
+
 export function keywordLanguage(
   country: KeywordCountry,
   language: string | null,

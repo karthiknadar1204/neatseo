@@ -1,4 +1,4 @@
-import { keywordLocations, type VisibilityInsight } from "@repo/contracts";
+import { matchesResearchMarket, type VisibilityInsight } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import { citationDependencies } from "./citation-evidence";
 import { recentReviews } from "./visibility-observations";
@@ -32,10 +32,6 @@ export async function visibilityInsights(
   blockedTopics: string[],
   keyword?: string,
 ): Promise<VisibilityInsight[]> {
-  const region = keywordLocations[market.country];
-  const labels = new Set(
-    [market.country, region.country, region.label].map(normalizeKeyword),
-  );
   const approved = await tx
     .selectDistinct({ id: prompts.id, revision: prompts.revision })
     .from(prompts)
@@ -64,8 +60,7 @@ export async function visibilityInsights(
     ({ baseline, question, signals }) =>
       revisions.get(baseline.promptId) === baseline.revision &&
       signals.some((signal) => signal !== "mention") &&
-      labels.has(normalizeKeyword(baseline.market)) &&
-      baseline.language.toLowerCase().split(/[-_]/)[0] === market.language &&
+      matchesResearchMarket(market, baseline.market, baseline.language) &&
       suitable(question, blockedTopics),
   );
   if (!current.length) return [];

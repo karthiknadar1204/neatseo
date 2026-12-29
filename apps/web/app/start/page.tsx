@@ -42,7 +42,7 @@ import { BusinessSummary, type SiteSummary } from "./business";
 async function checkSchedules(path: string) {
   const response = await request(path + "/schedules").catch(() => null);
   if (!response?.ok) return null;
-  const parsed = schedules.safeParse(await response.json());
+  const parsed = schedules.safeParse(await response.json().catch(() => null));
   if (!parsed.success) return null;
   return parsed.data
     .filter((row) => row.status !== "canceled")

@@ -6,10 +6,22 @@ import {
   firstPage,
   keywordLanguage,
   keywordReadiness,
+  matchesResearchMarket,
   normalizeKeywords,
   rankDue,
   type OrganicResult,
 } from "./keyword-provider";
+
+test("visibility and research agree on country names, codes and language variants", () => {
+  const research = { country: "CA", language: "fr" };
+  for (const market of ["Canada", "can", "CA"])
+    expect(matchesResearchMarket(research, market, "fr-CA")).toBeTrue();
+  expect(matchesResearchMarket(research, "Canada", "en")).toBeFalse();
+  expect(matchesResearchMarket(research, "France", "fr")).toBeFalse();
+  expect(
+    matchesResearchMarket({ country: "", language: "en" }, "US", "en"),
+  ).toBeFalse();
+});
 
 test("market validation and initial account readiness do not silently substitute another market", () => {
   expect(keywordLanguage("DE", "en")).toBe("en");
