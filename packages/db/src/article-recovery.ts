@@ -1,4 +1,5 @@
-import { and, gte, ne, sql } from "drizzle-orm";
+import { and, DrizzleQueryError, gte, ne, sql } from "drizzle-orm";
+import { databaseFailure } from "./checkpoint";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
 import { JudgmentUnavailable } from "./article-runtime";
 import { writerTasks } from "./article-task";
@@ -37,6 +38,23 @@ export function cheapUnreadable(run: ArticleRun) {
 export function failureAttempt(row: ArticleRun) {
   const prior = row.context.recovery;
   return prior?.stage === row.stage ? prior.attempts + 1 : 1;
+}
+
+export function articleDatabaseFailure(
+  stage: ArticleRun["stage"],
+  error: unknown,
+) {
+  const failure = databaseFailure(error);
+  if (failure || stage !== "verify" || !(error instanceof DrizzleQueryError))
+    return failure;
+  const cause = error.cause;
+  if (
+    !cause ||
+    cause.name !== "Error" ||
+    ("code" in cause && /^[0-9A-Z]{5}$/.test(String(cause.code)))
+  )
+    return null;
+  return "interrupted verification query";
 }
 
 export function providerFailure(row: ArticleRun, error: unknown) {

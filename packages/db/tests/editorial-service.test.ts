@@ -27,6 +27,7 @@ import { articleAuthorization, enqueueArticle } from "../src/article-input";
 import { researchAuthorization } from "../src/research-input";
 import { tenant } from "../src/tenant";
 import {
+  articleDatabaseFailure,
   cheapUnreadable,
   providerFailure,
   retryArticle,
@@ -4013,6 +4014,17 @@ test("57A · recover interrupted verification, reuse settled judgments and block
     .where(eq(modelExecutions.projectId, scope.projectId));
   expect(records).toHaveLength(tasks.length);
   expect(records.flatMap((r) => r.attempts)).toHaveLength(1);
+});
+
+test("verification retries interrupted queries and preserves permanent SQL errors", async () => {
+  const connection = openDatabase(config);
+  await connection.db.execute(sql`select 1`);
+  await connection.close();
+  const classify = (error: unknown) => articleDatabaseFailure("verify", error);
+  expect(await connection.db.execute(sql`select 1`).catch(classify)).toBe(
+    "interrupted verification query",
+  );
+  expect(await admin.db.execute(sql`select 1/0`).catch(classify)).toBeNull();
 });
 
 test("45D · retry only the database checkpoint after a PostgreSQL statement timeout", async () => {

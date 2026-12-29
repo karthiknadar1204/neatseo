@@ -1,4 +1,5 @@
 import {
+  articleDatabaseFailure,
   attemptOutcome,
   cheapUnreadable,
   failureAttempt,
@@ -7,7 +8,6 @@ import {
   scheduledArticle,
   type FailureKind,
 } from "./article-recovery";
-import { databaseFailure } from "./checkpoint";
 import { day } from "./keyword-rules";
 import { and, lte, sql } from "drizzle-orm";
 import type { WorkspaceRole } from "@repo/contracts";
@@ -443,7 +443,7 @@ export async function runArticleJob(
         : error instanceof ArticleUncertain
           ? "uncertain"
           : "failed";
-    const failure = databaseFailure(error);
+    const failure = articleDatabaseFailure(run.stage, error);
     const reason = failure
       ? "The database was temporarily unavailable. Saved results will be reused when work resumes."
       : error instanceof WorkspaceError
