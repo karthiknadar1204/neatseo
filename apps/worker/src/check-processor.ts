@@ -1,7 +1,11 @@
 import type { readWorkerConfig } from "@repo/config";
 import type { checkRunner } from "@repo/db";
 import { completeDirect, submitDirect, retrieveDirect } from "./direct";
-import { completeCollection, submitCollection } from "./collection";
+import {
+  completeCollection,
+  submitCollection,
+  retrieveCollection,
+} from "./collection";
 
 export type CheckRunner = ReturnType<typeof checkRunner>;
 export type CheckKeys = Pick<
@@ -38,10 +42,11 @@ export async function processCheck(
     return;
   }
   const submit = app ? submitCollection : submitDirect;
+  const retrieve = app ? retrieveCollection : retrieveDirect;
   const result =
     receiptId === null
       ? await submit(input, key)
-      : await retrieveDirect(input, receiptId, key);
+      : await retrieve(input, receiptId, key);
   const saved = await runner.record(checkId, lease, result);
   if (saved && (result.state === "pending" || result.state === "final"))
     return result.state;

@@ -20,6 +20,12 @@ export const markets = new Map([
 const googleSearchHost = /^(?:www\.)?google\.[a-z.]+$/i;
 const vertexHost = "vertexaisearch.cloud.google.com";
 
+function googleResult(url: unknown) {
+  if (!safeUrl(url)) return false;
+  const { hostname, pathname } = new URL(url);
+  return googleSearchHost.test(hostname) && pathname === "/search";
+}
+
 function article(value: unknown): value is string {
   if (!safeUrl(value)) return false;
   const { hostname, pathname } = new URL(value);
@@ -41,6 +47,7 @@ function references(
   const components = items.flatMap((item) => records(item.components ?? []));
   for (const block of [answer, ...items, ...components]) {
     for (const { url, title, domain } of records(block[field] ?? [])) {
+      if (googleResult(url)) continue;
       if (article(url)) {
         citations.set(url, {
           url,
@@ -57,14 +64,21 @@ function references(
       if (/^(?:[a-z0-9-]+\.)+[a-z]{2,}$/.test(host)) domains.add(host);
     }
   }
+  const perSection =
+    items.some((item) => Array.isArray(item[field])) &&
+    items.every(
+      (item) =>
+        Array.isArray(item[field]) ||
+        (field === "references" &&
+          item.type === "ai_overview_element" &&
+          item[field] === null),
+    );
   return {
     citations: [...citations.values()],
     domains: [...domains],
     complete: incomplete
       ? false
-      : Array.isArray(answer[field]) ||
-          (items.length > 0 &&
-            items.every((item) => Array.isArray(item[field])))
+      : Array.isArray(answer[field]) || perSection
         ? true
         : null,
   };
@@ -206,7 +220,9 @@ export function observation(
       searchCalls: google ? 1 : null,
       searches,
       citations,
-      bodyLinks: bodyLinks(text).filter(article),
+      bodyLinks: bodyLinks(text).filter(
+        (url) => article(url) && !googleResult(url),
+      ),
       entities: matched(text, input.entities),
     },
   };

@@ -78,7 +78,12 @@ function target(input: RequestSpec) {
   }
 }
 
-function receipt(data: ObjectFields, path: string, attemptId: string) {
+function receipt(
+  data: ObjectFields,
+  path: string,
+  attemptId: string,
+  operation: "live" | "submit" | "retrieve" | "complete",
+) {
   const tasks = records(data.tasks);
   const task = tasks[0];
   if (
@@ -93,15 +98,123 @@ function receipt(data: ObjectFields, path: string, attemptId: string) {
   )
     return null;
   const actual = task.path.join("/");
-  if (
-    actual !== "v3/" + path + "/live/advanced" &&
-    !(
-      path === "serp/google/organic" &&
-      actual === "v3/serp/google/organic/advanced/live"
-    )
-  )
-    return null;
+  const organic = path === "serp/google/organic";
+  const live =
+    actual === "v3/" + path + "/live/advanced" ||
+    (organic && actual === "v3/" + path + "/advanced/live");
+  const posted = organic && actual === "v3/" + path + "/task_post";
+  const retrieved =
+    organic && actual === "v3/" + path + "/task_get/advanced/" + task.id;
+  const valid = {
+    live,
+    submit: posted,
+    retrieve: retrieved,
+    complete: live || retrieved,
+  };
+  if (!valid[operation]) return null;
   return { task, id: task.id };
+}
+
+export function retryableSearchFailure(data: ObjectFields, task: ObjectFields) {
+  return (
+    data.status_code === 20000 &&
+    data.cost === 0 &&
+    task.status_code === 40101 &&
+    task.cost === 0 &&
+    task.result_count === 0 &&
+    task.result === null
+  );
+}
+
+type Plan = NonNullable<ReturnType<typeof target>>;
+type Operation = "live" | "submit" | "retrieve";
+
+async function collect(
+  plan: Plan,
+  key: string,
+  operation: Operation,
+  id: string | null,
+  signal: AbortSignal,
+): Promise<Submission> {
+  const token = Buffer.from(key).toString("base64");
+  const suffix =
+    operation === "retrieve"
+      ? "task_get/advanced/" + id
+      : operation === "submit"
+        ? "task_post"
+        : "live/advanced";
+  const body =
+    operation === "submit" ? { ...plan.body, priority: 2 } : plan.body;
+  try {
+    const response = await fetch(
+      "https://api.dataforseo.com/v3/" + plan.path + "/" + suffix,
+      {
+        method: operation === "retrieve" ? "GET" : "POST",
+        headers: {
+          Authorization: "Basic " + token,
+          "Content-Type": "application/json",
+        },
+        body: operation === "retrieve" ? undefined : JSON.stringify([body]),
+        redirect: "error",
+        cache: "no-store",
+        signal,
+      },
+    );
+    const raw = await response.text();
+    const data: unknown = JSON.parse(raw);
+    if (!object(data) || raw.includes(key) || raw.includes(token))
+      return uncertain;
+    if (
+      operation !== "retrieve" &&
+      data.cost === 0 &&
+      data.tasks_count === 0 &&
+      count(data.status_code) &&
+      data.status_code >= 40000 &&
+      data.status_code < 40600
+    )
+      return { state: "rejected", error: "DATAFORSEO_" + data.status_code };
+    if (!response.ok) return uncertain;
+    const result = receipt(data, plan.path, plan.body.tag, operation);
+    if (!result || (id !== null && id !== result.id)) return uncertain;
+    const status = result.task.status_code;
+    if (
+      operation === "submit" ||
+      (operation === "retrieve" && (status === 40601 || status === 40602))
+    ) {
+      if (
+        data.status_code !== 20000 ||
+        (operation === "submit" && status !== 20100)
+      )
+        return uncertain;
+      return { state: "pending", id: result.id, raw };
+    }
+    return { state: "final", id: result.id, raw };
+  } catch {
+    return uncertain;
+  }
+}
+
+export async function retrieveCollection(
+  input: RequestSpec,
+  id: string,
+  key: string,
+): Promise<Submission> {
+  const plan = target(input);
+  if (
+    !plan ||
+    input.funding !== "customer" ||
+    input.route.id !== "google-overview" ||
+    !taskId.test(id) ||
+    !/^[^:\s]+:\S+$/.test(key)
+  )
+    return uncertain;
+  return collect(
+    plan,
+    key,
+    "retrieve",
+    id,
+    AbortSignal.timeout(collectionTimeoutMs),
+  );
 }
 
 export async function submitCollection(
@@ -112,46 +225,31 @@ export async function submitCollection(
   if (!plan) return { state: "rejected", error: "UNSUPPORTED_PLAN" };
   if (!/^[^:\s]+:\S+$/.test(key))
     return { state: "rejected", error: "PROVIDER_UNAVAILABLE" };
-  const token = Buffer.from(key).toString("base64");
-  try {
-    const response = await fetch(
-      "https://api.dataforseo.com/v3/" + plan.path + "/live/advanced",
-      {
-        method: "POST",
-        headers: {
-          Authorization: "Basic " + token,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify([plan.body]),
-        redirect: "error",
-        cache: "no-store",
-        signal: AbortSignal.timeout(
-          input.route.id === "google-overview"
-            ? overviewTimeoutMs
-            : collectionTimeoutMs,
-        ),
-      },
-    );
-    const raw = await response.text();
-    const data: unknown = JSON.parse(raw);
-    if (!object(data) || raw.includes(key) || raw.includes(token))
-      return uncertain;
-    if (
-      data.cost === 0 &&
-      data.tasks_count === 0 &&
-      count(data.status_code) &&
-      data.status_code >= 40000 &&
-      data.status_code < 40600
-    ) {
-      return { state: "rejected", error: "DATAFORSEO_" + data.status_code };
-    }
-    if (!response.ok) return uncertain;
-    const result = receipt(data, plan.path, input.attemptId);
-    if (!result) return uncertain;
-    return { state: "final", id: result.id, raw };
-  } catch {
-    return uncertain;
-  }
+  const overview = input.route.id === "google-overview";
+  const deadline = overview ? overviewTimeoutMs : collectionTimeoutMs;
+  const signal = AbortSignal.timeout(deadline);
+  const started = performance.now();
+  const live = await collect(plan, key, "live", null, signal);
+  if (live.state !== "final" || (!overview && input.route.id !== "google-mode"))
+    return live;
+  const data = JSON.parse(live.raw);
+  if (
+    !retryableSearchFailure(data, data.tasks[0]) ||
+    performance.now() - started > deadline - (overview ? 10000 : deadline / 2)
+  )
+    return live;
+  console.warn(
+    JSON.stringify({
+      event: "search_retry",
+      target: input.route.id,
+      attemptId: input.attemptId,
+      receiptId: live.id,
+      code: data.tasks[0].status_code,
+    }),
+  );
+  if (overview) return collect(plan, key, "submit", null, signal);
+  await Bun.sleep(2000);
+  return collect(plan, key, "live", null, signal);
 }
 
 function failure(error: string, costMicros: number | null): Completion {
@@ -174,7 +272,7 @@ export function completeCollection(
     const plan = target(input);
     const data: unknown = JSON.parse(raw);
     if (!plan || !object(data)) return failure("INVALID_RECEIPT", null);
-    const row = receipt(data, plan.path, input.attemptId);
+    const row = receipt(data, plan.path, input.attemptId, "complete");
     if (!row || data.status_code !== 20000)
       return failure("INVALID_RECEIPT", null);
     const task = row.task;

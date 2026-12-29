@@ -1,6 +1,10 @@
 import { expect, test } from "bun:test";
 import { extractSources } from "@repo/contracts";
-import { completeCollection, submitCollection } from "../src/collection";
+import {
+  completeCollection,
+  submitCollection,
+  retryableSearchFailure,
+} from "../src/collection";
 
 type Request = Parameters<typeof completeCollection>[1];
 
@@ -337,6 +341,63 @@ test("AI Mode requires its own verified route, result and search parameters", ()
   }
 });
 
+test("Google section-level citations handle explicit empty sections and skip internal shopping results", () => {
+  const input = request("google-overview");
+  const link = "https://example.org/guide";
+  const shopping = "https://www.google.com/search?ibp=oshop&q=desk";
+  const parse = (last: object) =>
+    completeCollection(
+      receipt(input, "v3/serp/google/organic/live/advanced", {
+        type: "organic",
+        check_url:
+          "https://www.google.com/search?q=albert%20einstein&hl=en&gl=US",
+        items: [
+          {
+            type: "ai_overview",
+            references: null,
+            markdown: "[Guide](" + link + ") [Product](" + shopping + ")",
+            items: [
+              {
+                type: "ai_overview_element",
+                references: [{ url: link }, { url: shopping }],
+              },
+              { type: "ai_overview_element", ...last },
+            ],
+          },
+        ],
+      }),
+      input,
+    );
+  const complete = parse({ references: null });
+  expect(complete.answer?.citations.map((c) => c.url)).toEqual([link]);
+  expect(complete.answer?.bodyLinks).not.toContain(shopping);
+  expect(complete.capture?.citationsComplete).toBe(true);
+  expect(parse({}).capture?.citationsComplete).toBeNull();
+  expect(
+    parse({ references: [{ url: "https://www.google.com/goto?id=opaque" }] })
+      .capture?.citationsComplete,
+  ).toBe(false);
+});
+
+test("a repeat after a Google error requires an explicit free failure, with no result", () => {
+  const batch = { status_code: 20000, cost: 0 };
+  const task = { status_code: 40101, cost: 0, result: null, result_count: 0 };
+  expect(retryableSearchFailure(batch, task)).toBeTrue();
+  for (const change of [
+    { cost: 0.002 },
+    { cost: null },
+    { status_code: 40601 },
+    { status_code: 40100 },
+    { result: [] },
+    { result_count: 1 },
+  ])
+    expect(retryableSearchFailure(batch, { ...task, ...change })).toBeFalse();
+  expect(retryableSearchFailure({ ...batch, cost: 0.002 }, task)).toBeFalse();
+  expect(
+    retryableSearchFailure({ ...batch, status_code: 40101 }, task),
+  ).toBeFalse();
+});
+
 test("ChatGPT search candidates remain separate from cited sources and fan-out queries", () => {
   const input = request("app");
   const path = "v3/ai_optimization/chat_gpt/llm_scraper/live/advanced";
@@ -397,5 +458,49 @@ test("a Google search failure is separate from a confirmed absent Overview", () 
     costMicros: 0,
     answer: null,
     capture: null,
+  });
+});
+
+test("a queued Overview must match the task path and original attempt", () => {
+  const input = request("google-overview");
+  const result = {
+    type: "organic",
+    check_url: "https://www.google.com/search?q=albert%20einstein&hl=en&gl=US",
+    items: [
+      {
+        type: "ai_overview",
+        items: [
+          { type: "ai_overview_element", text: "A scientist.", references: [] },
+        ],
+      },
+    ],
+  };
+  const response = JSON.parse(
+    receipt(input, "v3/serp/google/organic/task_get/advanced", result),
+  );
+  const task = response.tasks[0];
+  task.path.push(task.id);
+  task.cost = response.cost = 0.0024;
+  expect(completeCollection(JSON.stringify(response), input)).toMatchObject({
+    outcome: "answered",
+    costMicros: 2400,
+    answer: { text: "A scientist." },
+  });
+  expect(
+    completeCollection(JSON.stringify(response), {
+      ...input,
+      attemptId: crypto.randomUUID(),
+    }).answer,
+  ).toBeNull();
+  expect(
+    completeCollection(JSON.stringify(response), {
+      ...input,
+      route: { ...input.route, id: "google-mode" },
+    }).answer,
+  ).toBeNull();
+  task.path[task.path.length - 1] = crypto.randomUUID();
+  expect(completeCollection(JSON.stringify(response), input)).toMatchObject({
+    outcome: "unknown_submission",
+    answer: null,
   });
 });
