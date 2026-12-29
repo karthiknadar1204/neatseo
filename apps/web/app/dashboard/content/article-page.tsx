@@ -688,7 +688,23 @@ function Review({
                   <PanelsTopLeft /> Build preview
                 </Button>
               )}
-              {data.review === "ready" ? (
+              {!approved && (data.review !== "ready" || tab === "review") && (
+                <Button
+                  size="sm"
+                  variant={data.review === "ready" ? "outline" : "default"}
+                  onClick={() =>
+                    confirm({
+                      action: "verify",
+                      id,
+                      updatedAt: data.updatedAt,
+                    })
+                  }
+                >
+                  <ClipboardCheck />
+                  {data.review === "ready" ? "Recheck" : "Verify draft"}
+                </Button>
+              )}
+              {data.review === "ready" && (
                 <Button
                   size="sm"
                   onClick={() =>
@@ -701,21 +717,6 @@ function Review({
                 >
                   <Check /> Approve draft
                 </Button>
-              ) : (
-                data.review !== "approved" && (
-                  <Button
-                    size="sm"
-                    onClick={() =>
-                      confirm({
-                        action: "verify",
-                        id,
-                        updatedAt: data.updatedAt,
-                      })
-                    }
-                  >
-                    <ClipboardCheck /> Verify draft
-                  </Button>
-                )
               )}
             </div>
           )}

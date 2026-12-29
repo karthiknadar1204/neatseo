@@ -21,7 +21,7 @@ import {
 } from "../src/editorial-check-numbers";
 import type { EditorialContext } from "../src/editorial-context";
 import { hasMissingSection, sectionRepair } from "../src/editorial-sections";
-import { removeUnresolved } from "../src/editorial-judge-repair";
+import { removeUnresolved, repairTargets } from "../src/editorial-judge-repair";
 import { inventory, url } from "./inventory-fixture";
 
 test("editorial scoring counts each check once at its highest severity", () => {
@@ -484,6 +484,43 @@ test("shared phrases require at least half the corpus and four distinct runs", (
   ctx.draft.markdown = ctx.draft.markdown.replace(phrases[3]!, "");
   expect(codes(ctx)).not.toContain("phrase_overlap");
 });
+test("page titles appended as repeated citations target only the affected sections", () => {
+  const ctx = context();
+  const page = {
+    n: 1,
+    url: url + "guides/speaking",
+    title: "Speaking exercises",
+    snippet: "Examples",
+    why: "Related",
+    says: [],
+  };
+  const reference = "[" + page.title + "](" + page.url + ")";
+  ctx.evidence.site.pages = [page];
+  ctx.draft.markdown +=
+    "\n\nRepeat the phrase " +
+    reference +
+    ".\n\n```\nTry this " +
+    reference +
+    ".\n```";
+  expect(codes(ctx)).not.toContain("internal_link");
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    introduction,
+    introduction + " Check your schedule " + reference + ".",
+  );
+  const found = editorialChecks(ctx).issues.filter(
+    (i) => i.code === "internal_link",
+  );
+  expect(repairTargets(ctx, found).map((t) => t.id)).toEqual([
+    "section_0",
+    "section_3",
+  ]);
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    reference,
+    "[at your own pace](" + page.url + ")",
+  );
+  expect(codes(ctx)).not.toContain("internal_link");
+});
+
 test("missing related links receive a fallback only after repair and the best available anchor is linked once", () => {
   const ctx = context();
   const page = {

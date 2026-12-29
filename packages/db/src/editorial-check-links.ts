@@ -318,6 +318,55 @@ function retainLinks(
   return beforeFaq(markdown, ctx.draft.faqHeading, missing.join("\n"));
 }
 
+function repeatedPageTitles(
+  ctx: EditorialContext,
+  markdown: string,
+  issues: EditorialIssue[],
+) {
+  const original = new Set(originalLinks(ctx.input).map((p) => key(p.url)));
+  const titles = new Map(
+    ctx.evidence.site.pages
+      .filter((page) => page.title && !original.has(key(page.url)))
+      .map((page) => [encode(page.url), page.title]),
+  );
+  if (!titles.size) return;
+  const repeated = new Map<string, string[]>();
+  let section = "";
+  for (const line of proseLines(markdown).lines) {
+    if (/^##?\s/.test(line)) section = line.trim();
+    if (!line || /^#/.test(line)) continue;
+    const visible = line.replace(inlineCode, "");
+    for (const match of visible.matchAll(inlineLink)) {
+      const url = match[2]!;
+      if (
+        titles.get(url) !== match[1] ||
+        !/\S\s+$/u.test(visible.slice(0, match.index))
+      )
+        continue;
+      if (!/^[.!?。！？؟।]/u.test(visible.slice(match.index + match[0].length)))
+        continue;
+      const sections = repeated.get(url) ?? [];
+      sections.push(section);
+      repeated.set(url, sections);
+    }
+  }
+  for (const [url, sections] of repeated) {
+    if (sections.length < 2) continue;
+    for (const [index, passage] of [...new Set(sections)].entries()) {
+      const instruction =
+        index === 0
+          ? "Keep one link on a short phrase already in the sentence."
+          : "The guide is already linked earlier. Omit this link here.";
+      issues.push({
+        code: "internal_link",
+        severity: "block",
+        passage,
+        message: `Remove repeated page titles appended as citations to ${url}. ${instruction} Keep the surrounding advice and any external sources intact.`,
+      });
+    }
+  }
+}
+
 export function checkLinks(
   ctx: EditorialContext,
   issues: EditorialIssue[],
@@ -337,6 +386,7 @@ export function checkLinks(
     issues,
     insertions,
   );
+  repeatedPageTitles(ctx, draft.markdown, issues);
   const external = new Set<string>();
   for (const source of evidence.sources) {
     const url = URL.parse(source.url);
