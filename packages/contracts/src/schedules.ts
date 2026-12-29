@@ -36,8 +36,13 @@ const timeZone = item(80).check(
   }),
 );
 
+const activation = {
+  startNow: z.optional(z.literal(true)),
+  discoverQuestions: z.optional(z.literal(true)),
+};
 export const timing = z
   .strictObject({
+    ...activation,
     cadence,
     intervalDays,
     timeZone,
@@ -49,14 +54,21 @@ export const timing = z
     z.refine(validInterval),
   );
 
-export const scheduleInput = z.strictObject({
-  quoteId: resourceId,
-  requestKey: resourceId,
-  setVersion: positive,
-  timing,
-  missed: z.literal("skip"),
-  monthlyLimitMicros: positive,
-});
+export const scheduleInput = z
+  .strictObject({
+    ...activation,
+    quoteId: resourceId,
+    requestKey: resourceId,
+    setVersion: positive,
+    timing,
+    missed: z.literal("skip"),
+    monthlyLimitMicros: positive,
+  })
+  .check(
+    z.refine(
+      ({ timing }) => !("startNow" in timing || "discoverQuestions" in timing),
+    ),
+  );
 
 export const scheduleAction = z.discriminatedUnion("action", [
   z.strictObject({ action: z.enum(["pause", "cancel"]) }),

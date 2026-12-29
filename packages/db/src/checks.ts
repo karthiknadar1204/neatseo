@@ -208,6 +208,19 @@ export function checkService(
       };
     });
   }
+  async function enqueue(tx: Tx, quote: Quote, requestKey: string) {
+    const hold = await spending.reserveCheck(
+      tx,
+      quote.id,
+      requestKey,
+      quote.data.eligible,
+    );
+    const template = await planQuestions(tx, scope, quote);
+    const { rows } = await tx.execute<{ id: string }>(
+      sql`select neatseo.expand_run(${hold.id},${JSON.stringify(template)}::jsonb) as id`,
+    );
+    return { first: required(rows[0]), template };
+  }
   function start({
     quoteId,
     requestKey,
@@ -240,18 +253,7 @@ export function checkService(
         return { id: prior.id };
       }
       const quote = await approved(tx, quoteId, setVersion, approvedEligible);
-      const { eligible } = quote.data;
-      const hold = await spending.reserveCheck(
-        tx,
-        quoteId,
-        requestKey,
-        eligible,
-      );
-      const template = await planQuestions(tx, scope, quote);
-      const { rows } = await tx.execute<{ id: string }>(
-        sql`select neatseo.expand_run(${hold.id},${JSON.stringify(template)}::jsonb) as id`,
-      );
-      return required(rows[0]);
+      return (await enqueue(tx, quote, requestKey)).first;
     });
   }
   async function approved(
@@ -291,6 +293,8 @@ export function checkService(
         undefined,
       );
       return saveSchedule(tx, scope, actor.id, quote, input, async () => {
+        if (input.startNow)
+          return (await enqueue(tx, quote, input.requestKey)).template;
         await spending.recheck(tx, quote);
         return planQuestions(tx, scope, quote);
       });

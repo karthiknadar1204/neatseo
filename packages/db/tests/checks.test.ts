@@ -577,9 +577,15 @@ async function approveSchedule({ spending, plan }: typeof fixture) {
 }
 
 async function due(id: string, minutes: number) {
-  await db`update schedules set next_due_at=date_trunc('millisecond',now())-${minutes}*interval '1 minute',
-    timing=jsonb_set(timing,'{time}',to_jsonb(to_char((now()-${minutes}*interval '1 minute') at time zone (timing->>'timeZone'),'HH24:MI')))
-    where id=${id}`;
+  await db`with simulated as (
+    select id, instant, instant at time zone (timing->>'timeZone') as local_time
+    from schedules, (select date_trunc('millisecond',now())-${minutes}*interval '1 minute' as instant) t
+    where id=${id}
+  )
+  update schedules s set next_due_at=instant, timing=s.timing||jsonb_build_object(
+    'time',to_char(local_time,'HH24:MI'),
+    'weekday',case when s.timing->>'cadence'='weekly' then extract(dow from local_time)::int end
+  ) from simulated where s.id=simulated.id`;
 }
 test("retiring monitoring releases only unsent recurring checks and preserves history", async () => {
   const { checks, spending, plan, w, p } = await setup();
@@ -666,6 +672,62 @@ test("retiring monitoring releases only unsent recurring checks and preserves hi
   expect(await dispatchAssessments(api, vault)).toBe(0);
   expect(await runner.scanSchedules()).toBe(0);
 }, 30000);
+
+test("a weekly activation commits the first sweep exactly once and respects the same pause and cost controls", async () => {
+  const project = await setup();
+  const { checks, spending, w, p } = project;
+  const input = await approveSchedule(project);
+  const approval = {
+    ...input,
+    timing: { ...input.timing, cadence: "weekly" as const, weekday: 1 },
+    startNow: true as const,
+    discoverQuestions: true as const,
+  };
+  await expect(checks.createSchedule(approval)).rejects.toMatchObject({
+    code: "SITE_VERIFICATION_REQUIRED",
+  });
+  expect((await spending.get()).holds).toHaveLength(0);
+  await verifyMonitoring(w, p);
+  const [created, duplicate] = await Promise.all([
+    checks.createSchedule(approval),
+    checks.createSchedule(approval),
+  ]);
+  expect(duplicate).toEqual(created);
+  expect(created).toMatchObject({
+    timing: { ...approval.timing, startNow: true, discoverQuestions: true },
+    status: "active",
+    spentMicros: input.monthlyLimitMicros,
+    occurrences: [{ status: "started", progress: { planned: 4, pending: 4 } }],
+  });
+  expect(new Date(created.nextDueAt!).getUTCDay()).toBe(1);
+  expect(created.nextDueAt).toContain("T04:00:00");
+  const first = created.occurrences[0]!.checkId!;
+  expect((await checks.comparison(first)).map((r) => r.repeat)).toEqual([
+    1, 2, 1, 2,
+  ]);
+  for (const change of [
+    { startNow: undefined },
+    { discoverQuestions: undefined },
+    { requestKey: crypto.randomUUID() },
+  ]) {
+    await expect(
+      checks.createSchedule({ ...approval, ...change }),
+    ).rejects.toMatchObject({ code: "REQUEST_CONFLICT" });
+  }
+  expect((await spending.get()).holds).toHaveLength(1);
+  await due(created.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  expect((await checks.schedules())[0]!.occurrences[0]).toMatchObject({
+    status: "blocked",
+    reason: "MONTHLY_LIMIT_REACHED",
+  });
+  await checks.updateSchedule(created.id, { action: "pause" });
+  expect(await runner.claim(first)).toBeNull();
+  expect(await checks.detail(first)).toMatchObject({
+    outcome: "skipped",
+    error: "SCHEDULE_PAUSED",
+  });
+});
 
 test("each recurring approval limits committed costs and cannot revive a legacy schedule", async () => {
   const project = await setup();

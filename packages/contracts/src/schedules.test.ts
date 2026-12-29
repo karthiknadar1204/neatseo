@@ -26,7 +26,17 @@ test("schedules bind a quote to a set version and local time", () => {
     monthlyLimitMicros: 30_000,
   };
   expect(scheduleInput.parse(input)).toEqual(input);
+  const activation = { startNow: true, discoverQuestions: true } as const;
+  const approval = { ...input, ...activation };
+  expect(scheduleInput.parse(approval)).toEqual(approval);
+  expect(timing.parse({ ...daily, ...activation })).toEqual({
+    ...daily,
+    ...activation,
+  });
   for (const change of [
+    { timing: { ...daily, ...activation } },
+    { startNow: "true" },
+    { discoverQuestions: "yes" },
     { capMicros: 3_000 },
     { setVersion: null },
     { requestKey: undefined },

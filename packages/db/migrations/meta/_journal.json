@@ -498,6 +498,13 @@
       "when": 1798559022165,
       "tag": "0097_google_ai_mode",
       "breakpoints": true
+    },
+    {
+      "idx": 98,
+      "version": "7",
+      "when": 1798560741109,
+      "tag": "0098_visibility_activation",
+      "breakpoints": true
     }
   ]
 }

@@ -99,7 +99,16 @@ export async function saveSchedule(
   input: ScheduleInput,
   plan: () => Promise<PlannedQuestion[]>,
 ) {
-  const { requestKey, quoteId, timing, missed, monthlyLimitMicros } = input;
+  const { requestKey, quoteId, missed, monthlyLimitMicros } = input;
+  if ("startNow" in input.timing || "discoverQuestions" in input.timing)
+    throw new WorkspaceError(409, "APPROVAL_CHANGED");
+  const timing = {
+    ...input.timing,
+    ...(input.startNow && { startNow: input.startNow }),
+    ...(input.discoverQuestions && {
+      discoverQuestions: input.discoverQuestions,
+    }),
+  };
   const capMicros = quote.data.cost.total;
   if (
     !Number.isSafeInteger(monthlyLimitMicros) ||
