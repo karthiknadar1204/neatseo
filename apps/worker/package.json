@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "if [ -n \"$CHECK_VAULT_KEY\" ]; then bun src/index.ts; else bun --watch src/index.ts; fi",
-    "build": "bun build src/index.ts --target bun --outdir dist",
+    "build": "bun build src/index.ts --target bun --external @repo/db --outdir dist",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",

@@ -1,4 +1,9 @@
+import { warmContextEncoder } from "@repo/db";
 import app, { config, database } from "./index";
+
+void warmContextEncoder().catch(() =>
+  console.warn(JSON.stringify({ event: "context_keyword_search_only" })),
+);
 
 const server = Bun.serve({
   hostname: process.env.INNGEST_DEV === "1" ? "127.0.0.1" : undefined,

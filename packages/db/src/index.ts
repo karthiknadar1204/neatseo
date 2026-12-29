@@ -208,3 +208,4 @@ export { discoveryService } from "./discovery-service";
 export {runDiscoveryJob,dueDiscoveryProjects} from "./discovery-jobs";
 export {businessContext,claimContext,dueContext,finishContext,resumeContext,signalContext} from "./business-context";
 export * from "./context-analysis";
+export { warmContextEncoder } from "./context-encoder";

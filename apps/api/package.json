@@ -4,7 +4,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun --watch src/server.ts",
-    "build": "bun build src/server.ts --target bun --external playwright-core --outfile dist/index.js && bun build src/site-renderer.ts --target node --external playwright-core --outfile dist/site-renderer.mjs",
+    "build": "bun build src/server.ts --target bun --external @repo/db --external playwright-core --outfile dist/index.js && bun build src/site-renderer.ts --target node --external playwright-core --outfile dist/site-renderer.mjs",
     "start": "bun dist/index.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
