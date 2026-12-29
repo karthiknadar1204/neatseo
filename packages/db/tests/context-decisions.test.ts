@@ -121,6 +121,7 @@ function price(value: string, market: string | null): ContextClaim {
     subject: "Pro",
     property: "price",
     value,
+    valueMode: "single",
     product: null,
     plan: "Pro",
     units: "₹",
@@ -323,6 +324,74 @@ test("Keyword and semantic retrieval respect project boundaries, public wording,
   expect(exact.matches.at(-1)?.via).toBe("keyword");
   expect(exact.matches.length).toBeGreaterThan(1);
 }, 180000);
+
+test("Only exclusive current settings block copy, while supported formats and new audiences coexist", async () => {
+  const p = await project();
+  const defaultView = (value: string): ContextClaim => ({
+    quote: "The default view is " + value + ".",
+    subject: "Workspace",
+    property: "default view",
+    value,
+    valueMode: "single",
+    product: null,
+    plan: null,
+    units: null,
+    period: null,
+    language: "en",
+    market: null,
+    audience: null,
+    stage: null,
+    effectiveFrom: null,
+    effectiveUntil: null,
+    negated: false,
+    replaces: false,
+    uncertain: false,
+  });
+  const board = defaultView("Board");
+  const calendar = defaultView("Calendar");
+  const { fact } = await attach(p, "slack", board.quote, board);
+  await p.service.review(fact.id, "approve", {
+    route: p.route,
+    publicText: board.quote,
+  });
+  expect(await p.visible(new Date(), p.route)).toHaveLength(1);
+  const { fact: change } = await attach(p, "notion", calendar.quote, calendar);
+  expect(change.status).toBe("disputed");
+  expect(await p.visible(new Date(), p.route)).toBeEmpty();
+  for (const [provider, value] of [
+    ["slack", "PDF"],
+    ["google-docs", "CSV"],
+  ] as const) {
+    const format: ContextClaim = {
+      ...board,
+      subject: "Export",
+      property: "supported formats",
+      value,
+      valueMode: "multiple",
+      quote: "Export is available as " + value + ".",
+      stage: "beta",
+    };
+    const { fact } = await attach(p, provider, format.quote, format);
+    expect(fact.evidence[0]?.stage).toBe("beta");
+    expect(fact.status).toBe("suggested");
+    if (provider === "google-docs")
+      expect(fact.detail?.relationship).toBe("complementary");
+  }
+  const limited = {
+    ...board,
+    quote: "The default view for visitors is List.",
+    value: "List",
+    audience: "visitors",
+  };
+  const { fact: scoped } = await attach(
+    p,
+    "google-docs",
+    limited.quote,
+    limited,
+  );
+  expect(scoped.status).toBe("requested");
+  expect(await p.visible(new Date(), p.route)).toBeEmpty();
+});
 
 test("New overlapping current prices withhold one property until an owner separates markets, regardless of import order", async () => {
   for (const pair of [

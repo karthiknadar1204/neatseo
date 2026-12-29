@@ -112,12 +112,12 @@ test("Slack history pagination keeps each reply once and updates the original lo
   ]);
   expect(before).toHaveLength(2);
   expect(before[0]).toMatchObject({
-    stage: "proposal",
+    stage: "discussion",
     threadRoot: root,
     location: team + ":" + channel + ":" + root,
   });
   expect(before[1]).toMatchObject({
-    stage: "beta",
+    stage: "discussion",
     threadRoot: root,
     location: team + ":" + channel + ":" + reply,
   });
@@ -136,7 +136,8 @@ test("Slack history pagination keeps each reply once and updates the original lo
     { ...answer, text: "We plan to launch in June." },
   ]);
   expect(edited[1]?.location).toBe(before[1]?.location);
-  expect(edited[1]?.stage).toBe("plan");
+  expect(edited[1]?.stage).toBe("discussion");
+  expect(edited[1]?.text).toBe("We plan to launch in June.");
   const deleted = slackPassages(current, root, [
     { ...first, reply_count: 0 },
     { ...answer, subtype: "tombstone" },
@@ -168,32 +169,49 @@ test("Incomplete histories and unrelated replies cannot produce a current snapsh
   ).toThrow("complete history");
 });
 
-test("Explicit general availability stays a suggestion and narrowed threads cannot signal public release", () => {
-  const release = {
-    ts: root,
-    text: "The export is now available to everyone.",
-  };
-  const [item] = slackPassages(current, root, [release]);
-  expect(item?.stage).toBe("release");
-  expect(item).not.toHaveProperty("approved");
+test("Slack announcements and proposals stay unclassified until authorized analysis", () => {
   for (const text of [
-    "Limited to beta users.",
-    "Only for paying customers.",
-    "We plan to release publicly later.",
-    "Is it ready?",
-  ]) {
-    const thread = slackPassages(current, root, [release, { ...answer, text }]);
-    expect(thread.some((p) => p.stage === "release")).toBe(false);
-  }
-  for (const text of [
+    "The export is now available to everyone.",
+    "La exportación ya está disponible para todos.",
+    "すべてのユーザーがエクスポートできるようになりました。",
+    "Could we launch this next week?",
+    "Et si on lançait la fonctionnalité demain ?",
     "This is not yet available.",
     "Draft copy: the export is now available to everyone.",
     "決定前の案です。",
     "The annual plan includes ten seats.",
   ]) {
-    expect(slackPassages(current, root, [{ ts: root, text }])[0]?.stage).toBe(
-      "discussion",
+    const [item] = slackPassages(current, root, [{ ts: root, text }]);
+    expect(item).toMatchObject({ text, stage: "discussion" });
+    expect(item).not.toHaveProperty("approved");
+    expect(item).not.toHaveProperty("publicText");
+  }
+});
+
+test("Slack preserves corrections in chronological order without inferring publication", () => {
+  const release = "The export is now available to everyone.";
+  for (const correction of [
+    "Limited to beta users.",
+    "Only for paying customers.",
+    "We plan to release publicly later.",
+    "Is it ready?",
+    "Corrección: solo está disponible en el plan de pago.",
+    "対象は招待されたユーザーのみです。",
+  ]) {
+    const { messages } = slackPage(
+      {
+        ok: true,
+        messages: [
+          { ...answer, text: correction },
+          { ...first, text: release, user: account.user_id },
+        ],
+      },
+      new Set(),
     );
+    const thread = slackPassages(current, root, messages);
+    expect(thread.map((p) => p.text)).toEqual([release, correction]);
+    expect(thread.map((p) => p.stage)).toEqual(["discussion", "discussion"]);
+    expect(thread.map((p) => p.threadRoot)).toEqual([root, root]);
   }
 });
 

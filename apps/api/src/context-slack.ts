@@ -133,38 +133,6 @@ export function slackPage(raw: unknown, seen: ReadonlySet<string>) {
   return { messages: page.messages, cursor };
 }
 
-function stage(text: string): NonNullable<Passage["stage"]> {
-  const statement = text.trim().toLowerCase();
-  if (
-    /\b(beta|early access|private preview|invite[- ]only|pilot)\b/.test(
-      statement,
-    )
-  )
-    return "beta";
-  if (
-    /\?|\b(propos(?:e|ed|al|ing)|suggest(?:ed|ion)?|could|should|idea|what if)\b/.test(
-      statement,
-    )
-  )
-    return "proposal";
-  if (
-    /\b(plans? to|planned|planning|roadmap|scheduled|will|aiming|target(?:ing)?|next week|tomorrow|upcoming)\b/.test(
-      statement,
-    )
-  )
-    return "plan";
-  if (
-    /\b(?:is|are) now (?:generally available|publicly available|(?:available|live) (?:for|to) (?:everyone|all (?:users|customers)))\b/.test(
-      statement,
-    ) &&
-    !/[<>"]|\b(not|no|never|if|only|except|internal|limited|until|draft|might|maybe|unless|pending|would|may|but|soon)\b/.test(
-      statement,
-    )
-  )
-    return "release";
-  return "discussion";
-}
-
 function active(message: Message) {
   return (
     !message.hidden &&
@@ -227,13 +195,8 @@ export function slackPassages(
       structure: item.ts === root ? "Slack message" : "Slack reply",
       text: item.text,
       url: url.href,
-      stage: stage(item.text),
+      stage: "discussion",
     });
-  }
-  if (passages.some((p) => p.stage !== "release")) {
-    for (const passage of passages) {
-      if (passage.stage === "release") passage.stage = "discussion";
-    }
   }
   return passages;
 }

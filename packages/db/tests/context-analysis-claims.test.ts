@@ -23,6 +23,7 @@ const claim: ContextClaim = {
   subject: "Pro",
   property: "monthly fee",
   value: "€50",
+  valueMode: "single",
   product: null,
   plan: "Pro",
   audience: null,
@@ -162,6 +163,68 @@ test("Extraction excludes feedback, instructions and links from unrelated docume
     format: "json",
     search: false,
   });
+});
+
+test("A property can have several values or one exclusive value in any language", () => {
+  const view: ContextClaim = {
+    ...claim,
+    subject: "Vista",
+    property: "default view",
+    quote: "La vista inicial es Calendario.",
+    value: "Calendario",
+    valueMode: "single",
+    units: null,
+    period: null,
+    plan: null,
+    market: null,
+  };
+  const board: ContextClaim = {
+    ...view,
+    quote: "La vista inicial es Tablero.",
+    value: "Tablero",
+  };
+  for (const [a, b] of [
+    [view, board],
+    [board, view],
+  ] as const) {
+    expect(contextRelation(a, b)).toBe("conflicting");
+    expect(
+      contextRelation(
+        { ...a, audience: "Editors" },
+        { ...b, audience: "Guests" },
+      ),
+    ).toBe("complementary");
+    expect(contextRelation(a, { ...b, valueMode: "unknown" })).toBe(
+      "ambiguous",
+    );
+    expect(
+      contextRelation(
+        { ...a, valueMode: undefined },
+        { ...b, valueMode: undefined },
+      ),
+    ).toBe("unclassified");
+    expect(
+      contextRelation(
+        { ...a, property: "supported views", valueMode: "multiple" },
+        { ...b, property: "supported views", valueMode: "multiple" },
+      ),
+    ).toBe("complementary");
+  }
+  expect(
+    contextRelation(
+      { ...claim, property: "supported size", valueMode: "multiple" },
+      {
+        ...claim,
+        property: "supported size",
+        value: "€70",
+        valueMode: "multiple",
+      },
+    ),
+  ).toBe("complementary");
+  const input = new Map([[id, { text: view.quote, location: "section" }]]);
+  expect(
+    validatedClaims(input, response({ ...view, valueMode: undefined })),
+  ).toBeUndefined();
 });
 
 test("Semantic duplicates need an authorized match with identical scope and values", () => {

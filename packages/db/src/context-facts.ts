@@ -175,7 +175,14 @@ function passageKey(docs: Map<string, DocumentRow>, proof: Proof) {
   const doc = docs.get(proof.documentId);
   const entry = doc?.passages[proof.index];
   if (!doc || !entry) return proofKey(proof);
-  return contextDigest([doc.sourceId, entry.location, entry.text, entry.stage]);
+  return contextDigest([
+    doc.sourceId,
+    entry.location,
+    entry.text,
+    entry.stage,
+    entry.surrounding,
+    entry.headingPath,
+  ]);
 }
 
 function nextVersion(
@@ -481,6 +488,10 @@ function present(
       const entry = doc?.passages[proof.index];
       if (!source || !doc || !visible(source) || !entry) continue;
       passage ??= entry;
+      const extracted = contextClaims(source, entry);
+      const interpretation = extracted?.find((c) =>
+        propertyVariants(c).includes(row.key),
+      );
       evidence.push({
         id: proofKey(proof),
         documentId: doc.id,
@@ -493,7 +504,9 @@ function present(
         language: entry.language,
         links: entry.links,
         structure: entry.structure,
-        stage: entry.stage,
+        stage: interpretation
+          ? (interpretation.stage ?? undefined)
+          : entry.stage,
         threadRoot: entry.threadRoot,
         author: doc.author,
         modifiedAt: doc.modifiedAt?.toISOString() ?? null,
@@ -523,7 +536,7 @@ function present(
         ? row.status
         : relation?.relationship === "conflicting"
           ? "disputed"
-          : relation?.uncertain && !row.decidedAt
+          : relation?.uncertain
             ? "requested"
             : validStatus(row, now),
       at: row.createdAt.toISOString(),

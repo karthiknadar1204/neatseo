@@ -171,9 +171,11 @@ export function comparisons(
         ? "complementary"
         : contextRelation(one, two);
       if (relation === "unrelated" || relation === "duplicate") continue;
-      if (relation === "ambiguous") {
-        if (!a.decidedAt) set(a, b, "complementary", true);
-        if (!b.decidedAt) set(b, a, "complementary", true);
+      if (relation === "ambiguous" || relation === "unclassified") {
+        if (!a.decidedAt || relation === "unclassified")
+          set(a, b, "complementary", true);
+        if (!b.decidedAt || relation === "unclassified")
+          set(b, a, "complementary", true);
         continue;
       }
       if (relation === "updated") {

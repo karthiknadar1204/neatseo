@@ -34,7 +34,7 @@ test("Section boundaries and Slack threads keep surrounding context separate fro
     undefined,
     "For annual plans only.",
     undefined,
-    undefined,
+    "No, still in beta.",
     "Is it released?",
     undefined,
   ]);

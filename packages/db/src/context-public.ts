@@ -138,7 +138,12 @@ export async function publicContextFacts(
     at,
   );
   for (const { id, key, detail } of eligible) {
-    if (!detail?.publicText || related.get(key)?.relationship === "conflicting")
+    const relation = related.get(key);
+    if (
+      !detail?.publicText ||
+      relation?.relationship === "conflicting" ||
+      relation?.uncertain
+    )
       continue;
     const proofs = available.get(key)?.filter((p) => {
       const doc = byDoc.get(p.documentId)!;

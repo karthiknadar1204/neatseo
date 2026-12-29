@@ -137,6 +137,7 @@ export const modelTask = z.discriminatedUnion("kind", [
     ),
     state: z.json(),
     format: z.enum(["json", "text", "svg"]),
+    responseSchema: z.optional(z.literal("context_claims")),
     search: z.boolean(),
     maxOutputTokens: z.int().check(z.gte(1), z.lte(16000)),
   }),

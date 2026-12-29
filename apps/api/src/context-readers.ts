@@ -212,13 +212,23 @@ type Passage = Extract<ContextRead, { passages: unknown }>["passages"][number];
 
 export function sourcePassages(items: Passage[]) {
   const roots = new Map<string, string>();
+  const replies = new Map<string, string>();
+  for (const { threadRoot, structure, text } of items) {
+    if (!threadRoot || structure !== "Slack reply") continue;
+    const earlier = replies.get(threadRoot);
+    replies.set(
+      threadRoot,
+      (earlier ? earlier + "\n" + text : text).slice(-500),
+    );
+  }
   return items.flatMap((item, index) => {
     const previous = items[index - 1];
     let surrounding: string | undefined;
     if (item.threadRoot) {
-      surrounding = roots.get(item.threadRoot);
-      if (item.structure === "Slack message")
+      if (item.structure === "Slack message") {
+        surrounding = replies.get(item.threadRoot);
         roots.set(item.threadRoot, item.text);
+      } else surrounding = roots.get(item.threadRoot);
     } else if (
       previous &&
       !previous.kind &&

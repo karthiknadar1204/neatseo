@@ -1,5 +1,6 @@
 import {
   automationModel,
+  contextExtractionFormat,
   count,
   judgeAnswers,
   matchesRoute,
@@ -79,7 +80,12 @@ export function modelPayload(
   const input = JSON.stringify(
     judge ? { state: task.state, questions: task.questions } : task.state,
   );
-  const schema = judge ? answerSchema(task.questions) : null;
+  const schemaName = judge ? "judgments" : task.responseSchema;
+  const schema = judge
+    ? answerSchema(task.questions)
+    : schemaName && json && !task.search
+      ? portableSchema(contextExtractionFormat(), false)
+      : null;
   const tokens = judge ? 8192 : task.maxOutputTokens;
   const search = !judge && task.search;
   const protocol = monitoringProtocol(supplier, model);
@@ -145,7 +151,7 @@ export function modelPayload(
     };
   }
   const format = schema
-    ? { type: "json_schema", strict: true, name: "judgments", schema }
+    ? { type: "json_schema", strict: true, name: schemaName, schema }
     : json
       ? { type: "json_object" }
       : null;
@@ -178,7 +184,7 @@ export function modelPayload(
         response_format: schema
           ? {
               type: "json_schema",
-              json_schema: { name: "judgments", strict: true, schema },
+              json_schema: { name: schemaName, strict: true, schema },
             }
           : format,
       }),

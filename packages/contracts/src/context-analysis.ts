@@ -4,11 +4,11 @@ import { item } from "./text";
 
 const optionalDetail = z.nullable(item(160));
 export const contextClaim = z.strictObject({
-  equivalentTo: z.optional(z.nullable(item(64))),
   quote: item(4000),
   subject: item(160),
   property: item(160),
   value: item(400),
+  valueMode: z.enum(["single", "multiple", "unknown"]),
   product: optionalDetail,
   plan: optionalDetail,
   audience: optionalDetail,
@@ -24,11 +24,15 @@ export const contextClaim = z.strictObject({
   uncertain: z.boolean(),
   negated: z.boolean(),
   replaces: z.boolean(),
+  equivalentTo: z.optional(z.nullable(item(64))),
 });
 export type ContextClaim = Omit<
   z.infer<typeof contextClaim>,
-  "equivalentTo"
-> & { canonicalValue?: string };
+  "equivalentTo" | "valueMode"
+> & {
+  canonicalValue?: string;
+  valueMode?: z.infer<typeof contextClaim>["valueMode"];
+};
 export const contextExtraction = z.strictObject({
   passages: z
     .array(
@@ -39,6 +43,17 @@ export const contextExtraction = z.strictObject({
     )
     .check(z.maxLength(32)),
 });
+
+export function contextExtractionFormat() {
+  const schema = z.toJSONSchema(contextExtraction, {
+    override({ jsonSchema }) {
+      if (jsonSchema.properties)
+        jsonSchema.required = Object.keys(jsonSchema.properties);
+    },
+  });
+  delete schema.$schema;
+  return schema;
+}
 
 export type ContextReceipt = ModelRoute & {
   id: string;

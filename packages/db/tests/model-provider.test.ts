@@ -17,6 +17,7 @@ import {
   nextAttempt,
   readModelAttempt,
 } from "../src/model-provider";
+import { extractionTask } from "../src/context-analysis-claims";
 
 const jev: ModelPin = {
   model: jevModel.model,
@@ -30,6 +31,46 @@ const mini: ModelPin = {
   version: 2,
 };
 const plan: ModelPlan = { primary: jev, fallback: mini, effort: "low" };
+test("Context extraction requires explicit judgments and allows missing qualifiers", () => {
+  const request = extractionTask(
+    new Map([
+      [
+        "entry",
+        { text: "New workspaces open in calendar view.", location: "Guide" },
+      ],
+    ]),
+    new Map(),
+  );
+  const payload = modelPayload(mini, request, "low", false);
+  expect(payload).toHaveProperty(
+    "text.format",
+    expect.objectContaining({
+      name: "context_claims",
+      type: "json_schema",
+      strict: true,
+    }),
+  );
+  const item =
+    "text.format.schema.properties.passages.items.properties.claims.items";
+  expect(payload).toHaveProperty(item + ".additionalProperties", false);
+  expect(payload).toHaveProperty(
+    item + ".required",
+    expect.arrayContaining(["valueMode", "replaces", "equivalentTo"]),
+  );
+  expect(payload).toHaveProperty(item + ".properties.replaces.type", "boolean");
+  expect(payload).toHaveProperty(item + ".properties.valueMode.enum", [
+    "single",
+    "multiple",
+    "unknown",
+  ]);
+  expect(payload).toHaveProperty(
+    item + ".properties.market.anyOf",
+    expect.arrayContaining([{ type: "null" }]),
+  );
+  expect(() => modelPayload(jev, request, "low", false)).toThrow(
+    "Unsupported role",
+  );
+});
 const questions = judgmentQuestions.parse({
   fit: { type: "noul", instructions: "Does this help a customer?" },
   action: {
