@@ -13,7 +13,13 @@ import {
   synchronizeArticle,
 } from "./editorial-checks";
 import { editorialJudge, editorialRepair } from "./editorial-judge";
-import { applyRepair, rewriteTask } from "./editorial-judge-repair";
+import {
+  applyRepair,
+  rebuildDisputedSections,
+  rewriteTask,
+} from "./editorial-judge-repair";
+import { disputedClaims, researchDisputes } from "./editorial-evidence";
+import { hasMissingSection, restoreLinkedSections } from "./editorial-sections";
 import { snapshot } from "./editorial-service";
 import type { EditorialContext } from "./editorial-context";
 
@@ -92,6 +98,51 @@ export async function reviewPass(
   const progress = { ...required(run.context.verification) };
   const history = structuredClone(required(run.editorial));
   const revision = required(history.revisions.at(-1));
+  const previous = history.revisions.at(-2);
+  if (
+    progress.parked &&
+    !progress.evidenceRepair &&
+    revision.origin === "verify" &&
+    previous?.markdown === revision.markdown &&
+    previous.report &&
+    disputedClaims(previous.report.issues).length
+  )
+    progress.evidenceRepair = {
+      phase: "research",
+      revision: previous.revision,
+    };
+  const recovery = progress.evidenceRepair;
+  if (recovery && recovery.phase !== "done") {
+    const report = required(
+      history.revisions.find((r) => r.revision === recovery.revision)?.report,
+    );
+    if (recovery.phase === "research") {
+      const evidence = await researchDisputes(ctx, report.issues, runtime);
+      progress.evidenceRepair = { ...recovery, phase: "rewrite" };
+      return {
+        evidence,
+        editorial: history,
+        context: { ...run.context, verification: progress },
+        step: "Rebuilding disputed sections from verified evidence",
+        reason: null,
+      };
+    }
+    const repaired = await rebuildDisputedSections(ctx, report.issues, runtime);
+    const draft = synchronizeArticle({ ...ctx, draft: repaired });
+    if (draft.markdown !== revision.markdown)
+      history.revisions.push(
+        snapshot(ctx.plan, draft, "repair", revision.revision + 1, new Date()),
+      );
+    progress.evidenceRepair = { ...recovery, phase: "done" };
+    return {
+      draft,
+      editorial: history,
+      signature: editorialSignature(ctx.plan, draft, ctx.input.keyword),
+      context: { ...run.context, verification: progress },
+      step: "Checking the revised article",
+      reason: null,
+    };
+  }
   if (progress.rewrite) {
     const { feedback, requestedBy, request } = progress.rewrite;
     const { task, targets } = rewriteTask(ctx, feedback);
@@ -132,7 +183,13 @@ export async function reviewPass(
     };
   }
   revision.ownerFacts = ctx.input.ownerFacts;
-  const initial = editorialChecks(ctx);
+  const restore = !progress.restored && hasMissingSection(ctx);
+  const structure = restore ? await restoreLinkedSections(ctx, runtime) : null;
+  if (restore) progress.restored = true;
+  const initial = editorialChecks(
+    structure ? { ...ctx, draft: structure.draft } : ctx,
+  );
+  if (structure) initial.fixes.push(...structure.fixes);
   let normalized = { ...ctx, plan: initial.plan, draft: initial.draft };
   const numeric = initial.issues.filter(
     (i) => i.code === "unsupported_number" && i.severity === "block",
@@ -181,11 +238,23 @@ export async function reviewPass(
   let next = reviewed;
   progress.passes++;
   let retry = false;
-  if (
+  const canRepair =
     blocking.length &&
     !blocking.some((i) => i.code === "unjudged") &&
-    progress.passes < passLimit
+    progress.passes < passLimit;
+  if (
+    canRepair &&
+    !progress.manual &&
+    !progress.evidenceRepair &&
+    progress.patches > 0 &&
+    disputedClaims(blocking).length
   ) {
+    progress.evidenceRepair = {
+      phase: "research",
+      revision: revision.revision,
+    };
+    retry = true;
+  } else if (canRepair) {
     const mode = preflight
       ? "numeric"
       : progress.patches < patchLimit
@@ -236,11 +305,14 @@ export async function reviewPass(
     editorial: history,
     signature: editorialSignature(next.plan, next.draft, ctx.input.keyword),
     context: { ...run.context, verification: progress },
-    step: retry
-      ? "Rechecking editorial repairs"
-      : blocking.length
-        ? "Needs revision"
-        : "Ready for review",
+    step:
+      progress.evidenceRepair?.phase === "research"
+        ? "Researching disputed claims"
+        : retry
+          ? "Rechecking editorial repairs"
+          : blocking.length
+            ? "Needs revision"
+            : "Ready for review",
     reason:
       !retry && blocking.length
         ? [...new Set(blocking.map((i) => i.message))].join(" ").slice(0, 800)

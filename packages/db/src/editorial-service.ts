@@ -1,4 +1,4 @@
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import {
   safeUrl,
   publicationLocked,
@@ -10,7 +10,13 @@ import {
   type EditorialRevision,
 } from "@repo/contracts";
 import { archiveWebsiteCharges, queueNative, nativeView } from "./native-plan";
-import { articleRuns as runs, type ArticleRun } from "./article-schema";
+import {
+  articleRuns as runs,
+  latestManuscript,
+  type ArticleRun,
+} from "./article-schema";
+import { recoverableReview } from "./article-review-state";
+import { authorizeArticle, ArticlePaused } from "./article-provider";
 import { articleAuthorization, ongoing } from "./article-input";
 import { editorialSignature, synchronizeArticle } from "./editorial-checks";
 import {
@@ -128,28 +134,26 @@ export async function changeEditorial(
     sql`${runs.input}#>>'{profile,url}'=${site.url}`,
   );
   const [found] = await tx
-    .select()
+    .select({
+      ...getTableColumns(runs),
+      latest: sql<boolean>`(${latestManuscript})`,
+      recoverable: recoverableReview,
+    })
     .from(runs)
     .where(and(match, eq(runs.id, command.id)))
     .for("update");
   const run = required(found);
+  const recovering = run.recoverable && command.action === "verify";
   if (
     run.updatedAt.toISOString() !== command.updatedAt ||
-    run.status !== "completed" ||
+    !run.latest ||
+    (!recovering && run.status !== "completed") ||
     publicationLocked(run.context.publication?.view.status) ||
     run.editorial?.state === "discarded"
   )
     changed();
-  const [latest] = await tx
-    .select({ id: runs.id })
-    .from(runs)
-    .where(
-      and(match, eq(runs.ideaId, run.ideaId), eq(runs.status, "completed")),
-    )
-    .orderBy(desc(runs.createdAt), desc(runs.id))
-    .limit(1);
   const idea = state.displayed.find((row) => row.id === run.ideaId);
-  if (latest?.id !== run.id || !idea || idea.status !== "review") changed();
+  if (!idea || idea.status !== (recovering ? "parked" : "review")) changed();
   const now = new Date(Math.max(+state.now, +run.updatedAt + 1));
   const build = nativeView(
     run.context.native ?? null,
@@ -267,6 +271,7 @@ export async function changeEditorial(
   const { authorization } = await researchAuthorization(tx, scope, vault);
   const context = {
     ...run.context,
+    recovery: undefined,
     publication: undefined,
     native: undefined,
     previous: "review" as const,
@@ -275,6 +280,7 @@ export async function changeEditorial(
     authorization: await articleAuthorization(tx, scope, authorization),
     verification: {
       start: current.revision,
+      ...(recovering && { parked: true }),
       ...(command.action === "rewrite" && {
         rewrite: {
           feedback: command.feedback,
@@ -288,6 +294,14 @@ export async function changeEditorial(
       numeric: false,
     },
   };
+  if (recovering) {
+    try {
+      await authorizeArticle(tx, scope, { ...run, context }, vault, actor.id);
+    } catch (error) {
+      if (error instanceof ArticlePaused) unavailable();
+      throw error;
+    }
+  }
   if (command.action === "rewrite") context.verification.start++;
   else if (current.report) {
     history.revisions.push(
@@ -304,12 +318,15 @@ export async function changeEditorial(
   history.state = "checking";
   await changeIdea(tx, state, idea, {
     status: "scheduled",
-    startedAt: idea.startedAt ?? now,
+    startedAt: idea.startedAt ?? (recovering ? run.createdAt : now),
+    reason: null,
   });
   return save(
     command.action === "rewrite"
       ? "Revising the draft from feedback"
-      : "Verifying the draft",
+      : recovering
+        ? "Recovering the saved draft"
+        : "Verifying the draft",
     {
       context,
       stage: "verify",

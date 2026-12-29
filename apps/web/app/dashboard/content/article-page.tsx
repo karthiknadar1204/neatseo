@@ -86,6 +86,14 @@ const prompts = {
     "Verify draft",
     "Run editorial checks and repair supported issues. Additional AI requests can use your provider credits.",
   ],
+  recover: [
+    "Recover draft",
+    "Reuse the saved draft and evidence. AI checks, repairs and one targeted search through your project’s DataForSEO connection may use credits. Previous revisions stay available. You’ll review the result before publication.",
+  ],
+  stopVerification: [
+    "Stop verification",
+    "Keep this revision and stop checking it. Provider requests already sent may still incur charges.",
+  ],
   implement: [
     "Build preview",
     "Build and check the article in isolation. Your AI provider may receive selected website code and screenshots and use provider credits. If automatic publishing is enabled, a successful build can open a pull request or deploy your website.",
@@ -111,6 +119,30 @@ const prompts = {
     "Stop this article and pause automation. Provider requests already sent may still incur charges.",
   ],
 } as const;
+function confirmation(
+  action: Action["action"],
+  article: ArticleDetail | undefined,
+  hasFeedback: boolean,
+): readonly [string, string] {
+  if (action === "verify" && article?.status === "parked")
+    return prompts.recover;
+  if (action === "cancel" && article?.stage === "verify")
+    return prompts.stopVerification;
+  if (action === "resume")
+    return [
+      article?.stage === "verify" ? "Resume verification" : prompts.resume[0],
+      article?.status === "uncertain"
+        ? "Reuse saved results to continue verification. Missing claim results will be flagged. Remaining checks and repairs may use your connected provider."
+        : prompts.resume[1],
+    ];
+  if (action === "discard" && hasFeedback)
+    return [
+      prompts.discard[0],
+      "This also deletes your unsent feedback. " + prompts.discard[1],
+    ];
+  return prompts[action];
+}
+
 type Props = {
   id: string;
   path: string;
@@ -282,6 +314,11 @@ function Review({
   const approved = data.review === "approved" && !data.superseded;
   const showPreview = approved || !!implementation || !!data.publication;
   const verifying = data.stage === "verify";
+  const parkedReview =
+    status === "parked" && verifying && data.review === "blocked";
+  const blockers = data.editorial?.revisions
+    .at(-1)
+    ?.report?.issues.filter((issue) => issue.severity === "block").length;
   const reconcile =
     verifying &&
     status === "uncertain" &&
@@ -466,8 +503,53 @@ function Review({
           />
         )}
       </header>
+      {parkedReview && (
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
+          <div className="grid min-w-0 flex-1 basis-60 gap-1">
+            <p className="font-medium">
+              Draft parked after editorial checks
+              {!!blockers &&
+                ` · ${blockers} ${blockers === 1 ? "issue" : "issues"} to resolve`}
+            </p>
+            <p className="text-sm text-muted-foreground">
+              {data.canRecover
+                ? "Neatseo can repair the saved draft and check it again. You’ll review the result before publication."
+                : "The draft needs corrections. Review the flagged passages and check the topic’s status in the queue."}
+            </p>
+          </div>
+          <div className="flex flex-wrap gap-2">
+            {tab !== "review" && (
+              <Button
+                size="sm"
+                variant="outline"
+                onClick={() => change("review")}
+              >
+                View checks
+              </Button>
+            )}
+            {editable && data.canRecover ? (
+              <Button
+                size="sm"
+                onClick={() =>
+                  confirm({ action: "verify", id, updatedAt: data.updatedAt })
+                }
+              >
+                <WandSparkles /> Recover draft
+              </Button>
+            ) : (
+              <Link
+                href={projectHref(base, "/queue")}
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+              >
+                View queue
+              </Link>
+            )}
+          </div>
+        </div>
+      )}
       {(active(data) ||
-        (reason &&
+        (!parkedReview &&
+          reason &&
           !(tab === "review" && data.editorial?.revisions.at(-1)?.report))) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
           {(active(data) || status === "parked") && (
@@ -480,9 +562,7 @@ function Review({
                   ? "Automatic retry scheduled"
                   : verifying && interrupted
                     ? "Verification interrupted"
-                    : verifying
-                      ? "Editorial checks"
-                      : stepTitle(data.step)}
+                    : stepTitle(data.step)}
               </p>
             )}
             {message && <p className="text-muted-foreground">{message}</p>}
@@ -947,6 +1027,7 @@ export default function ArticlePage({
   const [version, refresh] = useState(0);
   const [editing, edit] = useState<ArticleDetail>();
   const [command, confirm] = useState<Action | null>(null);
+  const prompt = command && confirmation(command.action, article, hasFeedback);
   const { run, pending, error, clearError } = useMutation();
   const guard = useDiscard(
     hasFeedback && !editing,
@@ -1134,25 +1215,10 @@ export default function ArticlePage({
         !failed && <Placeholder shape="article" label="Loading article" />
       )}
       <DiscardDialog guard={guard} pending={pending} />
-      {command && (
+      {command && prompt && (
         <Confirm
-          title={
-            article?.stage === "verify" && command.action === "cancel"
-              ? "Stop verification"
-              : article?.stage === "verify" && command.action === "resume"
-                ? "Resume verification"
-                : prompts[command.action][0]
-          }
-          detail={
-            article?.stage === "verify" && command.action === "cancel"
-              ? "Keep this revision and stop checking it. Provider requests already sent may still incur charges."
-              : command.action === "resume" && article?.status === "uncertain"
-                ? "Reuse saved results and continue verification. Missing claim results will be flagged. Remaining checks and repairs may use your connected provider."
-                : command.action === "discard" && hasFeedback
-                  ? "This also deletes your unsent feedback. " +
-                    prompts.discard[1]
-                  : prompts[command.action][1]
-          }
+          title={prompt[0]}
+          detail={prompt[1]}
           command={command}
           pending={pending}
           error={error}

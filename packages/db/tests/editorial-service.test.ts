@@ -3075,6 +3075,97 @@ test("44C · Rejected scheduled drafts keep the evidence, release the slot and n
   }
 });
 
+test("only the latest parked quality review can restart in place and return to human review", async () => {
+  const { scope, service, setup } = await project("Editorial recovery");
+  await setup.edit({ review: false });
+  await projectCredential(
+    api,
+    owner,
+    scope.workspaceId,
+    scope.projectId,
+    "openai",
+    vault,
+  );
+  const row = await manuscript(scope, "weekend study");
+  const blocked = structuredClone(row.editorial!);
+  blocked.state = "blocked";
+  blocked.revisions[0]!.report!.issues.push({
+    severity: "block",
+    message: "Unsupported claim",
+    code: "unsupported_claim",
+  });
+  await admin.db
+    .update(contentIdeas)
+    .set({ status: "parked", reason: "Unsupported claim" })
+    .where(eq(contentIdeas.id, row.ideaId));
+  const [parked] = await admin.db
+    .update(articleRuns)
+    .set({
+      status: "parked",
+      editorial: blocked,
+      context: {
+        ...row.context,
+        recovery: {
+          stage: "verify",
+          failure: "quality",
+          attempts: 1,
+          slot: "grace",
+        },
+        verification: {
+          manual: false,
+          start: 1,
+          passes: 8,
+          patches: 2,
+          numeric: true,
+        },
+      },
+    })
+    .where(eq(articleRuns.id, row.id))
+    .returning();
+  const request = { ...cursor(row), action: "verify" as const };
+  expect((await service.detail(row.id)).canRecover).toBeTrue();
+  await expect(
+    service.change({ ...request, action: "approve" }),
+  ).rejects.toMatchObject(conflict);
+  const newerId = randomUUID();
+  await admin.db.insert(articleRuns).values({
+    ...parked!,
+    id: newerId,
+    createdAt: new Date(+row.createdAt + 1000),
+  });
+  expect((await service.detail(row.id)).canRecover).toBeFalse();
+  await expect(service.change(request)).rejects.toMatchObject(conflict);
+  await admin.db.delete(articleRuns).where(eq(articleRuns.id, newerId));
+  await service.change(request);
+  await expect(service.change(request)).rejects.toMatchObject(conflict);
+  const saved = await service.detail(row.id);
+  expect(saved).toMatchObject({
+    canRecover: false,
+    review: "checking",
+    revision: 2,
+    status: "queued",
+    stage: "verify",
+    implementation: null,
+    publication: null,
+  });
+  expect(saved.editorial!.revisions[0]).toEqual(blocked.revisions[0]!);
+  expect(saved.draft).toEqual(row.draft);
+  expect(saved.evidence).toEqual(row.evidence);
+  const [queued] = await admin.db
+    .select()
+    .from(articleRuns)
+    .where(eq(articleRuns.id, row.id));
+  expect(queued!.context.verification).toMatchObject({
+    start: 2,
+    passes: 0,
+    manual: true,
+    parked: true,
+  });
+  expect(await dueArticleProjects(api)).toContain(scope.projectId);
+  await service.change({ id: row.id, action: "cancel" });
+  expect((await service.pending()).articles.map((r) => r.id)).toEqual([row.id]);
+});
+
 test("43C · Expiry, disabled delegation and repeated malformed answers release the active writing slot", async () => {
   for (const mode of ["expired", "switch", "malformed"]) {
     const { scope, service, content } = await project(mode);
@@ -4144,4 +4235,76 @@ test("57C · turning off automatic improvements cancels a leased page update and
   await expect(lease.build.checkpoint()).rejects.toThrow("Automatic edits");
   await select(false);
   await lease.build.guard();
+});
+
+test("scheduled editorial recovery reconciles an uncertain supplemental search without resubmission or release", async () => {
+  const { scope, service } = await project("Automatic evidence recovery");
+  const { row, authorization } = await scheduledManuscript(
+    scope,
+    "Speaking practice",
+  );
+  await admin.db
+    .update(siteProfiles)
+    .set({
+      content: { ...initialContent(website(scope), owner.id), enabled: true },
+    })
+    .where(eq(siteProfiles.projectId, scope.projectId));
+  const editorial = structuredClone(row.editorial!);
+  editorial.state = "checking";
+  editorial.revisions[0]!.report!.issues.push({
+    severity: "block",
+    code: "unsupported_claim",
+    message: "Missing evidence",
+    passage: "Compare each class with your scheduled hours.",
+  });
+  const search = randomUUID();
+  const key = "review-1-recovery-serp";
+  await admin.db
+    .update(articleRuns)
+    .set({
+      status: "queued",
+      stage: "verify",
+      nextAt: new Date(),
+      editorial,
+      context: {
+        ...row.context,
+        authorization,
+        previous: "scheduled",
+        check: { id: randomUUID(), manual: false, refused: 0 },
+        verification: {
+          start: 1,
+          manual: false,
+          passes: 2,
+          patches: 1,
+          numeric: false,
+          evidenceRepair: { phase: "research", revision: 1 },
+        },
+      },
+      memo: { [key]: { search } },
+    })
+    .where(eq(articleRuns.id, row.id));
+  await advance(scope);
+  const waiting = await service.detail(row.id);
+  expect(waiting.status).toBe("waiting");
+  expect(waiting.receipts).toMatchObject([{ id: search, status: "uncertain" }]);
+  await admin.db
+    .update(articleRuns)
+    .set({ nextAt: new Date() })
+    .where(eq(articleRuns.id, row.id));
+  await advance(scope);
+  const [saved] = await admin.db
+    .select()
+    .from(articleRuns)
+    .where(eq(articleRuns.id, row.id));
+  expect(saved!.context.verification?.evidenceRepair?.phase).toBe("rewrite");
+  expect(saved!.status).toBe("queued");
+  expect(saved!.editorial!.state).toBe("checking");
+  expect(saved!.context.publication).toBeUndefined();
+  expect(saved!.memo[key]?.receipts).toEqual(waiting.receipts);
+  expect(
+    await admin.db
+      .select({ id: keywordTasks.id })
+      .from(keywordTasks)
+      .where(eq(keywordTasks.projectId, scope.projectId)),
+  ).toEqual([]);
 });

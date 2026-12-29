@@ -503,7 +503,7 @@ export const contentOperations = [
   ),
   destructiveMutation(
     "review_article",
-    "Edit, rewrite, restore, verify, approve or discard one draft using its latest updatedAt. Supply the complete Markdown, including the title and FAQ, for edits. For rewrite supply feedback. Rewriting and verification use the project’s AI keys. A revised draft requires fresh approval. Approval marks the exact revision ready for implementation.",
+    "Edit, rewrite, restore, verify, approve or discard one draft using its latest updatedAt. For a parked article with canRecover, verify repairs the saved draft and returns it for human review. Supply the complete Markdown, including the title and FAQ, for edits. For rewrite supply feedback. Rewriting and verification use the project’s AI keys. A revised draft requires fresh approval. Approval marks the exact revision ready for implementation.",
     z.strictObject({ change: editorialCommand }),
     "editorial",
     async (c, { change }) => {

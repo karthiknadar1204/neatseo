@@ -11,6 +11,14 @@ export function retryTime(article: ArticleSummary) {
 export function stepTitle(key: string) {
   const [stage, source, index, action, offset] = key.split("-");
   if (stage === "review") {
+    if (action === "sections") return "Restore linked sections";
+    if (action === "replan") return "Rewrite disputed sections";
+    if (index === "recovery") {
+      if (action === "serp") return "Find supporting sources";
+      if (offset === "extract") return "Extract additional evidence";
+      if (offset === "review") return "Verify additional evidence";
+      return "Read supporting source";
+    }
     if (index === "claim") return "Check claims";
     if (index === "rubric") return "Review quality";
     if (index === "source") return "Check source links";

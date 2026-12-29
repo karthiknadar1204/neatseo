@@ -47,6 +47,12 @@ type Context = {
   publication?: import("./publication-plan").PublicationJob;
   verification?: {
     start: number;
+    parked?: boolean;
+    restored?: boolean;
+    evidenceRepair?: {
+      phase: "research" | "rewrite" | "done";
+      revision: number;
+    };
     rewrite?: { feedback: string; requestedBy: string; request: string };
     manual: boolean;
     passes: number;

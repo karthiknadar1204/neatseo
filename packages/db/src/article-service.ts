@@ -1,6 +1,6 @@
 import { articleRequestId, tracePreviews } from "./trace-previews";
 import { articleTrace } from "./provider-trace";
-import { currentReview } from "./article-review-state";
+import { currentReview, recoverableReview } from "./article-review-state";
 import { articleState } from "@repo/contracts";
 import { retryArticle } from "./article-recovery";
 import { sealPictureAccount } from "./article-picture";
@@ -378,6 +378,7 @@ export function articleService(
       const [row] = await tx
         .select({
           ...currentSummary(required(site)),
+          recoverable: recoverableReview,
           writing:
             role === "owner"
               ? sql<
@@ -411,8 +412,14 @@ export function articleService(
         .from(runs)
         .where(and(forSite(required(site).url), eq(runs.id, id)));
       const data = required(row);
-      const { requester, job, publicationJob, reviewedFacts, ...rowData } =
-        data;
+      const {
+        requester,
+        job,
+        publicationJob,
+        reviewedFacts,
+        recoverable,
+        ...rowData
+      } = data;
       const disabled =
         !publicationJob?.live &&
         (await disabledImprovement(
@@ -494,6 +501,11 @@ export function articleService(
         {
           ...article,
           ...publication,
+          canRecover:
+            role === "owner" &&
+            requester === actor.id &&
+            !disabled &&
+            recoverable,
           timeZone: required(site).timeZone || "UTC",
           stats: stats.get(id) ?? null,
           reviewWeights:

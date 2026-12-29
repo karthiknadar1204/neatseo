@@ -87,7 +87,7 @@ function normalize(text: string) {
     .replace(/\s+/g, " ")
     .trim();
 }
-function retained(body: string, passage: Passage) {
+export function retained(body: string, passage: Passage) {
   const quote = normalize(passage.quote).replace(/[.!?。]+$/u, "");
   if (!quote) return false;
   let index = body.indexOf(quote);
@@ -174,6 +174,14 @@ export function inspectSource(
   ];
 }
 
+export function sourceReadKey(cacheKey: string, url: string) {
+  return (
+    cacheKey +
+    "-source-" +
+    createHash("sha256").update(url).digest("hex").slice(0, 20)
+  );
+}
+
 export async function liveEvidence(
   ctx: EditorialContext,
   runtime: ArticleRuntime,
@@ -206,10 +214,7 @@ export async function liveEvidence(
       });
       continue;
     }
-    const key =
-      ctx.cacheKey +
-      "-source-" +
-      createHash("sha256").update(url).digest("hex").slice(0, 20);
+    const key = sourceReadKey(ctx.cacheKey, url);
     const result = await runtime.read(key, url, ctx.input.market.language);
     issues.push(...inspectSource(page, result, ctx.input.profile.domain));
   }

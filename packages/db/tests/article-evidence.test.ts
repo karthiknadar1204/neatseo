@@ -1,3 +1,4 @@
+import { researchQuestion, supplement } from "../src/editorial-evidence";
 import { expect, test } from "bun:test";
 import {
   evidencePassages,
@@ -467,4 +468,60 @@ test("Manuscript links are verified first and Google notices keep distinct desti
   expect(
     prioritizeSubmitted(links, results, input.profile.domain, input.intent),
   ).toEqual([page.url, ...results]);
+});
+
+test("recovery uses public source words and appends verified passages without shifting cited IDs", () => {
+  const linked = {
+    ...fact(1),
+    quote: "Evening classes include speaking practice.",
+  };
+  const prior = consolidate([linked, { ...linked, url: fact(2).url }], "en");
+  const sources = [
+    pageSource(page, "en", 1),
+    pageSource({ ...page, url: fact(2).url }, "en", 2),
+  ];
+  const sheet: EvidenceSheet = {
+    keyword: "language classes",
+    intent: "informational",
+    grounding: "serp",
+    sources,
+    facts: prior,
+    site: siteContext(input),
+    relatedSearches: [],
+    peopleAlsoAsk: [],
+    organic: [],
+    unread: [],
+    retrievedAt: "2026-01-01T00:00:00Z",
+    ...competitorCoverage(sources, input.keyword, "en"),
+  };
+  const issues = [
+    {
+      code: "unsupported_claim",
+      severity: "block" as const,
+      passage: "PrivateCompany guarantees speaking practice every evening.",
+      message: "Unsupported",
+    },
+  ];
+  const query = researchQuestion(sheet, issues, "en");
+  expect(query).toContain("speaking");
+  expect(query).not.toContain("privatecompany");
+  expect(query).not.toContain("guarantees");
+  const fresh = ["early", "late"].map((part) => ({
+    ...page,
+    url: "https://school.edu/" + part,
+  }));
+  const additions = fresh.map((p) => ({
+    ...fact(3),
+    url: p.url,
+    claim: "Intensive speaking practice",
+    quote: "Small groups meet after work.",
+  }));
+  const updated = supplement(sheet, fresh, additions, issues, "en");
+  expect(updated.facts[0]).toEqual(prior[0]!);
+  const ids = evidencePassages(updated.facts).map((f) => f.id);
+  expect(new Set(ids).size).toBe(4);
+  expect(updated.sources.map((s) => s.n)).toEqual([1, 2, 3, 4]);
+  expect(updated.facts[1]?.corroboration?.[0]?.url).toBe(fresh[1]!.url);
+  expect(sheet.sources).toHaveLength(2);
+  expect(sheet.facts).toHaveLength(1);
 });

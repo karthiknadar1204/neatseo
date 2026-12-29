@@ -8,6 +8,7 @@ import {
 import type { EditorialContext } from "./editorial-context";
 import { ArticleModelError, type ArticleRuntime } from "./article-runtime";
 import { writingContext } from "./article-style";
+import { currentPassages, disputedClaims } from "./editorial-evidence";
 import { articleSlug, authorRules } from "./article-writer-plan";
 import {
   editorialNumbers,
@@ -135,6 +136,20 @@ export function removeUnresolved(
     language,
     fixes,
   );
+  const units = editorialUnits(markdown, language);
+  const disputed = new Set(disputedClaims(blocking).map((i) => i.passage));
+  const removable = units.filter(
+    (unit) =>
+      disputed.has(unit.raw) &&
+      !hasFigure(unit.raw) &&
+      ![...unit.raw.matchAll(inlineLink)].length &&
+      !unit.row &&
+      !unit.cell &&
+      !unit.raw.includes("|") &&
+      !listMarker.test(unit.raw) &&
+      !/[:：]$/.test(unit.raw) &&
+      units.filter((u) => u.raw === unit.raw).length === 1,
+  );
   const bad = new Set(
     blocking
       .filter(
@@ -148,7 +163,7 @@ export function removeUnresolved(
       )
       .map((i) => i.passage),
   );
-  const units = editorialUnits(markdown, language);
+  for (const unit of removable) bad.add(unit.raw);
   for (const { raw, start, cell, row } of units.reverse()) {
     if (!bad.has(raw) || /^#{1,6}\s/.test(raw)) continue;
     if (
@@ -466,6 +481,30 @@ export function applyRepair(
     plan: { ...plan, title, description, slug },
     fixes,
   };
+}
+
+export async function rebuildDisputedSections(
+  ctx: EditorialContext,
+  issues: EditorialIssue[],
+  runtime: ArticleRuntime,
+) {
+  const targets = repairTargets(ctx, disputedClaims(issues)).filter((target) =>
+    target.issues.some((i) => i.passage && target.text.includes(i.passage)),
+  );
+  if (!targets.length) return ctx.draft;
+  const facts = await currentPassages(ctx, runtime);
+  const task = patchTask(
+    { ...ctx, evidence: { ...ctx.evidence, facts } },
+    targets,
+  );
+  task.instructions += [
+    "",
+    "The prior claim repairs failed. Replan each affected section around its reader's task using only the current verified passages. Replace the disputed reasoning from scratch. Do not try to defend the previous wording.",
+    "Preserve supported material and working links. Remove unsupported assertions, including compound claims, and do not imply outcomes. Where sources are silent, give a useful decision rule or an explicitly hypothetical example instead of attributing it to an external source.",
+    "Keep numbered instructions coherent. Use one supported step per list item. Link the descriptive words directly instead of appending a publisher name. Avoid invented details and unnecessary attributions.",
+  ].join("\n");
+  const result = await runtime.model(ctx.key + "-replan", "patcher", task);
+  return applyRepair(ctx, targets, result.text ?? "").draft;
 }
 
 export function rewriteTask(ctx: EditorialContext, feedback: string) {

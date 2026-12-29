@@ -181,6 +181,7 @@ export function activityMessage(reason: string | null | undefined) {
 }
 
 export type ArticleDetail = ArticleSummary & {
+  canRecover?: boolean;
   writing?: {
     skills?: { path: string; text: string }[];
     examples?: { url: string; title: string; text: string }[];

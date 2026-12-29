@@ -1267,3 +1267,35 @@ test("conditional advice cannot excuse a cited feature with no supporting passag
     passage: row,
   });
 });
+
+test("exhausted recovery removes uniquely located unsupported prose without cutting headings, numbered steps or ambiguous statements", () => {
+  const keep = "Check the current documentation.";
+  const unsupported = "Every workspace has unlimited seats.";
+  const contradicted = "All plans support account sharing.";
+  const repeated = "An administrator approves each request.";
+  const list = "1. Set up the account.";
+  const original = [
+    keep,
+    unsupported,
+    contradicted,
+    repeated,
+    repeated,
+    list,
+  ].join("\n");
+  const blocked = [unsupported, contradicted, repeated, list].map(
+    (passage, i) => ({
+      ...issue,
+      code: i === 1 ? "contradiction" : "unsupported_claim",
+      passage,
+    }),
+  );
+  const result = removeUnresolved(
+    { ...draft, markdown: original },
+    blocked,
+    "en",
+  );
+  expect(result.draft.markdown).toBe(
+    [keep, repeated, repeated, list].join("\n"),
+  );
+  expect(result.fixes).toHaveLength(2);
+});
