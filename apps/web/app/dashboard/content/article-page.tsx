@@ -1107,6 +1107,9 @@ export default function ArticlePage({
     const controller = new AbortController();
     const { signal } = controller;
     let timer: ReturnType<typeof setTimeout>;
+    const poll = () => {
+      if (!document.hidden) void load();
+    };
     async function load() {
       try {
         const result = await fetch(path + "/" + id, {
@@ -1135,7 +1138,7 @@ export default function ArticlePage({
           detail.publication?.monitoring
         )
           timer = setTimeout(
-            load,
+            poll,
             detail.live?.status === "checking" ||
               updating(detail.publicationStatus) ||
               building(detail.implementation) ||
@@ -1148,7 +1151,7 @@ export default function ArticlePage({
       } catch {
         if (signal.aborted) return;
         fail(true);
-        timer = setTimeout(load, 15000);
+        timer = setTimeout(poll, 15000);
       }
     }
     void load();

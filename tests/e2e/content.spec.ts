@@ -505,7 +505,9 @@ test("31 · A scheduled topic uses one calendar slot and returns to the paused q
     await expect(upcoming.getByText(second.title)).toBeVisible();
     await expect(upcoming.getByText(first.title)).toHaveCount(0);
     await page.getByRole("link", { name: "Calendar", exact: true }).click();
-    const cell = page.getByRole("button", { name: new RegExp(first.title) });
+    const cell = page
+      .getByRole("list", { name: /in UTC$/ })
+      .getByRole("button", { name: new RegExp(first.title) });
     await expect(cell).toHaveCount(1);
     await cell.click();
     const details = page.getByRole("dialog", { name: first.title });

@@ -34,6 +34,7 @@ import { Placeholder } from "@/app/dashboard/placeholders";
 import { articleHref, projectHref } from "@/app/routes";
 import { QueueNav } from "./queue-nav";
 import { useMutation } from "../mutation";
+import { refreshWhenVisible } from "../refresh";
 import { ActivityFeed } from "./activity-feed";
 import { Choice } from "../search/keywords/market";
 import { amount } from "../search/performance";
@@ -174,6 +175,12 @@ function Board({
     followed && followed.status !== "approved" ? followed.status : choice;
   const [notice, notify] = useState("");
   const current = writing?.articles.find(active);
+  const canPause =
+    schedule.enabled ||
+    schedule.refill ||
+    schedule.busy ||
+    !!current ||
+    !!schedule.cycle.activeResearch;
   const awaiting =
     writing?.articles
       .filter(
@@ -354,7 +361,9 @@ function Board({
                       : "Scheduling on"
                     : schedule.refill
                       ? "Research only"
-                      : "Scheduling off"}
+                      : canPause
+                        ? "One-time run"
+                        : "Scheduling off"}
               </Badge>
             )}
           </div>
@@ -460,6 +469,7 @@ function Board({
           )}
           {tab === "overview" &&
             canManage &&
+            (schedule.paused || canPause) &&
             (schedule.paused ? (
               <Button
                 variant="outline"
@@ -1018,11 +1028,15 @@ function ContentWorkspace({ path: projectPath, base, project }: Props) {
             site.github === "checking" ||
             site.research?.status === "running" ||
             site.research?.status === "queued");
-        timer = setTimeout(loadOverview, running || working ? 15000 : 60000);
+        timer = refreshWhenVisible(
+          loadOverview,
+          running || working ? 15000 : 60000,
+          signal,
+        );
       } catch {
         if (signal.aborted) return;
         setOverview(null);
-        timer = setTimeout(loadOverview, 15000);
+        timer = refreshWhenVisible(loadOverview, 15000, signal);
       }
     }
     void loadOverview();
@@ -1079,11 +1093,11 @@ function ContentWorkspace({ path: projectPath, base, project }: Props) {
           fresh.schedule.cycle.activeResearch ||
           fresh.schedule.cycle.stage === "implementation" ||
           fresh.items.some((item) => item.status === "checking");
-        timer = setTimeout(load, busy ? 4000 : 60_000);
+        timer = refreshWhenVisible(load, busy ? 4000 : 60_000, signal);
       } catch {
         if (signal.aborted) return;
         markStale(true);
-        timer = setTimeout(load, 15000);
+        timer = refreshWhenVisible(load, 15000, signal);
       }
     }
     void load();

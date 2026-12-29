@@ -39,6 +39,12 @@ test("49A · A verified website without research shows missing setup and pending
     await expect(
       card.getByRole("link", { name: "View setup" }),
     ).toHaveAttribute("href", "/start?" + scope + "&step=github");
+    await expect(
+      page.getByRole("button", { name: "Pause", exact: true }),
+    ).toHaveCount(0);
+    await expect(
+      page.getByRole("button", { name: "Automation", exact: true }),
+    ).toBeVisible();
     await card.getByRole("button", { name: "Publication steps" }).click();
     const steps = card.getByRole("listitem");
     await expect(steps).toHaveCount(10);

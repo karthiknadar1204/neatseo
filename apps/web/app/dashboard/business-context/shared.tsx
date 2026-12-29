@@ -142,6 +142,7 @@ export function Empty({
 }
 
 export type ContextActions = {
+  errorSource?: string;
   path: string;
   pending: boolean;
   error: string;

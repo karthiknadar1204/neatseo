@@ -822,6 +822,24 @@ test("AI permission checks the saved route after a lost response and closes stal
       ).toBeVisible();
       await expect(disable).toBeEnabled();
       expect(writes).toBe(2);
+      const source = page
+        .getByRole("article")
+        .filter({ hasText: "Course facts" });
+      const pause = source.getByRole("button", { name: "Pause", exact: true });
+      await page.context().setOffline(true);
+      try {
+        await pause.click();
+        await expect(source.getByRole("alert")).toContainText(
+          "Could not connect",
+        );
+      } finally {
+        await page.context().setOffline(false);
+      }
+      await pause.click();
+      await expect(
+        source.getByRole("button", { name: "Resume", exact: true }),
+      ).toBeVisible();
+      await expect(source.getByRole("alert")).toHaveCount(0);
     } finally {
       await stale.close();
     }

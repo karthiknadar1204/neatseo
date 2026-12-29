@@ -1,4 +1,4 @@
-import { useState, useTransition } from "react";
+import { useCallback, useState, useTransition } from "react";
 
 async function write(
   path: string,
@@ -55,5 +55,6 @@ export function useMutation() {
       }
     });
   }
-  return { run, pending, error, clearError: () => setError("") };
+  const clearError = useCallback(() => setError(""), []);
+  return { run, pending, error, clearError };
 }

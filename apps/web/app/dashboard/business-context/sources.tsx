@@ -475,6 +475,15 @@ function Source({
           />
         )}
       </div>
+      {actions.errorSource === source.id && actions.error && (
+        <p
+          role="alert"
+          className="flex items-start gap-2 text-sm text-chart-4 @lg:pl-7"
+        >
+          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          {actions.error}
+        </p>
+      )}
       {provider && (
         <Processing
           key={[

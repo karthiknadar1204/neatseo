@@ -7,6 +7,7 @@ import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Placeholder } from "@/app/dashboard/placeholders";
+import { refreshWhenVisible } from "../../refresh";
 import { searchContext } from "../analytics-nav";
 import { active } from "./history";
 import { Workspace } from "./workspace";
@@ -54,8 +55,10 @@ export default function Research({
         const data: ResearchDashboard = await response.json();
         if (signal.aborted) return;
         setState({ path, selected, data, stale: false });
-        if (data.runs.some(active)) timer = setTimeout(load, 5000);
-        else if (data.schedule.enabled) timer = setTimeout(load, 60_000);
+        if (data.runs.some(active))
+          timer = refreshWhenVisible(load, 5000, signal);
+        else if (data.schedule.enabled)
+          timer = refreshWhenVisible(load, 60_000, signal);
       } catch {
         if (signal.aborted) return;
         setState((previous) => ({
@@ -64,7 +67,7 @@ export default function Research({
           data: previous?.path === path ? previous.data : null,
           stale: true,
         }));
-        timer = setTimeout(load, 15000);
+        timer = refreshWhenVisible(load, 15000, signal);
       }
     }
     void load();

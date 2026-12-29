@@ -95,6 +95,13 @@ export function BusinessContextPage({
   const [notice, setNotice] = useState("");
   const [partialImport, setPartialImport] = useState("");
   const [operation, setOperation] = useState<ContextCommand["action"]>();
+  const [sourceAction, setSourceAction] =
+    useState<
+      Extract<
+        ContextCommand,
+        { action: "sync" | "pause" | "resume" | "disconnect" }
+      >
+    >();
   const [checking, check] = useState<Processing>();
   const { run, error, pending, clearError } = useMutation();
   const accessLost = useCallback(() => {
@@ -137,6 +144,20 @@ export function BusinessContextPage({
         if (!signal.aborted) {
           setData(next);
           setFailure("");
+          if (sourceAction && error) {
+            const source = next.sources.find((s) => s.id === sourceAction.id);
+            if (
+              source &&
+              ((sourceAction.action === "pause" &&
+                source.status === "paused") ||
+                (sourceAction.action === "resume" &&
+                  source.status !== "paused" &&
+                  source.status !== "reconnect"))
+            ) {
+              clearError();
+              setNotice(notices[sourceAction.action]);
+            }
+          }
           if (checking) {
             check(undefined);
             if (matchesPermission(next, checking))
@@ -160,14 +181,28 @@ export function BusinessContextPage({
       }
     }
     if (reload || error || checking) void load();
-    const timer = syncing ? window.setInterval(load, 5000) : undefined;
+    const timer = syncing
+      ? window.setInterval(() => {
+          if (!document.hidden) void load();
+        }, 5000)
+      : undefined;
     window.addEventListener("focus", load);
     return () => {
       window.removeEventListener("focus", load);
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [path, pending, syncing, reload, error, checking, accessLost]);
+  }, [
+    path,
+    pending,
+    syncing,
+    reload,
+    error,
+    checking,
+    accessLost,
+    sourceAction,
+    clearError,
+  ]);
 
   function submit(command: ContextCommand, done?: () => void) {
     if (pending || checking) return;
@@ -180,6 +215,13 @@ export function BusinessContextPage({
       return;
     }
     setOperation(command.action);
+    setSourceAction(
+      command.action === "pause" ||
+        command.action === "resume" ||
+        command.action === "sync"
+        ? command
+        : undefined,
+    );
     setNotice("");
     run(async (send) => {
       let next: BusinessContext;
@@ -226,8 +268,16 @@ export function BusinessContextPage({
       done?.();
     });
   }
+  const errorSource =
+    error &&
+    tab === "sources" &&
+    data?.canManage &&
+    data.sources.some((s) => s.id === sourceAction?.id)
+      ? sourceAction?.id
+      : undefined;
   const actions = {
     path,
+    errorSource,
     pending: pending || !!checking,
     error,
     clear: clearError,
@@ -279,7 +329,7 @@ export function BusinessContextPage({
           </Button>
         </div>
       )}
-      {(failure || error) && (
+      {(failure || (error && !errorSource)) && (
         <div
           role="alert"
           className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-chart-4/30 bg-chart-4/5 px-4 py-3"
