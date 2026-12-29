@@ -20,6 +20,7 @@ export function stepTitle(key: string) {
       return "Read supporting source";
     }
     if (index === "claim") return "Check claims";
+    if (index === "references") return "Check repeated internal links";
     if (index === "rubric") return "Review quality";
     if (index === "source") return "Check source links";
     if (action === "numeric") return "Correct numerical claims";

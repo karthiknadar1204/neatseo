@@ -550,7 +550,12 @@ function Review({
       {(active(data) ||
         (!parkedReview &&
           reason &&
-          !(tab === "review" && data.editorial?.revisions.at(-1)?.report))) && (
+          !(
+            (tab === "review" || tab === "draft") &&
+            status === "completed" &&
+            data.review === "blocked" &&
+            data.editorial?.revisions.at(-1)?.report
+          ))) && (
         <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
           {(active(data) || status === "parked") && (
             <WritingProgress article={data} />

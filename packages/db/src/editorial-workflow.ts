@@ -12,7 +12,11 @@ import {
   editorialSignature,
   synchronizeArticle,
 } from "./editorial-checks";
-import { editorialJudge, editorialRepair } from "./editorial-judge";
+import {
+  editorialJudge,
+  editorialRepair,
+  reviewPageReferences,
+} from "./editorial-judge";
 import {
   applyRepair,
   rebuildDisputedSections,
@@ -228,7 +232,12 @@ export async function reviewPass(
     progress.restored = progress.passes > 0;
   }
   revision.ownerFacts = ctx.input.ownerFacts;
-  const initial = editorialChecks(ctx);
+  const deduplicated = await reviewPageReferences(ctx, runtime);
+  const initial = editorialChecks({ ...ctx, draft: deduplicated });
+  if (deduplicated.markdown !== ctx.draft.markdown)
+    initial.fixes.push(
+      "Consolidated repeated internal references after checking their context.",
+    );
   let normalized = { ...ctx, plan: initial.plan, draft: initial.draft };
   const numeric = initial.issues.filter(
     (i) => i.code === "unsupported_number" && i.severity === "block",

@@ -318,24 +318,27 @@ function retainLinks(
   return beforeFaq(markdown, ctx.draft.faqHeading, missing.join("\n"));
 }
 
-function repeatedPageTitles(
-  ctx: EditorialContext,
-  markdown: string,
-  issues: EditorialIssue[],
-) {
+type PageReference = {
+  section: string;
+  line: number;
+  offset: number;
+  text: string;
+};
+
+export function repeatedPageTitles(ctx: EditorialContext, markdown: string) {
   const original = new Set(originalLinks(ctx.input).map((p) => key(p.url)));
   const titles = new Map(
     ctx.evidence.site.pages
       .filter((page) => page.title && !original.has(key(page.url)))
       .map((page) => [encode(page.url), page.title]),
   );
-  if (!titles.size) return;
-  const repeated = new Map<string, string[]>();
+  const repeated = new Map<string, PageReference[]>();
+  if (!titles.size) return repeated;
   let section = "";
-  for (const line of proseLines(markdown).lines) {
+  for (const [index, line] of proseLines(markdown).lines.entries()) {
     if (/^##?\s/.test(line)) section = line.trim();
     if (!line || /^#/.test(line)) continue;
-    const visible = line.replace(inlineCode, "");
+    const visible = line.replace(inlineCode, (s) => " ".repeat(s.length));
     for (const match of visible.matchAll(inlineLink)) {
       const url = match[2]!;
       if (
@@ -345,13 +348,53 @@ function repeatedPageTitles(
         continue;
       if (!/^[.!?。！？؟।]/u.test(visible.slice(match.index + match[0].length)))
         continue;
-      const sections = repeated.get(url) ?? [];
-      sections.push(section);
-      repeated.set(url, sections);
+      const entries = repeated.get(url) ?? [];
+      entries.push({
+        section,
+        line: index,
+        offset: match.index,
+        text: match[0],
+      });
+      repeated.set(url, entries);
     }
   }
-  for (const [url, sections] of repeated) {
-    if (sections.length < 2) continue;
+  for (const [url, entries] of repeated)
+    if (entries.length < 2) repeated.delete(url);
+  return repeated;
+}
+
+export function trimPageReferences(
+  markdown: string,
+  redundant: PageReference[],
+) {
+  const lines = markdown.split("\n");
+  const seen = new Set<string>();
+  const edits = redundant.map((entry) => {
+    const first = !seen.has(entry.text);
+    seen.add(entry.text);
+    return { ...entry, first };
+  });
+  for (const { line, offset, text, first } of edits.sort(
+    (a, b) => b.offset - a.offset,
+  )) {
+    const current = lines[line]!;
+    if (!current.startsWith(text, offset)) continue;
+    const prefix = current.slice(0, offset).trimEnd();
+    lines[line] =
+      prefix +
+      (first ? " (" + text + ")" : "") +
+      current.slice(offset + text.length);
+  }
+  return lines.join("\n");
+}
+
+function checkPageTitles(
+  ctx: EditorialContext,
+  markdown: string,
+  issues: EditorialIssue[],
+) {
+  for (const [url, entries] of repeatedPageTitles(ctx, markdown)) {
+    const sections = entries.map((entry) => entry.section);
     for (const [index, passage] of [...new Set(sections)].entries()) {
       const instruction =
         index === 0
@@ -386,7 +429,7 @@ export function checkLinks(
     issues,
     insertions,
   );
-  repeatedPageTitles(ctx, draft.markdown, issues);
+  checkPageTitles(ctx, draft.markdown, issues);
   const external = new Set<string>();
   for (const source of evidence.sources) {
     const url = URL.parse(source.url);

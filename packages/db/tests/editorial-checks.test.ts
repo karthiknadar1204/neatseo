@@ -21,6 +21,10 @@ import {
 } from "../src/editorial-check-numbers";
 import type { EditorialContext } from "../src/editorial-context";
 import { hasMissingSection, sectionRepair } from "../src/editorial-sections";
+import {
+  repeatedPageTitles,
+  trimPageReferences,
+} from "../src/editorial-check-links";
 import { removeUnresolved, repairTargets } from "../src/editorial-judge-repair";
 import { inventory, url } from "./inventory-fixture";
 
@@ -510,6 +514,13 @@ test("page titles appended as repeated citations target only the affected sectio
   const found = editorialChecks(ctx).issues.filter(
     (i) => i.code === "internal_link",
   );
+  const refs = repeatedPageTitles(ctx, ctx.draft.markdown).get(page.url)!;
+  const cleaned = trimPageReferences(ctx.draft.markdown, refs);
+  expect(cleaned).toContain("Check your schedule (" + reference + ").");
+  expect(cleaned).toContain("Repeat the phrase.");
+  expect(cleaned).toContain("Try this " + reference + ".");
+  expect(repeatedPageTitles(ctx, cleaned).size).toBe(0);
+  expect(trimPageReferences(ctx.draft.markdown, [])).toBe(ctx.draft.markdown);
   expect(repairTargets(ctx, found).map((t) => t.id)).toEqual([
     "section_0",
     "section_3",

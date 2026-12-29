@@ -27,7 +27,12 @@ export function ReviewGuide({
     article.review === "approved"
   )
     return null;
-  const blocker = report?.issues.find((i) => i.severity === "block");
+  const blockers = report?.issues.filter((i) => i.severity === "block") ?? [];
+  const blocker = blockers[0];
+  const summary =
+    blockers.length > 1
+      ? `${blockers.length} findings need attention. ${reviewing ? "Check the flagged passages below." : "Open the checks to see the affected passages."}`
+      : blocker?.message;
   const unchecked = report?.claims.filter(
     (c) => c.verdict === "unjudged",
   ).length;
@@ -43,7 +48,7 @@ export function ReviewGuide({
               : "Verification required"}
         </h2>
         <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {blocker?.message ??
+          {summary ??
             (unchecked
               ? (unchecked === 1
                   ? "One claim could not be verified."
