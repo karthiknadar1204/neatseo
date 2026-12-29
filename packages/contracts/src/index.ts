@@ -35,6 +35,7 @@ export const currentUser = z.object({
 export type CurrentUser = z.infer<typeof currentUser>;
 
 export * from "./workspaces";
+export * from "./business-context";
 export * from "./operations";
 export * from "./tasks";
 export * from "./sites";
