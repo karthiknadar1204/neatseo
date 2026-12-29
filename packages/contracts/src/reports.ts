@@ -91,6 +91,7 @@ export function dashboardPeriod(timeZone: string, end: Date) {
 }
 
 export const reportRecord = z.object({
+  conditions: z.optional(z.string()),
   observationId: resourceId,
   checkId: resourceId,
   promptId: resourceId,

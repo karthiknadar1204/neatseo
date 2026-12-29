@@ -91,6 +91,7 @@ export type ContentCycle = {
   improvements: boolean;
 };
 export type ContentItem = {
+  visibilityChecks?: string[];
   selectionReason?: string | null;
   improvement?: import("./improvements").Improvement | null;
   id: string;

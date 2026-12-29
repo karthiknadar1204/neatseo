@@ -40,6 +40,7 @@ export type ContentSettings = {
   check: { id: string; manual: boolean; refused: number } | null;
 };
 export type Verification = {
+  visibilityChecks?: string[];
   trend?: {
     subject: string;
     whyNow: string;
@@ -51,7 +52,7 @@ export type Verification = {
   automatic?: boolean;
   selectionReason?: string;
   owner: string;
-  authorization: string;
+  authorization: string | null;
   request: string;
   overview?: string;
   difficulty?: string;

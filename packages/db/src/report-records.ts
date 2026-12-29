@@ -48,6 +48,8 @@ type Raw = Pick<
   | "target"
   | "capabilityVersion"
 > & {
+  run: string;
+  topic: string;
   route: ObservationRoute;
   status: string;
   analysisStatus: string | null;
@@ -183,6 +185,10 @@ export async function reportDays(
   scope: ProviderScope,
   period: Period | { groupIds: string[]; timeZone: string },
   useDaily: boolean,
+  collect?: (
+    row: ReportRecord,
+    facts: Pick<Raw, "run" | "topic" | "entities" | "pages" | "hits">,
+  ) => void,
 ): Promise<Day[]> {
   const { workspaceId, projectId } = scope;
   const { timeZone } = period;
@@ -202,7 +208,7 @@ export async function reportDays(
    select o.id as "observationId", o.prompt_id as "promptId", o.revision, o.check_id as "checkId", o.repeat,
      o.target, o.market, o.capability_version as "capabilityVersion",
      c.created_at as "createdAt", (c.created_at at time zone ${timeZone})::date as day,
-     c.outcome,c.status,c.capture,a.id as "answerId",v.revision as "analysisRevision",v.status as "analysisStatus",
+     c.comparison_id as run,c.outcome,c.status,c.capture,a.id as "answerId",v.revision as "analysisRevision",v.status as "analysisStatus",
      v.id as analysis,assessment.status as assessment,
      (c.input->>'setVersion')::integer as version,c.input->>'question' as question,
      c.input->>'language' as language,c.input->'route' as route,
@@ -247,7 +253,7 @@ export async function reportDays(
     join prompt_revisions r on (r.workspace_id,r.project_id,r.prompt_id,r.revision)=(m.workspace_id,m.project_id,m.prompt_id,m.revision)
    where ps.workspace_id=${workspaceId} and ps.project_id=${projectId} and ps.version in (select version from samples)
  ), facts as (
-   select s.*,q.buyer_id as "buyerId",q.data->>'source' as source,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
+   select s.*,(select name from topics t where (t.workspace_id,t.project_id,t.id)=(${workspaceId},${projectId},q.topic_id)) as topic,q.buyer_id as "buyerId",q.data->>'source' as source,q.topic_id as "topicId",q.data->>'productId' as "productId",q.data->>'journey' as journey,
     q.data->>'specificity' as "specificityLabel",q.data->>'targetUrl' as "targetUrl",q.data->>'track' as track,q.kind,q.company,q.hostname,q.rivals,
     array(select h.data from entity_mentions h
       where (h.workspace_id,h.project_id,h.answer_id,h.revision)=(${workspaceId},${projectId},s."answerId",s."analysisRevision")
@@ -269,6 +275,23 @@ export async function reportDays(
     day,
     stamp,
     metrics,
-    records: cached ?? raw!.map((row) => record(day, row)),
+    records:
+      cached ??
+      raw!.map((rawRow) => {
+        const row = record(day, rawRow);
+        if (collect) {
+          const { capture, observedModel } = rawRow;
+          row.conditions = JSON.stringify([
+            capture?.observedMarket,
+            capture?.observedLogin,
+            observedModel,
+            capture?.searchRan,
+            rawRow.route.model,
+            rawRow.route.login,
+          ]);
+          collect(row, rawRow);
+        }
+        return row;
+      }),
   }));
 }

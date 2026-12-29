@@ -1,4 +1,6 @@
 import {
+  visibilityDecision,
+  visibilityQuery,
   subscriptionInput,
   candidateAction,
   acceptAction,
@@ -86,6 +88,14 @@ export function reportRoutes(
     c.header("Cache-Control", "private, no-store");
     await next();
   });
+  api.get("/visibility", async (c) => {
+    const parsed = visibilityQuery.safeParse(c.req.query());
+    if (!parsed.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    return c.json(await c.var.reports.visibility(parsed.data));
+  });
+  api.post("/visibility/decisions", json(visibilityDecision), async (c) =>
+    c.json(await c.var.reports.decide(c.req.valid("json"))),
+  );
   api.get("/", async (c) => {
     const params = c.req.query();
     if (params.snapshotId && Object.keys(params).length === 1)

@@ -276,6 +276,7 @@ export async function present(
     const difficulty = measured?.difficulty ?? item.difficulty;
     return {
       ...item,
+      visibilityChecks: row.verification?.visibilityChecks,
       improvement: row.verification?.improvement ?? null,
       selectionReason:
         next?.id === row.id && !state.active

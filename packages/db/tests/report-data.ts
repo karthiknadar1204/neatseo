@@ -150,6 +150,7 @@ const rival = (name: string) => ({
 
 type Scope = { workspaceId: string; projectId: string };
 type Sample = {
+  run?: string;
   date: string;
   prompt: number;
   wording?: string;
@@ -315,7 +316,7 @@ async function store(
       requestKey: randomUUID(),
       quoteId: quote.id,
       holdId,
-      comparisonId: checkId,
+      comparisonId: sample.run ?? checkId,
       ordinal,
       outcome,
       capture,
@@ -1083,7 +1084,18 @@ async function extend(actor: CurrentUser, scope: Scope) {
   ]);
 }
 
-try {
+export const reportFixture = {
+  api,
+  owner,
+  questions,
+  catalog,
+  store,
+  targetUrl,
+  market,
+  rival,
+};
+
+async function main() {
   const [actorId, workspaceId, projectId, action] = process.argv.slice(2);
   const [user] = await owner.db
     .select()
@@ -1125,6 +1137,12 @@ try {
     console.log(
       JSON.stringify(await initialize(actor, workspaceId === "insights")),
     );
-} finally {
-  await Promise.all([api.close(), owner.close()]);
+}
+
+if (import.meta.main) {
+  try {
+    await main();
+  } finally {
+    await Promise.all([api.close(), owner.close()]);
+  }
 }

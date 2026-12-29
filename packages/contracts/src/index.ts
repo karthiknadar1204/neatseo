@@ -57,6 +57,7 @@ export * from "./page-audit";
 export * from "./analysis";
 export * from "./reports";
 export * from "./metrics";
+export * from "./ai-visibility";
 export * from "./breakdowns";
 export * from "./competitors";
 export * from "./claim-rules";

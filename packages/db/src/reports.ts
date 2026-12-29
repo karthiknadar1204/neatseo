@@ -6,6 +6,8 @@ import {
   metricVersion,
   reportRecord,
   visibilityReport,
+  type VisibilityDecision,
+  type VisibilityQuery,
   type CurrentUser,
   type DashboardRecordsQuery,
   type DashboardViewInput,
@@ -20,6 +22,8 @@ import {
 } from "@repo/contracts";
 import { and, between, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
+import { visibilityData } from "./ai-visibility";
+import { decideVisibility } from "./visibility-gaps";
 import { checks } from "./check-schema";
 import { groupsPage, recordsPage, unmeasuredPage } from "./dashboard";
 import { libraryService } from "./library";
@@ -226,7 +230,7 @@ export function reportService(
   const inProject = matches(scope, reportSnapshots);
 
   async function access<T>(
-    capability: "reports.read" | "reports.rebuild" | "prompts.manage",
+    capability: "reports.read" | "reports.rebuild" | "prompts.manage" | "spend",
     action: (
       tx: Tx,
       profile: { timeZone: string; reviewed: boolean; company: string | null },
@@ -235,7 +239,9 @@ export function reportService(
     return scoped(
       workspaceId,
       projectId,
-      capability === "prompts.manage" ? "write" : "read",
+      capability === "prompts.manage" || capability === "spend"
+        ? "write"
+        : "read",
       async (tx, role) => {
         authorize(role, capability);
         const [project] = await tx
@@ -267,6 +273,22 @@ export function reportService(
       .from(reportSnapshots)
       .where(and(inProject, eq(reportSnapshots.id, id)));
     return required(row).report;
+  }
+  function visibility(query: VisibilityQuery) {
+    return access("reports.read", (tx, profile) =>
+      visibilityData(tx, scope, profile.timeZone, query),
+    );
+  }
+  function decide(input: VisibilityDecision) {
+    return access("spend", async (tx, profile) => {
+      const { gaps } = await visibilityData(
+        tx,
+        scope,
+        profile.timeZone,
+        input.query,
+      );
+      return decideVisibility(tx, scope, actor, gaps, input);
+    });
   }
   function get(id: string) {
     return access("reports.read", (tx) => saved(tx, id));
@@ -485,6 +507,8 @@ export function reportService(
     });
   }
   return {
+    visibility,
+    decide,
     report,
     get,
     evidence,

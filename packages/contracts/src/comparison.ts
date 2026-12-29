@@ -44,6 +44,7 @@ export function comparisonSettings(r: ReportRecord) {
     product: r.productId,
     topic: r.topicId,
     market: r.market,
+    observed: r.conditions,
     language: r.language,
     cohort: JSON.stringify([r.kind, r.track, r.journey]),
     revision: r.revision,
