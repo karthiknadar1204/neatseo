@@ -13,11 +13,14 @@ import type {
   GoogleBatch,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
-import { searchSetupScopes } from "@repo/contracts";
+import { referralSource } from "../../../apps/api/collector/worker.js";
+import { searchEvidence, searchSetupScopes } from "@repo/contracts";
 import {
   authSchema,
   googleRunner,
   googleReport,
+  siteService,
+  searchService,
   reportService,
   googleService,
   openDatabase,
@@ -513,6 +516,47 @@ test("Search history backfills contiguous dates even for a new site with no repo
   expect(state.status).toBe("ready");
   expect(state.delay).toBeGreaterThan(10790);
   expect(state.delay).toBeLessThanOrEqual(10800);
+  const earliest = new Date(lastFrom!).toISOString().slice(0, 10);
+  const finish = async () => {
+    for (const report of ["pages", "queries", "pairs"] as const) {
+      const job = (await runner.claim(link))!;
+      expect(job.request.report).toBe(report);
+      expect(await runner.complete(job, empty)).toBeTrue();
+    }
+  };
+  const saved =
+    () => db`select date::text as day, impressions::int from search_daily
+    where published and report='generativeAi' and link_id=${link} order by date`;
+  await main.requestSync(link);
+  const first = (await runner.claim(link))!;
+  expect(first.request.generativeFrom).toBe(earliest);
+  const latest = first.request.to;
+  expect(
+    await runner.complete(first, {
+      ...empty,
+      generativeAi: [
+        { date: earliest, clicks: 1, impressions: 2 },
+        { date: latest, clicks: 3, impressions: 8 },
+      ],
+    }),
+  ).toBeTrue();
+  await finish();
+  await main.requestSync(link);
+  const skipped = (await runner.claim(link))!;
+  expect(skipped.request.generativeFrom).toBeNull();
+  expect(await runner.complete(skipped, empty)).toBeTrue();
+  await finish();
+  expect(await saved()).toEqual([
+    { day: earliest, impressions: 2 },
+    { day: latest, impressions: 8 },
+  ]);
+  await main.requestSync(link);
+  const cleared = (await runner.claim(link))!;
+  expect(
+    await runner.complete(cleared, { ...empty, generativeAi: [] }),
+  ).toBeTrue();
+  await finish();
+  expect(await saved()).toEqual([{ day: earliest, impressions: 2 }]);
 }, 30000);
 
 test("first sync repair stays on the same project, grant and service and failed remote revocation still purges credentials", async () => {
@@ -640,3 +684,152 @@ test("Search Console preserves known-position impressions when dates and canonic
     positionImpressions: 0,
   });
 });
+
+test("AI scope stays separate from totals, term samples and attributable GA4 sessions", async () => {
+  const { w, p, q, main } = await setup();
+  await siteService(api, owner, w, p).add({ url: search.siteUrl! });
+  await db`update site_profiles set reviewed=true where project_id=${p}`;
+  const grant = await main.connect(tokens(), ["search", "analytics"]);
+  const link = await main.link(grant, search);
+  const ga = await main.link(grant, analytics);
+  const start = (await runner.claim(link))!;
+  const date = start.request.from;
+  const period = { from: date, to: date };
+  const read = async (market?: string) =>
+    searchEvidence.parse(
+      await searchService(api, viewer, {
+        workspaceId: w,
+        projectId: p,
+      }).visibility({ ...period, market }, referralSource),
+    );
+  const publish = async (id: string, batch: GoogleBatch) => {
+    const task = (await runner.claim(id))!;
+    expect(await runner.complete(task, batch)).toBeTrue();
+  };
+  expect(
+    await runner.complete(start, {
+      ...empty,
+      rows: [row(date, { clicks: 3, impressions: 18, position: 6 })],
+      generativeAi: [{ date, clicks: 1, impressions: 4, provisional: true }],
+    }),
+  ).toBeTrue();
+  expect((await read()).search?.impressions).toBeNull();
+  for (const report of ["pages", "queries", "pairs"] as const) {
+    const task = (await runner.claim(link))!;
+    expect(task.request.report).toBe(report);
+    expect(await runner.complete(task, empty)).toBeTrue();
+  }
+  expect((await read()).search).toMatchObject({
+    scope: "generativeAi",
+    clicks: 1,
+    impressions: 4,
+    ctr: 0.25,
+    preliminary: true,
+    days: 1,
+  });
+  const [totals] =
+    await db`select clicks::int,impressions::int,position from search_daily where link_id=${link} and published and report='totals'`;
+  expect(totals).toEqual({ clicks: 3, impressions: 18, position: 6 });
+  const [scoped] =
+    await db`select position from search_daily where link_id=${link} and published and report='generativeAi'`;
+  expect(scoped.position).toBeNull();
+  await expect(
+    searchService(api, viewer, { workspaceId: w, projectId: q }).visibility(
+      period,
+      referralSource,
+    ),
+  ).rejects.toMatchObject({ status: 404 });
+  const gaJob = (await runner.claim(ga))!;
+  const gaDate = gaJob.request.to;
+  const traffic = (source: string, sessions: number, keyEvents: number) =>
+    row(gaDate, {
+      key: "/docs?private=1",
+      source,
+      medium: "referral",
+      sessions,
+      keyEvents,
+    });
+  expect(
+    await runner.complete(gaJob, {
+      ...empty,
+      rows: [
+        traffic("chatgpt.com", 3, 0.25),
+        traffic("www.chatgpt.com", 2, 1.5),
+        traffic("chatgpt.com.example.com", 9, 2),
+        traffic("google", 20, 4),
+        traffic("(direct)", 10, 7),
+      ],
+    }),
+  ).toBeTrue();
+  await publish(ga, empty);
+  const report = await searchService(api, owner, {
+    workspaceId: w,
+    projectId: p,
+  }).visibility({ from: gaDate, to: gaDate }, referralSource);
+  expect(report.analytics).toMatchObject({
+    sessions: 5,
+    keyEvents: 1.75,
+    days: 1,
+    pages: [{ source: "ChatGPT", page: "/docs", sessions: 5, keyEvents: 1.75 }],
+  });
+
+  const tracked = [
+    "cited",
+    "missed",
+    "absent",
+    "failed",
+    "unknown",
+    "unobserved",
+  ].map((keyword) => ({ id: randomUUID(), keyword, createdAt: date }));
+  const connection = randomUUID();
+  await db`insert into keyword_markets(workspace_id,project_id,country,language,tracked) values (${w},${p},'US','en',${JSON.stringify(tracked)}::text::jsonb)`;
+  await db`insert into provider_connections(workspace_id,project_id,id,owner_id,supplier,masked,version,status,verified_models)
+    values (${w},${p},${connection},${owner.id},'dataforseo','',1,'revoked','[]')`;
+  async function observe(
+    keyword: string,
+    hour: string,
+    aiOverview: boolean | null,
+    failed: boolean,
+  ) {
+    const input = {
+      operation: "rank",
+      country: "US",
+      language: "en",
+      depth: 100,
+      domain: "photos.invalid",
+      keywords: [keyword],
+      sweep: true,
+    };
+    const response = {
+      results: [],
+      aiOverview,
+      aiReferences: keyword === "cited" ? [{ url: search.siteUrl }] : [],
+    };
+    await db`insert into keyword_tasks(workspace_id,project_id,id,requester_id,connection_id,version,fingerprint,input,source,status,response,settled_at)
+      values (${w},${p},${randomUUID()},${owner.id},${connection},1,'rank',${JSON.stringify(input)}::text::jsonb,'sweep',
+        ${failed ? "failed" : "complete"},${JSON.stringify(response)}::text::jsonb,${date + "T" + hour + ":00:00Z"})`;
+  }
+  await observe("cited", "05", false, false);
+  await observe("cited", "06", true, false);
+  await observe("cited", "07", null, true);
+  await observe("missed", "08", true, false);
+  await observe("absent", "09", false, false);
+  await observe("unknown", "10", null, false);
+  await observe("failed", "11", null, true);
+  expect((await read("United States")).overviews).toMatchObject({
+    tracked: 6,
+    shown: 2,
+    absent: 1,
+    cited: 1,
+    failed: 1,
+    unknown: 2,
+    failedAttempts: 2,
+    citationRate: 0.5,
+    appearanceRate: 2 / 3,
+  });
+  expect((await read("India")).overviews).toMatchObject({
+    tracked: 0,
+    citationRate: null,
+    appearanceRate: null,
+  });
+}, 30000);

@@ -65,6 +65,7 @@ export * from "./activity-search";
 export * from "./source-report";
 export * from "./source-investigation";
 export * from "./google";
+export * from "./search-evidence";
 export * from "./insights";
 export * from "./outcome-reading";
 export * from "./actions";

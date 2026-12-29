@@ -8,6 +8,7 @@ import {
   type LivePublication,
   type OverviewSeo,
   type SearchFilters,
+  type SearchEvidenceFilters,
   type SearchDashboard,
   type SearchArticle,
   type SearchRolling,
@@ -23,6 +24,7 @@ import { inventories } from "./inventory-schema";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { day, pageKey, sitePage } from "./search-history";
 import { loadSearch } from "./search-report";
+import { readSearchEvidence, type ReferralSource } from "./search-evidence";
 import { organicTraffic } from "./organic-traffic";
 
 type Hours = SearchDashboard["hours"];
@@ -359,6 +361,15 @@ export function searchService(
     if (!(await markMany([page], linkId)).has(page))
       throw new WorkspaceError(409, "INDEX_REQUEST_UNAVAILABLE");
   }
-  return { dashboard, active, mark, markMany };
+  function visibility(
+    filters: SearchEvidenceFilters,
+    referralSource: ReferralSource,
+  ) {
+    return scoped(workspaceId, projectId, "read", async (tx, role) => {
+      authorize(role, "reports.read");
+      return readSearchEvidence(tx, scope, filters, referralSource);
+    });
+  }
+  return { dashboard, active, mark, markMany, visibility };
 }
 export { context as searchContext };

@@ -109,7 +109,7 @@ async function loadRows(
         regexp_replace(case when report='pages' then key else source end, '[?#].*$', '') as page
       from search_daily where link_id=${linkId} and published
         and date between ${start} and ${dates.to}
-        and ${segmented ? sql`report='pairs'` : sql`report<>'hours'`} ${dimensions}
+        and ${segmented ? sql`report='pairs'` : sql`report in ('totals','pages','queries','pairs')`} ${dimensions}
     ), daily as (
       select ${report} as report, coalesce(query,'') as query, coalesce(page,'') as page,date,${weighted}
       from observed group by date,${groups}

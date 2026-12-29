@@ -44,6 +44,7 @@ export type GoogleRequest = {
   to: string;
   offset: number;
   firstSync?: boolean;
+  generativeFrom?: string | null;
   fresh?: boolean;
   siteUrl?: string | null;
 };
@@ -65,6 +66,10 @@ export type GoogleRow = {
 };
 export type GoogleBatch = {
   rows: GoogleRow[];
+  generativeAi?: Pick<
+    GoogleRow,
+    "date" | "clicks" | "impressions" | "provisional"
+  >[];
   hours?: {
     at: string;
     clicks: number;

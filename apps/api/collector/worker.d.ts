@@ -3,6 +3,10 @@ import type { SiteEvent } from "@repo/contracts";
 export declare const sourcesByKind: Record<SiteEvent["kind"], string[]>;
 export declare const rangeUrls: Record<string, string>;
 export declare function matchesRange(ip: string, cidr: string): boolean;
+export declare function referralSource(
+  host: string,
+  tag: string | undefined,
+): string | null;
 export declare function cleanPath(path: string): string;
 export declare function normalizeLog(
   row: unknown,

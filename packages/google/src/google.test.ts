@@ -20,6 +20,8 @@ import {
 import {
   analyticsBatch,
   analyticsQuery,
+  generativeQuery,
+  generativeRows,
   realtimeCounts,
   realtimeQuery,
   searchBatch,
@@ -178,6 +180,34 @@ const analytics: GoogleRequest = {
 };
 
 describe("Search Console", () => {
+  test("generative web data uses independent dates and rejects unscoped rows", () => {
+    const from = "2025-12-31";
+    const scope = { ...search, generativeFrom: from };
+    expect(generativeQuery(scope)).toMatchObject({
+      type: "web",
+      scope: "generativeAi",
+      dimensions: ["date"],
+      startDate: from,
+      endDate: day,
+    });
+    expect(searchQuery(scope)).not.toHaveProperty("scope");
+    expect(searchQuery(scope).startDate).toBe(day);
+    const row = { keys: [from], clicks: 1, impressions: 3 };
+    expect(generativeRows(scope, { rows: [row] })).toEqual([
+      { date: from, clicks: 1, impressions: 3, provisional: false },
+    ]);
+    expect(generativeRows(scope, {})).toEqual([]);
+    expect(() => generativeRows(scope, { rows: [row, row] })).toThrow(
+      GoogleError,
+    );
+    expect(() => generativeRows(search, { rows: [row] })).toThrow(GoogleError);
+    expect(() =>
+      generativeRows(scope, { rows: [{ ...row, position: 0 }] }),
+    ).toThrow(GoogleError);
+    expect(() => generativeQuery({ ...search, report: "pages" })).toThrow(
+      GoogleError,
+    );
+  });
   test("totals, page breakdowns and top queries are distinct reports", () => {
     expect(searchQuery(search)).toMatchObject({
       dimensions: ["date"],

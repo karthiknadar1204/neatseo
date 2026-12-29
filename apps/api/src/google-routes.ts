@@ -2,6 +2,7 @@ import { randomBytes } from "node:crypto";
 import {
   googleDiscovery,
   searchFilters,
+  searchEvidenceFilters,
   searchDate,
   noteIndexRequest,
   googlePropertySetup,
@@ -46,6 +47,7 @@ import { bodyLimit } from "hono/body-limit";
 import { deleteCookie, getSignedCookie, setSignedCookie } from "hono/cookie";
 import { id, json } from "./validation";
 import { discover, verifySearch, googleAccess } from "./setup-google";
+import { referralSource } from "../collector/worker.js";
 import { setupSearchProperty } from "./setup-verification";
 import { sitemapForProject } from "./google-sitemap";
 
@@ -342,6 +344,18 @@ export function googleRoutes(
         c.req.valid("json"),
         setupEnabled(),
       ),
+    );
+  });
+  api.get("/google/visibility", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    const query = searchEvidenceFilters.safeParse(c.req.query());
+    if (!query.success) return c.json({ code: "INVALID_INPUT" }, 400);
+    const { actor, workspaceId, projectId } = c.var;
+    return c.json(
+      await searchService(database, actor, {
+        workspaceId,
+        projectId,
+      }).visibility(query.data, referralSource),
     );
   });
   api.get("/google/search", async (c) => {

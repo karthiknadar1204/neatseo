@@ -98,9 +98,14 @@ function identify(url, userAgent, referer) {
   }
   const host = referralHost(referer);
   const tag = url.searchParams.get("utm_source")?.trim().toLowerCase();
+  const source = referralSource(host, tag);
+  return source ? { source, kind: "referral", confidence: "observed" } : null;
+}
+
+export function referralSource(host, tag) {
   for (const [source, domains] of Object.entries(referrals)) {
     if (domains.some((d) => host === d || host.endsWith("." + d))) {
-      return { source, kind: "referral", confidence: "observed" };
+      return source;
     }
   }
   if (!tag) return null;
@@ -110,7 +115,7 @@ function identify(url, userAgent, referer) {
       domains.includes(tag) ||
       (tag === "openai" && source === "ChatGPT")
     ) {
-      return { source, kind: "referral", confidence: "observed" };
+      return source;
     }
   }
   return null;

@@ -75,6 +75,38 @@ export function searchQuery(
   };
 }
 
+export function generativeQuery(query: GoogleRequest) {
+  if (query.report !== "totals" || query.offset !== 0)
+    throw new GoogleError("invalid");
+  return {
+    ...searchQuery(query),
+    startDate: query.generativeFrom ?? query.from,
+    scope: "generativeAi" as const,
+  };
+}
+
+export function generativeRows(
+  query: GoogleRequest,
+  data: searchconsole_v1.Schema$SearchAnalyticsQueryResponse,
+): GoogleBatch["generativeAi"] {
+  const { rows, next } = searchBatch(
+    { ...query, from: query.generativeFrom ?? query.from },
+    data,
+  );
+  if (
+    next ||
+    rows.some((row) => row.position !== null) ||
+    new Set(rows.map((row) => row.date)).size !== rows.length
+  )
+    throw new GoogleError("invalid");
+  return rows.map(({ date, clicks, impressions, provisional }) => ({
+    date,
+    clicks,
+    impressions,
+    provisional,
+  }));
+}
+
 export function searchBatch(
   query: GoogleRequest,
   data: searchconsole_v1.Schema$SearchAnalyticsQueryResponse,
@@ -309,15 +341,29 @@ export function googleBatch(
   return request(async () => {
     const client = authorized(accessToken);
     if (query.property.service === "search") {
-      const { data } = await searchconsole({
+      const search = searchconsole({
         version: "v1",
         ...client,
-      }).searchanalytics.query({
+      }).searchanalytics;
+      const { data } = await search.query({
         siteUrl: query.property.id,
         requestBody: searchQuery(query),
       });
       const batch = searchBatch(query, data);
-      if (query.report === "totals" && query.offset === 0 && query.fresh) {
+      if (query.report !== "totals" || query.offset !== 0) return batch;
+      try {
+        const scoped = await request(() =>
+          search.query({
+            siteUrl: query.property.id,
+            requestBody: generativeQuery(query),
+          }),
+        );
+        batch.generativeAi = generativeRows(query, scoped.data);
+      } catch (error) {
+        if (!(error instanceof GoogleError)) throw error;
+        console.warn("Generative Search Console import skipped", error.kind);
+      }
+      if (query.fresh) {
         try {
           batch.hours = await searchHours(accessToken, query.property);
         } catch (error) {
