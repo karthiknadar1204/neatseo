@@ -1933,6 +1933,7 @@ test("43 · explicit automation consent controls the queue, writing settings and
       "approve_trend",
       "change_content",
       "change_writing",
+      "decide_citation_gap",
       "queue_improvement",
       "reconcile_site_profile",
       "schedule_research",

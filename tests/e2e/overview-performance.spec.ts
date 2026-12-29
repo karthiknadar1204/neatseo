@@ -12,7 +12,10 @@ test.afterAll(async () => {
 
 async function period(page: Page, name: string, label: string) {
   await page.getByRole("combobox", { name }).click();
-  await page.getByRole("option", { name: label, exact: true }).click();
+  await page
+    .locator('[data-slot="select-content"][data-open]')
+    .getByRole("option", { name: label, exact: true })
+    .click();
 }
 
 test("49B–C · Daily site totals, publication dates and indexed posts stay scoped across independent ranges", async ({

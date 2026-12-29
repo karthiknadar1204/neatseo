@@ -127,6 +127,10 @@ test("45B · reports open on SEO, archived checks retain print and CSV, preferen
       await page.goto("/reports?" + scope);
       await link("Notifications off").click();
       await link("Workspace defaults").click();
+      await expect(link("Workspace defaults")).toHaveAttribute(
+        "aria-current",
+        "page",
+      );
       await expect(checkbox("Email")).toBeChecked();
       await page.getByRole("combobox", { name: "Report frequency" }).click();
       await page.getByRole("option", { name: "Weekly digest" }).click();
