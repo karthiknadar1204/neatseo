@@ -701,6 +701,7 @@ test("16.5 · Project navigation keeps report dates and opens workspace tools an
       "Articles",
       "Queue",
       "Analytics",
+      "AI visibility",
       "Settings",
     ]);
     await page

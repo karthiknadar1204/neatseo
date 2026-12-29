@@ -71,6 +71,12 @@ export function destinations(
     page("Articles", FileText, "/articles", "drafts review publications"),
     page("Queue", ListOrdered, "/queue", "ideas topics keywords automation"),
     page("Analytics", ChartColumn, "/analytics", "performance search console"),
+    page(
+      "AI visibility",
+      Sparkles,
+      "/ai-visibility",
+      "mentions questions competitors citations assistants",
+    ),
     settingsPage,
   ];
   const site: Destination[] = [];

@@ -15,6 +15,7 @@ const destinations = [
   ["Articles", "/articles"],
   ["Queue", "/queue"],
   ["Analytics", "/analytics"],
+  ["AI visibility", "/ai-visibility"],
   ["Settings", "/settings"],
 ] as const;
 
@@ -47,7 +48,7 @@ test.afterAll(async () => {
   await stop();
 });
 
-test("46 · Hosted navigation preserves website context across all five destinations, back, forward and refresh", async ({
+test("46 · Hosted navigation preserves website context across all primary destinations, back, forward and refresh", async ({
   page,
 }) => {
   test.setTimeout(60_000);
@@ -105,7 +106,11 @@ test("46 · Hosted navigation preserves website context across all five destinat
     await page.goBack();
     await assertRoute(page, "/settings", site);
     await page.goBack();
+    await assertRoute(page, "/ai-visibility", site);
+    await page.goBack();
     await assertRoute(page, "/analytics", site);
+    await page.goForward();
+    await assertRoute(page, "/ai-visibility", site);
     await page.goForward();
     await assertRoute(page, "/settings", site);
     await page

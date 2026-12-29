@@ -1,10 +1,12 @@
 import {
+  projectHref,
   difficultyBand,
   type ContentDashboard,
   type ContentItem,
   type ContentStatus,
 } from "@repo/contracts";
 import { Archive, ArrowUpToLine, ChevronRight, RotateCcw } from "lucide-react";
+import Link from "next/link";
 import { useState, type ReactNode } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -374,8 +376,12 @@ export function Idea({
       <section className="grid gap-2">
         <div className="flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
           <Badge variant="secondary">{statuses[status]}</Badge>
-          {item.improvement ? "Page improvement" : sources[item.source]} ·{" "}
-          {dateLabel(item.createdAt)}
+          {item.visibilityChecks
+            ? "AI visibility"
+            : item.improvement
+              ? "Page improvement"
+              : sources[item.source]}{" "}
+          · {dateLabel(item.createdAt)}
         </div>
         {!item.improvement &&
           item.keyword.toLowerCase() !== item.title.toLowerCase() && (
@@ -399,6 +405,23 @@ export function Idea({
           </p>
         )}
         {!item.improvement && <Selection item={item} approved={approved} />}
+        {item.visibilityChecks && (
+          <div className="flex gap-4">
+            {item.visibilityChecks.map((check, i) => (
+              <Link
+                key={check}
+                className="text-sm underline"
+                href={
+                  projectHref(base, "/dashboard") +
+                  "&view=checks&check=" +
+                  encodeURIComponent(check)
+                }
+              >
+                Supporting answer {i + 1}
+              </Link>
+            ))}
+          </div>
+        )}
         <Facts
           rows={[
             [

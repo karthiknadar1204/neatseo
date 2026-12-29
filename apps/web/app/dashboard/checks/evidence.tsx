@@ -39,7 +39,7 @@ export function CaptureDetails({ check }: { check: CheckDetail }) {
           </div>
         ))}
       </dl>
-      {answer && (
+      {answer && check.route.channel !== "app" && (
         <p>
           {answer.inputTokens ?? "Unknown"} input tokens ·{" "}
           {answer.cachedTokens ?? "Unknown"} cached ·{" "}
@@ -101,7 +101,7 @@ function Source({
 }
 
 const inline =
-  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|(?<!!)\[([^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)/gi;
+  /\*\*([^*\n]+)\*\*|\x60([^\x60\n]+)\x60|!?\[([^[\]\n]+)\]\((https?:\/\/(?:[^()\s<>]|\([^()\s<>]*\))+)\)/gi;
 
 const blocks = /^(#{1,6}[ \t]+)([^\r\n]+)|^([-*+] )(?=\S)/gm;
 
@@ -115,6 +115,17 @@ export function AnswerText({
   const { text, citations } = answer;
   const ordered = [...mentions].sort((a, b) => a.start - b.start);
   let index = 0;
+  function readable(raw: string) {
+    return raw.split(/(\\(?=[.()!*,]))/g).map((part, i) =>
+      part === "\\" ? (
+        <span key={i} className={css.syntax}>
+          {part}
+        </span>
+      ) : (
+        part
+      ),
+    );
+  }
   function marked(from: number, to: number) {
     const nodes: ReactNode[] = [];
     let cursor = from;
@@ -127,7 +138,7 @@ export function AnswerText({
       }
       const start = Math.max(cursor, item.start);
       const end = Math.min(to, item.end);
-      nodes.push(text.slice(cursor, start));
+      nodes.push(readable(text.slice(cursor, start)));
       nodes.push(
         <mark
           key={start}
@@ -144,7 +155,7 @@ export function AnswerText({
       if (item.end > to) break;
       index++;
     }
-    nodes.push(text.slice(cursor, to));
+    nodes.push(readable(text.slice(cursor, to)));
     return nodes;
   }
 
@@ -156,7 +167,7 @@ export function AnswerText({
       const [token, bold, code, link, url] = match;
       const start = from + match.index;
       const end = start + token.length;
-      const labelStart = start + (bold ? 2 : 1);
+      const labelStart = start + (bold || token.startsWith("![") ? 2 : 1);
       const labelEnd = labelStart + (bold ?? code ?? link!).length;
       parts.push(marked(cursor, start));
       const label = marked(labelStart, labelEnd);

@@ -82,7 +82,7 @@ function reportParams(query: Query, status: DashboardStatus) {
   return params;
 }
 
-async function dashboardContext(query: Query) {
+export async function dashboardContext(query: Query) {
   if ((query.workspace === undefined) !== (query.project === undefined))
     notFound();
   if (
