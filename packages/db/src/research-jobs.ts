@@ -10,7 +10,11 @@ import { researchInput } from "./research-input";
 import { researchRuns as runs } from "./research-schema";
 import { researchService } from "./research-service";
 import { researchProvider } from "./research-provider";
-import { ResearchPaused, ResearchInterrupted } from "./research-pause";
+import {
+  ResearchPaused,
+  ResearchInterrupted,
+  ResearchWaiting,
+} from "./research-pause";
 import { decideResearch } from "./research-decisions";
 
 import { setupActor, setupService } from "./setup";
@@ -195,6 +199,16 @@ export async function runResearchJob(
       researchProvider(database, actor, scope, vault, provider, run),
     );
   } catch (error) {
+    if (error instanceof ResearchWaiting) {
+      const now = Date.now();
+      const nextAt = new Date(
+        Math.min(now + 60000, Math.max(now + 2000, +error.nextAt)),
+      );
+      await access("spend.write", (tx) =>
+        tx.update(runs).set({ nextAt, step: error.message }).where(where),
+      );
+      return false;
+    }
     if (error instanceof ResearchPaused) {
       await access("spend.write", (tx) =>
         tx.update(runs).set({ nextAt: new Date() }).where(where),

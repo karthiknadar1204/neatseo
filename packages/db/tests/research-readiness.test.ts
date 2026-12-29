@@ -292,6 +292,124 @@ test("Research pauses on workspace lock timeouts and replays the same seed witho
   }
 });
 
+test("A late paid keyword receipt appears in history and resumes the same checkpoint without reordering a task", async () => {
+  const { api, admin, owner, scope, vault, credential, close } =
+    await createResearchProject();
+  try {
+    const { workspaceId, projectId } = scope;
+    const input = required(
+      (
+        await tenant(api, owner).scoped(workspaceId, projectId, "read", (tx) =>
+          researchInput(tx, scope, owner.id, vault, new Date()),
+        )
+      ).input,
+    );
+    const id = randomUUID();
+    const keywords = ["professional classes"];
+    const request: KeywordInput = {
+      ...input.market,
+      domain: input.profile.domain,
+      tag: randomUUID(),
+      operation: "suggestions",
+      keywords,
+      depth: 10,
+      limit: 100,
+      sweep: false,
+    };
+    const lease = new Date(Date.now() + 60_000);
+    await admin.db.insert(keywordTasks).values({
+      ...scope,
+      id: request.tag,
+      input: request,
+      requesterId: owner.id,
+      connectionId: credential.id,
+      version: credential.version,
+      source: "research",
+      fingerprint: fingerprint(request),
+      status: "queued",
+      nextAt: lease,
+    });
+    const [row] = await admin.db
+      .insert(researchRuns)
+      .values({
+        ...scope,
+        id,
+        requesterId: owner.id,
+        request: {
+          id,
+          policy: "default",
+          ignoreDead: false,
+          shadow: false,
+          scheduled: false,
+        },
+        input,
+        status: "running",
+        nextAt: lease,
+        checkpoints: {
+          "suggestions-1": { ids: [request.tag], reused: [], receipts: [] },
+        },
+      })
+      .returning();
+    const expand = () =>
+      researchMeasurements(
+        researchProvider(
+          api,
+          owner,
+          scope,
+          vault,
+          provider,
+          structuredClone(required(row)),
+        ).purchase,
+      ).expand(keywords, "seeds");
+    await expect(expand()).rejects.toMatchObject({ nextAt: lease });
+    const service = researchService(api, owner, scope, vault);
+    expect((await service.dashboard(id)).runs[0]?.receipts).toEqual([]);
+    await admin.db
+      .update(keywordTasks)
+      .set({
+        nextAt: null,
+        status: "complete",
+        settledAt: new Date(),
+        response: {
+          id: randomUUID(),
+          code: 20000,
+          status: "complete",
+          costMicros: 1400,
+          metrics: [],
+        },
+      })
+      .where(eq(keywordTasks.id, request.tag));
+    const receipt = required(
+      (await service.dashboard(id)).runs[0]?.receipts[0],
+    );
+    expect(receipt).toMatchObject({
+      id: request.tag,
+      cached: false,
+      costMicros: 1400,
+      status: "complete",
+    });
+    expect(
+      await service.trace(id, { step: receipt.key, receipt: request.tag }),
+    ).toMatchObject({ status: "complete", costMicros: 1400 });
+    expect((await expand()).errors).toEqual([]);
+    const [saved] = await admin.db
+      .select()
+      .from(researchRuns)
+      .where(eq(researchRuns.id, id));
+    expect(saved?.checkpoints["suggestions-1"]?.receipts).toMatchObject([
+      { id: request.tag, cached: false, costMicros: 1400 },
+    ]);
+    expect(
+      await admin.db
+        .select({ id: keywordTasks.id })
+        .from(keywordTasks)
+        .where(eq(keywordTasks.projectId, projectId)),
+    ).toEqual([{ id: request.tag }]);
+  } finally {
+    await close();
+  }
+});
+
 test("A research trace resolves duplicate receipt IDs to the saved attempts and shows only that attempt's judgments", async () => {
   const { api, admin, owner, scope, vault, close } =
     await createResearchProject();
@@ -364,18 +482,16 @@ test("A research trace resolves duplicate receipt IDs to the saved attempts and 
     });
     const query = { step, receipt: requestKey };
     expect((await service.trace(id, query)).unavailable).toBeTruthy();
-    await admin.db
-      .insert(modelExecutions)
-      .values({
-        ...scope,
-        requestKey,
-        requesterId: owner.id,
-        role: "judge",
-        plan: { primary: route, fallback: null, effort: "low" },
-        task,
-        attempts,
-        status: "completed",
-      });
+    await admin.db.insert(modelExecutions).values({
+      ...scope,
+      requestKey,
+      requesterId: owner.id,
+      role: "judge",
+      plan: { primary: route, fallback: null, effort: "low" },
+      task,
+      attempts,
+      status: "completed",
+    });
     const first = await service.trace(id, query);
     expect(first).toMatchObject({
       status: "rejected",

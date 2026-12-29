@@ -25,6 +25,7 @@ export type ResearchSettings = ResearchSchedule & {
   authorization: string;
 };
 export type Checkpoint = {
+  retries?: number;
   ids: string[];
   reused: string[];
   receipts: ResearchReceipt[];

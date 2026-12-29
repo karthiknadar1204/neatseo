@@ -1,5 +1,5 @@
 import { tracePreviews, type TracePreview } from "./trace-previews";
-import { requestId } from "./research-provider";
+import { requestId, reconcileResearchReceipts } from "./research-provider";
 import { researchTrace } from "./provider-trace";
 import { contentState } from "./content-view";
 import { contentIdeas, type Idea } from "./content-schema";
@@ -151,6 +151,7 @@ async function history(
     .limit(10);
   if (selected && !rows.some((row) => row.request.id === selected))
     rows.push(...(await reports(tx, scope, selected)));
+  await reconcileResearchReceipts(tx, scope, rows);
   const active = selected
     ? rows.find((row) => row.request.id === selected)
     : rows[0];

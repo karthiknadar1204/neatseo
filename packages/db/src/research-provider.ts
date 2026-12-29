@@ -2,7 +2,7 @@ import { selectionCurrent } from "./context-selection";
 import { researchSite } from "./research-site";
 import type { ResearchResult } from "./research-schema";
 import { createHash } from "node:crypto";
-import { and, eq, inArray, sql } from "drizzle-orm";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
 import type {
   CurrentUser,
   KeywordResponse,
@@ -18,7 +18,11 @@ import {
 } from "./research-schema";
 import { researchAuthorization } from "./research-input";
 import { databaseFailure } from "./checkpoint";
-import { ResearchPaused, ResearchInterrupted } from "./research-pause";
+import {
+  ResearchPaused,
+  ResearchInterrupted,
+  ResearchWaiting,
+} from "./research-pause";
 import { modelExecution } from "./model-execution";
 import { keywordService } from "./keyword-service";
 import { keywordTasks as tasks, type KeywordTask } from "./keyword-schema";
@@ -53,6 +57,55 @@ const steps: Record<string, string> = {
 };
 function stage(key: string) {
   return steps[key] ?? steps[key.split("-")[0]!] ?? key;
+}
+
+type ReceiptTask = Pick<KeywordTask, "id" | "status"> & {
+  costMicros: number | null;
+};
+function keywordReceipts(key: string, saved: Checkpoint, rows: ReceiptTask[]) {
+  return rows.map((row) => {
+    const cached = saved.reused.includes(row.id);
+    return {
+      key: stage(key),
+      id: row.id,
+      status: row.status,
+      cached,
+      costMicros: cached ? 0 : row.costMicros,
+      provider: "DataForSEO",
+    };
+  });
+}
+
+export async function reconcileResearchReceipts(
+  tx: Tx,
+  scope: ProviderScope,
+  runs: Pick<ResearchRun, "checkpoints">[],
+) {
+  const missing = runs
+    .flatMap((run) => Object.entries(run.checkpoints))
+    .filter(([, item]) => item.ids.length && !item.receipts.length);
+  if (!missing.length) return;
+  const ids = [...new Set(missing.flatMap(([, item]) => item.ids))];
+  const rows = await tx
+    .select({
+      id: tasks.id,
+      status: tasks.status,
+      costMicros: sql<
+        number | null
+      >`(${tasks.response}->>'costMicros')::double precision`,
+    })
+    .from(tasks)
+    .where(
+      and(matches(scope, tasks), inArray(tasks.id, ids), isNull(tasks.nextAt)),
+    );
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  for (const [key, item] of missing) {
+    const settled = item.ids
+      .map((id) => byId.get(id))
+      .filter((row) => row !== undefined);
+    if (settled.length === item.ids.length)
+      item.receipts = keywordReceipts(key, item, settled);
+  }
 }
 
 export function researchProvider(
@@ -136,7 +189,26 @@ export function researchProvider(
         );
         throw new ResearchPaused();
       }
-      if (checkpoints[key]?.receipts.length) throw error;
+      const saved = checkpoints[key];
+      if (saved?.receipts.length) throw error;
+      const retries = saved?.retries ?? 0;
+      if (
+        saved?.ids.length &&
+        retries < 2 &&
+        !(error instanceof WorkspaceError)
+      ) {
+        await access("spend.write", (tx) =>
+          checkpoint(tx, key, { ...saved, retries: retries + 1 }),
+        );
+        console.warn(
+          JSON.stringify({
+            event: "research_receipt_retry",
+            key,
+            reason: error instanceof Error ? error.name : "unknown",
+          }),
+        );
+        throw new ResearchWaiting(new Date(Date.now() + 15000));
+      }
       const code =
         error instanceof WorkspaceError ? error.code : "INCOMPLETE_CHECKPOINT";
       console.warn(
@@ -144,6 +216,8 @@ export function researchProvider(
           event: "research_checkpoint_failed",
           stage: stage(key),
           code,
+          key,
+          reason: error instanceof Error ? error.name : "unknown",
         }),
       );
       throw new ResearchInterrupted(
@@ -192,6 +266,32 @@ export function researchProvider(
       throw new Error("Unconfirmed model result");
     return answer;
   };
+  const previous = new Set(
+    Object.values(checkpoints).flatMap((item) => item.ids),
+  );
+  let replay: Promise<Map<string, KeywordTask>> | undefined;
+  function readTasks(ids: string[]) {
+    return access("spend.read", (tx) =>
+      tx
+        .select()
+        .from(tasks)
+        .where(and(matches(scope, tasks), inArray(tasks.id, ids))),
+    );
+  }
+  async function loadTasks(ids: string[]) {
+    if (!ids.every((id) => previous.has(id))) return readTasks(ids);
+    replay ??= readTasks([...previous]).then(
+      (rows) => new Map(rows.map((row) => [row.id, row])),
+    );
+    const cache = await replay;
+    const rows = ids
+      .map((id) => cache.get(id))
+      .filter((row) => row !== undefined);
+    if (rows.length === ids.length && rows.every((row) => !row.nextAt))
+      return rows;
+    return readTasks(ids);
+  }
+
   async function reserve(
     key: string,
     request: Parameters<ResearchPurchase>[1],
@@ -249,17 +349,28 @@ export function researchProvider(
     }
     if (!saved.ids.length) throw new Error(saved.receipts[0]?.status);
     const paid = saved.ids.find((id) => !saved.reused.includes(id));
-    if (paid && !saved.receipts.length)
-      await runKeywordJobs(database, vault, scope.projectId, provider, paid);
-    const rows = await access("spend.read", (tx) =>
-      tx
-        .select()
-        .from(tasks)
-        .where(and(matches(scope, tasks), inArray(tasks.id, saved.ids))),
-    );
+    if (paid && !saved.receipts.length) {
+      try {
+        await runKeywordJobs(database, vault, scope.projectId, provider, paid);
+      } catch (error) {
+        // A rejected dispatch can still hold a paid receipt.
+        console.warn(
+          JSON.stringify({
+            event: "research_keyword_reconcile",
+            key,
+            taskId: paid,
+            reason:
+              databaseFailure(error) ??
+              (error instanceof Error ? error.name : "unknown"),
+          }),
+        );
+      }
+    }
+    const rows = await loadTasks(saved.ids);
     if (rows.length !== saved.ids.length)
-      throw new Error("Recorded keyword receipt unavailable");
-    if (rows.some((r) => r.nextAt)) throw new ResearchPaused();
+      throw new ResearchInterrupted("Recorded keyword receipt unavailable");
+    const waiting = rows.find((row) => row.nextAt)?.nextAt;
+    if (waiting) throw new ResearchWaiting(waiting);
     const settled = ordered(rows, saved.ids);
     const current = settled.find((r) => r.id === paid) ?? settled[0]!;
     const response: KeywordResponse = current.response
@@ -279,15 +390,14 @@ export function researchProvider(
       await access("spend.write", (tx) =>
         checkpoint(tx, key, {
           ...saved,
-          receipts: settled.map((row) => ({
-            key: stage(key),
-            id: row.id,
-            status: row.status,
-            cached: row.id !== paid,
-            costMicros:
-              row.id === paid ? (row.response?.costMicros ?? null) : 0,
-            provider: "DataForSEO",
-          })),
+          receipts: keywordReceipts(
+            key,
+            saved,
+            settled.map((row) => ({
+              ...row,
+              costMicros: row.response?.costMicros ?? null,
+            })),
+          ),
         }),
       );
     results.set(key, response);

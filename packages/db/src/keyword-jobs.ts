@@ -1,3 +1,4 @@
+import { saveReceipt } from "./checkpoint";
 import { randomUUID } from "node:crypto";
 import { and, desc, eq, inArray, lte, sql } from "drizzle-orm";
 import {
@@ -491,30 +492,32 @@ export async function runKeywordJobs(
       );
       recordCharge(key, pricing, response.costMicros);
     }
-    await access(async (tx) => {
-      const now = new Date();
-      const pending = response.status === "pending";
-      const [saved] = await tx
-        .update(tasks)
-        .set({
-          response,
-          status: response.status,
-          reason: response.failure ?? null,
-          settledAt: pending ? null : now,
-          nextAt: pending ? new Date(now.getTime() + delay) : null,
-        })
-        .where(
-          and(
-            matches(scope, tasks),
-            eq(tasks.id, id),
-            eq(tasks.nextAt, lease),
-            inArray(tasks.status, ["pending", "running"]),
-          ),
-        )
-        .returning({ id: tasks.id });
-      if (saved && response.status === "complete")
-        await confirmShallowMiss(tx, scope, key, task, response, now);
-    });
+    await saveReceipt(() =>
+      access(async (tx) => {
+        const now = new Date();
+        const pending = response.status === "pending";
+        const [saved] = await tx
+          .update(tasks)
+          .set({
+            response,
+            status: response.status,
+            reason: response.failure ?? null,
+            settledAt: pending ? null : now,
+            nextAt: pending ? new Date(now.getTime() + delay) : null,
+          })
+          .where(
+            and(
+              matches(scope, tasks),
+              eq(tasks.id, id),
+              eq(tasks.nextAt, lease),
+              inArray(tasks.status, ["pending", "running"]),
+            ),
+          )
+          .returning({ id: tasks.id });
+        if (saved && response.status === "complete")
+          await confirmShallowMiss(tx, scope, key, task, response, now);
+      }),
+    );
   }
   return due.length;
 }

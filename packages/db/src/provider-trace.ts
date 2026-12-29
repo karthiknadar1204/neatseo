@@ -13,7 +13,7 @@ import { modelExecutions } from "./model-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { researchRuns } from "./research-schema";
 import { articleRequestId } from "./trace-previews";
-import { requestId } from "./research-provider";
+import { requestId, reconcileResearchReceipts } from "./research-provider";
 import { required, type Tx } from "./tenant";
 import { keywordSections } from "./provider-trace-keyword";
 import { modelSections, type PageSource } from "./provider-trace-model";
@@ -234,6 +234,7 @@ export async function researchTrace(
         eq(researchRuns.id, id),
       ),
     );
+  await reconcileResearchReceipts(tx, scope, [required(run)]);
   const rows = Object.entries(required(run).checkpoints).flatMap(
     ([key, checkpoint]) =>
       checkpoint.receipts.flatMap((receipt, index) =>
