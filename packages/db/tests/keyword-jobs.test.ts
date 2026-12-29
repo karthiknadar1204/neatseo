@@ -33,7 +33,7 @@ import {
 import { keywordAccount } from "../src/keyword-store";
 import { required, tenant, type Tx } from "../src/tenant";
 import { researchService } from "../src/research-service";
-import { profile, url } from "./inventory-fixture";
+import { inventory, profile, url } from "./inventory-fixture";
 import { projectCredential } from "./project-credential";
 
 const config = readDatabaseConfig(process.env);
@@ -252,7 +252,31 @@ test("ranking suggestions match the current site before limiting by impressions 
   ]);
   await db`update site_profiles set market='India',language='en' where project_id=${projectId}`;
   const library = libraryService(api, owner, workspaceId, projectId);
+  const scan = inventory();
+  const article = required(scan.pages[0]);
+  const buyerQuestion = "Can I practice speaking with an instructor?";
+  scan.pages.push(
+    {
+      ...article,
+      url: url + "notes",
+      purpose: "article",
+      h1: "Our training in numbers",
+      headings: ["Course guide"],
+    },
+    {
+      ...article,
+      url: url + "practice",
+      purpose: "article",
+      h1: "Language practice",
+      headings: [buyerQuestion],
+    },
+  );
+  await db`update site_inventories set snapshot=${JSON.stringify(scan)}::jsonb where project_id=${projectId}`;
   const { suggestions } = await library.visibilitySetup();
+  expect(suggestions.find((q) => q.targetUrl === url + "practice")?.text).toBe(
+    buyerQuestion,
+  );
+  expect(suggestions.some((q) => q.targetUrl === url + "notes")).toBe(false);
   expect(
     suggestions.some((q) => q.evidence === "Search Console · languages online"),
   ).toBe(true);

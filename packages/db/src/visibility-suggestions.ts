@@ -234,23 +234,22 @@ export async function suggestVisibilityQuestions(
       {},
     );
   }
-  for (const page of pages.filter((p) => p.purpose !== "home").slice(0, 4)) {
-    const title = first([
+  const questions = pages.flatMap((page) => {
+    if (page.purpose === "home") return [];
+    const headings = [page.h1, ...page.headings, page.title];
+    const question = headings.find((text) => text?.trim().endsWith("?"));
+    if (!question) return [];
+    const topic = first([
       page.h1 ?? undefined,
       page.title ?? undefined,
       ...page.headings,
     ]);
-    if (!title) continue;
-    const question = page.headings.find((h) => h.endsWith("?"));
-    add(
-      question ??
-        (english ? `What do I need to know about ${phrase(title)}?` : title),
-      title,
-      "Learn how",
-      "Website · " + page.url,
-      page.url,
-      { journey: "awareness" },
-    );
+    return topic ? [{ page, question, topic }] : [];
+  });
+  for (const { page, question, topic } of questions.slice(0, 4)) {
+    add(question, topic, "Learn how", "Website · " + page.url, page.url, {
+      journey: "awareness",
+    });
   }
   if (english) {
     for (const problem of profile?.problems.slice(0, 3) ?? []) {
