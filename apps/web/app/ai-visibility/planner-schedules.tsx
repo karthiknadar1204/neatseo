@@ -290,8 +290,8 @@ export function Recurring({
               monthlyRuns +
               (monthlyRuns === 1 ? " run" : " runs") +
               " in a 31-day month. "}
-          Checks that would exceed the limit are skipped. The limit resets each
-          month in UTC.
+          Checks whose estimate exceeds the remaining limit are skipped. The
+          limit resets each month in UTC.
         </span>
       </label>
       {automated && (
@@ -304,9 +304,9 @@ export function Recurring({
           <span className="grid gap-1">
             Suggest new questions each week
             <span className="text-xs text-muted-foreground">
-              After the first week, allow up to one extra model request per
-              week, billed separately to your key. Suggestions wait for your
-              review and leave these questions unchanged.
+              After the first week, allow one request per week to your writing
+              model, billed separately from DataForSEO. Suggestions wait for
+              your review and leave these questions unchanged.
             </span>
           </span>
         </label>
@@ -502,7 +502,7 @@ export function Schedules({
             </div>
             <p className="text-muted-foreground">
               {s.targets.join(", ")} · {s.markets.join(", ")} ·{" "}
-              {observations(s.planned)} · up to {usd(s.capMicros)} per run
+              {observations(s.planned)} · {usd(s.capMicros)} estimated per run
             </p>
             {s.monthlyLimitMicros !== null && (
               <p>
@@ -513,7 +513,7 @@ export function Schedules({
             {s.timing.discoverQuestions && (
               <p className="text-xs text-muted-foreground">
                 {s.status === "active"
-                  ? "Weekly question suggestions enabled. Model usage is billed separately."
+                  ? "Weekly question suggestions enabled. Your writing model bills these separately."
                   : "Weekly question suggestions are off while this schedule is inactive."}
               </p>
             )}

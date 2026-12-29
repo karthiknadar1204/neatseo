@@ -1,11 +1,17 @@
-import type { ProviderTarget, QuestionSet, SpendQuote } from "@repo/contracts";
+import {
+  estimatedInputTokens,
+  type ProviderTarget,
+  type QuestionSet,
+  type SpendQuote,
+} from "@repo/contracts";
 import {
   Accordion,
   AccordionContent,
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { observations, route, time, usd } from "../dashboard/providers/format";
+import { observations, time, usd } from "../dashboard/providers/format";
+import { visibilityRoute } from "./channel";
 
 export async function loadPlan(path: string, signal?: AbortSignal) {
   const response = await fetch(path, {
@@ -31,9 +37,40 @@ export function QuotedRoutes({
   set: QuestionSet;
   compact?: boolean;
 }) {
+  const apps = quote.targets.filter((t) => t.channel === "app");
+  const models = quote.targets.filter((t) => t.channel === "api");
+  const estimate = models.length > 0 && (
+    <p className="text-xs text-muted-foreground">
+      Model costs vary with tokens and web searches. The market guides search
+      results. The model’s location is unconfirmed.
+    </p>
+  );
+  const details = (
+    <p className="text-xs text-muted-foreground">
+      Quote valid until {time(quote.expiresAt)}.
+      {models.length > 0 && (
+        <>
+          {" "}
+          Estimated input tokens per response
+          {" · "}
+          {models
+            .map(
+              (target) =>
+                target.assistant +
+                " " +
+                estimatedInputTokens(
+                  target,
+                  quote.plan.inputTokens,
+                ).toLocaleString(),
+            )
+            .join(" · ")}
+          . Output limit {quote.plan.outputTokens.toLocaleString()} tokens per
+          response.
+        </>
+      )}
+    </p>
+  );
   if (compact) {
-    const apps = quote.targets.filter((t) => t.channel === "app");
-    const models = quote.targets.filter((t) => t.channel !== "app");
     return (
       <div className="grid gap-2 rounded-xl border px-4 pt-4">
         <div className="flex flex-wrap items-baseline justify-between gap-2">
@@ -55,8 +92,8 @@ export function QuotedRoutes({
         <dl className="grid gap-2 border-t pt-3 text-sm">
           {(
             [
-              ["Assistant apps", apps],
-              ["API experiments", models],
+              ["Assistant apps via DataForSEO", apps],
+              ["Model responses via DataForSEO", models],
             ] as const
           ).map(
             ([label, list]) =>
@@ -68,6 +105,7 @@ export function QuotedRoutes({
               ),
           )}
         </dl>
+        {estimate}
         {quote.coverage
           .filter((row) => row.reason)
           .map((row) => (
@@ -83,11 +121,7 @@ export function QuotedRoutes({
           <AccordionItem>
             <AccordionTrigger>Review questions and costs</AccordionTrigger>
             <AccordionContent>
-              <p className="text-xs text-muted-foreground">
-                Quote valid until {time(quote.expiresAt)}. Model requests allow{" "}
-                {quote.plan.inputTokens.toLocaleString()} input tokens and{" "}
-                {quote.plan.outputTokens.toLocaleString()} output tokens each.
-              </p>
+              {details}
               <RouteDetails quote={quote} set={set} />
             </AccordionContent>
           </AccordionItem>
@@ -95,7 +129,13 @@ export function QuotedRoutes({
       </div>
     );
   }
-  return <RouteDetails quote={quote} set={set} />;
+  return (
+    <>
+      {estimate}
+      <RouteDetails quote={quote} set={set} />
+      {details}
+    </>
+  );
 }
 
 function RouteDetails({ quote, set }: { quote: SpendQuote; set: QuestionSet }) {
@@ -132,7 +172,7 @@ function RouteDetails({ quote, set }: { quote: SpendQuote; set: QuestionSet }) {
                     <span>{row.reason ? "Excluded" : usd(row.cost.total)}</span>
                   </span>
                   <span className="text-xs font-normal text-muted-foreground">
-                    {route(target)} · {target.model} · {connection}
+                    {visibilityRoute(target)} · {target.model} · {connection}
                   </span>
                   <span className="text-xs font-normal">
                     {row.reason ??

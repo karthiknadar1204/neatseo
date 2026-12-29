@@ -21,6 +21,7 @@ import {
 } from "@/components/ui/table";
 import { useMutation } from "../dashboard/mutation";
 import { VisibilityChart } from "./visibility-chart";
+import { channelLabel } from "./channel";
 import { time } from "../dashboard/providers/format";
 
 type Props = { data: VisibilityData };
@@ -210,13 +211,7 @@ export function ChannelList({
                     >
                       {o.assistant} <ChevronRight />
                     </Button>{" "}
-                    <Badge variant="secondary">
-                      {o.channel === "app"
-                        ? "App"
-                        : o.channel === "api"
-                          ? "API"
-                          : "Router"}
-                    </Badge>
+                    <Badge variant="secondary">{channelLabel(o)}</Badge>
                   </TableCell>
                   <TableCell>
                     {c.observed}/{c.attempted}

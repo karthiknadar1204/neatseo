@@ -60,10 +60,17 @@ test("59C · one approval starts the recommended channels now and repeats weekly
         .click();
       const first = await local;
       expect(first.status()).toBe(201);
-      expect(await first.json()).toMatchObject({
-        plan: { markets: ["India"], targetIds: ["nano-search"] },
-        eligible: 3,
+      const localQuote = await first.json();
+      expect(localQuote).toMatchObject({
+        plan: { markets: ["India"] },
+        eligible: 6,
       });
+      expect(localQuote.plan.targetIds.sort()).toEqual([
+        "claude-response",
+        "perplexity-response",
+      ]);
+      await expect(drawer).toContainText("Model responses via DataForSEO");
+      await expect(drawer).toContainText("tokens and web searches");
       const us = preview();
       await drawer
         .getByRole("button", { name: "Preview United States instead" })
@@ -73,16 +80,25 @@ test("59C · one approval starts the recommended channels now and repeats weekly
       const quote = await response.json();
       expect(quote).toMatchObject({
         plan: { markets: ["United States"], repeats: 1 },
-        eligible: 15,
-        planned: 15,
+        eligible: 18,
+        planned: 18,
       });
       expect(quote.plan.targetIds.sort()).toEqual([
         "app",
+        "claude-response",
         "gemini-app",
         "google-mode",
         "google-overview",
-        "nano-search",
+        "perplexity-response",
       ]);
+      await expect(drawer).toContainText("Assistant apps via DataForSEO");
+      expect(quote.targets).toHaveLength(6);
+      for (const target of quote.targets) {
+        expect(target.supplier).toBe("dataforseo");
+        expect(target.channel).toBe(
+          target.id.endsWith("-response") ? "api" : "app",
+        );
+      }
       await expect(
         drawer.getByRole("combobox", { name: "Repeat", exact: true }),
       ).toContainText("Weekly");
@@ -120,7 +136,7 @@ test("59C · one approval starts the recommended channels now and repeats weekly
         timing: { startNow: true, cadence: "weekly", discoverQuestions: true },
         status: "active",
         occurrences: [{ status: "started", checkId: expect.any(String) }],
-        planned: 15,
+        planned: 18,
       });
       expect(Date.parse(schedule.nextDueAt) - Date.now()).toBeGreaterThan(
         6 * 86_400_000,
@@ -136,9 +152,9 @@ test("59C · one approval starts the recommended channels now and repeats weekly
         .getByRole("button", { name: "Schedules", exact: true })
         .click();
       await expect(drawer).toContainText("Weekly question suggestions");
-      await expect(drawer).toContainText("0 of 15 processed");
+      await expect(drawer).toContainText("0 of 18 processed");
       await drawer.getByRole("button", { name: "Recent checks" }).click();
-      await expect(drawer).toContainText("15 pending");
+      await expect(drawer).toContainText("18 pending");
       await drawer.getByRole("button", { name: "Pause", exact: true }).click();
       await expect(drawer).toContainText("paused");
       await drawer
@@ -147,6 +163,38 @@ test("59C · one approval starts the recommended channels now and repeats weekly
       await expect(
         drawer.getByRole("button", { name: "Enable scheduled access" }),
       ).toBeVisible();
+      await page.keyboard.press("Escape");
+      await page.reload();
+      await page
+        .getByRole("navigation", { name: "AI visibility views" })
+        .getByRole("link", { name: "Citations" })
+        .click();
+      const channel = page.getByRole("combobox", {
+        name: "Channel",
+        exact: true,
+      });
+      await expect(channel).toContainText("All DataForSEO channels");
+      await channel.click();
+      await expect(
+        page.getByRole("option", { name: /Model API via DataForSEO/ }),
+      ).toHaveCount(2);
+      await expect(
+        page.getByRole("option", { name: /App via DataForSEO/ }),
+      ).toHaveCount(4);
+      await page.getByRole("option", { name: "All assistant apps" }).click();
+      await expect(page).toHaveURL(
+        (url) => url.searchParams.get("sources") === "apps",
+      );
+      await channel.click();
+      await page
+        .getByRole("option", { name: /Perplexity.*Model API via DataForSEO/ })
+        .click();
+      await expect(page).toHaveURL(
+        (url) =>
+          url.searchParams.get("sources") === "selected" &&
+          url.searchParams.get("target") === "perplexity-response",
+      );
+      await fitsPhone(page);
     });
   } finally {
     await stop();

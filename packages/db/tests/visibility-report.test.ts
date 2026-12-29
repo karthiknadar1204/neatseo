@@ -414,6 +414,12 @@ test("citation reports preserve titles and only aggregate app evidence from the 
   });
   await store(actor, scope, experiment, "app", search.market, [excluded]);
 
+  await store(actor, scope, set, "claude-response", search.market, [
+    { ...sample, citations: ["https://example.org/claude"] },
+  ]);
+  await store(actor, scope, set, "perplexity-response", search.market, [
+    { ...sample, citations: ["https://example.org/sonar"] },
+  ]);
   const standard = await service.visibility(search);
   expect(standard.sourceReport).toBeUndefined();
   expect(standard.sourceSamples).toBeUndefined();
@@ -425,6 +431,18 @@ test("citation reports preserve titles and only aggregate app evidence from the 
     checkId: standard.samples[0]?.checkId,
     page: excluded.citations[0],
   });
+  const grouped = await service.visibility({
+    ...search,
+    sources: "dataforseo",
+  });
+  expect(grouped.sourceSamples).toHaveLength(5);
+  expect(grouped.sourceReport?.citations).toHaveLength(4);
+  expect(
+    grouped.sourceSamples?.every((sample) => sample.supplier === "dataforseo"),
+  ).toBeTrue();
+  expect(
+    grouped.sourceReport?.citations.filter((row) => row.channel === "api"),
+  ).toHaveLength(2);
   const apps = await service.visibility({ ...search, sources: "apps" });
   const { sourceReport, sourceSamples, ...same } = apps;
   expect(same).toEqual(standard);

@@ -222,7 +222,8 @@ export function Discovery({
           {refresh ? "Find new questions" : "Generate monitoring plan"}
         </Button>
         <p className="text-xs text-muted-foreground">
-          Uses your connected model. You’ll approve the checks separately.
+          Your writing model suggests questions. DataForSEO collects answers
+          only after you approve the checks.
         </p>
       </div>
     </div>

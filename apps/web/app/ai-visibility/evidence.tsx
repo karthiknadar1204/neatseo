@@ -31,7 +31,8 @@ import {
   Sources,
 } from "../dashboard/checks/evidence";
 import { Mentions } from "../dashboard/checks/mentions";
-import { route, time, usd } from "../dashboard/providers/format";
+import { time, usd } from "../dashboard/providers/format";
+import { channelProvider, isModelResponse, visibilityRoute } from "./channel";
 import { state } from "./results";
 
 type Props = {
@@ -144,7 +145,8 @@ export function Evidence({
         <DetailHeader>
           <SheetTitle>{s.question}</SheetTitle>
           <SheetDescription>
-            {s.assistant} · {s.market} · {time(s.createdAt)}
+            {s.assistant} · {channelProvider(s)} · {s.market} ·{" "}
+            {time(s.createdAt)}
           </SheetDescription>
         </DetailHeader>
         <DetailBody className="grid min-w-0 grid-cols-1 content-start gap-4 text-sm [overflow-wrap:anywhere]">
@@ -301,16 +303,24 @@ export function Evidence({
                   <div>
                     <h3 className="mb-1 font-medium">Requested</h3>
                     <p>
-                      {route(details.check.route)} · {details.check.route.model}
+                      {visibilityRoute(details.check.route)} ·{" "}
+                      {details.check.route.model}
                     </p>
                     <p>
                       {s.language} · {s.market} · Web search{" "}
                       {s.search ? "on" : "off"}
                     </p>
                     <p>
-                      Question v{s.revision} · Repeat {s.repeat} · Maximum{" "}
+                      Question v{s.revision} · Repeat {s.repeat} ·{" "}
+                      {isModelResponse(s) ? "Estimate" : "Maximum"}{" "}
                       {usd(details.check.maximumMicros)}
                     </p>
+                    {isModelResponse(s) && (
+                      <p className="text-xs text-muted-foreground">
+                        The market is a search preference. The response does not
+                        confirm a location.
+                      </p>
+                    )}
                   </div>
                   <h3 className="font-medium">Observed</h3>
                   <CaptureDetails check={details.check} />

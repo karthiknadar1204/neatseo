@@ -187,6 +187,25 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
   });
 });
 
+test("59C · a writing model alone cannot collect visibility samples", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const site = await openVisibility(page, user.id);
+    await connectProvider(page.request, site.api, "openai", false);
+    await page.getByRole("button", { name: "Plan a check" }).click();
+    const drawer = page.getByRole("dialog");
+    await drawer.getByRole("button", { name: "Automate", exact: true }).click();
+    await expect(drawer).toContainText("Connect DataForSEO to collect answers");
+    await expect(
+      drawer.getByRole("link", { name: "Open connections" }),
+    ).toHaveAttribute("href", /settings\/connections/);
+    await expect(
+      drawer.getByRole("button", { name: /Preview cost|Start now/ }),
+    ).toHaveCount(0);
+  });
+});
+
 test("59C · a saved exploratory question previews repeat costs and never starts a check without consent", async ({
   page,
 }) => {
@@ -232,8 +251,14 @@ test("59C · a saved exploratory question previews repeat costs and never starts
       drawer.getByRole("button", { name: "Preview cost" }),
     ).toBeDisabled();
     await drawer.getByRole("checkbox", { name: "United States" }).click();
+    await expect(
+      drawer.getByRole("checkbox", { name: /GPT-5|OpenAI API/ }),
+    ).toHaveCount(0);
+    await expect(
+      drawer.getByRole("checkbox", { name: /Perplexity.*DataForSEO/ }),
+    ).toBeVisible();
     await drawer.getByRole("checkbox", { name: /ChatGPT/ }).click();
-    await drawer.getByRole("checkbox", { name: /nano.*Search off/i }).click();
+    await drawer.getByRole("checkbox", { name: /Claude.*DataForSEO/ }).click();
     await drawer.getByRole("spinbutton", { name: /Repeats/ }).fill("2");
     const preview = page.waitForResponse(
       (r) => r.url().endsWith("/quotes") && r.request().method() === "POST",
@@ -247,6 +272,10 @@ test("59C · a saved exploratory question previews repeat costs and never starts
       eligible: 6,
       plan: { repeats: 2, judgment: false, retries: 0 },
     });
+    expect(quote.plan.targetIds.sort()).toEqual(["app", "claude-response"]);
+    for (const target of quote.targets)
+      expect(target.supplier).toBe("dataforseo");
+    await expect(drawer).toContainText("tokens and web searches");
     await expect(
       drawer.getByRole("combobox", { name: "Frequency" }),
     ).toContainText("One time");

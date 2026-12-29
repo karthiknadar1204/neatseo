@@ -5,6 +5,7 @@ import { useMemo, useState, type PointerEvent } from "react";
 import { cn } from "@/lib/utils";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { dateLabel, rate } from "../dashboard/search/search-format";
+import { channelLabel } from "./channel";
 
 const measures = [
   { id: "mentionRate", name: "Mention rate", empty: "No usable answers." },
@@ -229,12 +230,7 @@ export function VisibilityChart({ data }: { data: VisibilityData }) {
         </TabsList>
         <span className="flex items-center gap-2 text-xs text-muted-foreground">
           <span className="h-0.5 w-4 bg-chart-1" />
-          {sample.assistant} ·{" "}
-          {sample.channel === "api"
-            ? "API"
-            : sample.channel === "app"
-              ? "App"
-              : "Router"}
+          {sample.assistant} · {channelLabel(sample)}
         </span>
       </div>
       {measures.map((metric) => (

@@ -177,6 +177,8 @@ export async function visibilityData(
   }
   const options = [...choices.values()].sort(
     (a, b) =>
+      Number(b.supplier === "dataforseo") -
+        Number(a.supplier === "dataforseo") ||
       Number(b.channel === "app") - Number(a.channel === "app") ||
       a.channel.localeCompare(b.channel) ||
       a.assistant.localeCompare(b.assistant),
@@ -221,6 +223,7 @@ export async function visibilityData(
     citations: [],
     ownedPages: [],
   };
+  const aggregate = query.sources === "apps" || query.sources === "dataforseo";
   for (const r of all) {
     if (
       !selected ||
@@ -235,9 +238,11 @@ export async function visibilityData(
       query.sources &&
       (query.sources === "apps"
         ? r.channel === "app"
-        : r.target === selected.target)
+        : query.sources === "dataforseo"
+          ? r.supplier === "dataforseo"
+          : r.target === selected.target)
     ) {
-      if (query.sources === "apps") sourceSamples.push(samples.get(r.checkId)!);
+      if (aggregate) sourceSamples.push(samples.get(r.checkId)!);
       const retained = evidence.get(r.checkId);
       if (retained) {
         const { citations, ownedPages } = retainedSources(retained);
@@ -286,7 +291,7 @@ export async function visibilityData(
     options,
     selected,
     ...(query.sources && { sourceReport }),
-    ...(query.sources === "apps" && { sourceSamples }),
+    ...(aggregate && { sourceSamples }),
     channels: [...byTarget.values()],
     samples: current.map((r) => samples.get(r.checkId)!),
     metrics: calculateMetrics(current),

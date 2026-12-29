@@ -251,7 +251,7 @@ function Session({
         </div>
         <SheetDescription>
           {panel === "plan" && automated
-            ? "We selected channels from your verified connections. Check the timing and costs before starting."
+            ? "Review your DataForSEO channels, timing and estimated costs before starting."
             : labels[panel][1]}
         </SheetDescription>
       </DetailHeader>

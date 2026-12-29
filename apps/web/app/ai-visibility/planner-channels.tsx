@@ -23,7 +23,7 @@ import {
   AccordionItem,
   AccordionTrigger,
 } from "@/components/ui/accordion";
-import { observations, route, time, usd } from "../dashboard/providers/format";
+import { observations, usd } from "../dashboard/providers/format";
 import { useMutation } from "../dashboard/mutation";
 import { Choice } from "./planner-fields";
 import { Recurring } from "./planner-schedules";
@@ -33,6 +33,7 @@ import {
   recommendChannels,
 } from "./planner-selection";
 import { loadPlan, searchLabel, QuotedRoutes } from "./planner-quote";
+import { visibilityRoute } from "./channel";
 type Props = {
   base: string;
   path: string;
@@ -136,7 +137,10 @@ function Channels({
     selection ?? recommendChannels(set.id, lang, markets, channels);
   const blocked = options.filter((o) => o.reason);
   const locales = [
-    ...new Set([...markets, ...access.targets.flatMap((t) => t.markets)]),
+    ...new Set([
+      ...set.questions.map((q) => q.market),
+      ...channels.flatMap((o) => o.markets),
+    ]),
   ];
   const appMarkets = [
     ...new Set(
@@ -246,6 +250,22 @@ function Channels({
         ))}
       </div>
     );
+  if (!channels.some((o) => o.key))
+    return (
+      <div className="grid justify-items-start gap-2 rounded-lg border p-4">
+        <h3 className="font-medium">Connect DataForSEO to collect answers</h3>
+        <p className="text-muted-foreground">
+          Your writing model can suggest questions and analyze answers. To run
+          checks, verify a DataForSEO connection for this project.
+        </p>
+        <Link
+          className="text-primary underline"
+          href={projectHref(base, "/settings/connections")}
+        >
+          Open connections
+        </Link>
+      </div>
+    );
   if (automated && !price && mutation.pending)
     return (
       <div className="grid gap-3" role="status">
@@ -287,13 +307,6 @@ function Channels({
         </div>
         {otherMarkets}
         <QuotedRoutes quote={quote} set={set} compact={automated} />
-        {!automated && (
-          <p className="text-xs text-muted-foreground">
-            Quote valid until {time(quote.expiresAt)}. Model requests allow{" "}
-            {quote.plan.inputTokens.toLocaleString()} input tokens and{" "}
-            {quote.plan.outputTokens.toLocaleString()} output tokens each.
-          </p>
-        )}
         <Choice
           label="Frequency"
           value={mode}
@@ -390,18 +403,18 @@ function Channels({
       </fieldset>
       {["app", "api"].map((channel) => {
         const list = eligible.filter(
-          ({ target }) => (target.channel === "app") === (channel === "app"),
+          ({ target }) => target.channel === channel,
         );
         if (!list.length) return null;
         return (
           <fieldset key={channel}>
             <legend className="mb-1 font-medium">
-              {channel === "app" ? "Assistant apps" : "API experiments"}
+              {channel === "app" ? "Assistant apps" : "Model responses"}
             </legend>
             <p className="mb-3 text-xs text-muted-foreground">
               {channel === "app"
-                ? "Samples captured through a connected provider."
-                : "Direct and routed API responses are tracked separately from the apps."}
+                ? "DataForSEO captures answers from the public apps."
+                : "DataForSEO requests answers from model APIs. The market guides web searches. The model’s location is unconfirmed."}
             </p>
             <div className="divide-y rounded-xl border px-3">
               {list.map(({ target: t, key, compatible }) => (
@@ -424,7 +437,7 @@ function Channels({
                         <Badge variant="secondary">{searchLabel(t)}</Badge>
                       </span>
                       <span className="text-xs text-muted-foreground">
-                        {route(t)} · {t.model} · {key?.masked}
+                        {visibilityRoute(t)} · {t.model} · {key?.masked}
                       </span>
                     </span>
                   </label>
@@ -447,14 +460,7 @@ function Channels({
       })}
       {!eligible.length && (
         <p>
-          Check the market and language or{" "}
-          <Link
-            className="text-primary underline"
-            href={projectHref(base, "/settings/connections")}
-          >
-            verify a provider key
-          </Link>{" "}
-          to run a check.
+          Choose a supported market or check the unavailable channels below.
         </p>
       )}
       {!!blocked.length && (
@@ -469,7 +475,7 @@ function Channels({
                   <li key={target.id}>
                     {target.assistant} · {searchLabel(target)} · {target.model}
                     <span className="block text-xs text-muted-foreground">
-                      {route(target)} · {reason}
+                      {visibilityRoute(target)} · {reason}
                     </span>
                   </li>
                 ))}

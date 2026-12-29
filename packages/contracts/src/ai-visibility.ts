@@ -11,7 +11,7 @@ export const visibilityQuery = z.strictObject({
   target: z.optional(item(120)),
   track: z.optional(z.enum(["monitoring", "experiment"])),
   kind: z.optional(questionKind),
-  sources: z.optional(z.enum(["selected", "apps"])),
+  sources: z.optional(z.enum(["selected", "apps", "dataforseo"])),
 });
 export type VisibilityQuery = z.infer<typeof visibilityQuery>;
 export const visibilityDecision = z.strictObject({

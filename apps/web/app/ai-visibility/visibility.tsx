@@ -2,8 +2,6 @@
 import {
   can,
   projectHref,
-  supplier,
-  supplierLabels,
   type VisibilityData,
   type VisibilityQuery,
   type VisibilitySample,
@@ -16,26 +14,22 @@ import { Button } from "@/components/ui/button";
 import { SectionNav } from "../dashboard/section-nav";
 import { useRefresh } from "../dashboard/refresh";
 import { Citations } from "./citations";
+import { channelProvider } from "./channel";
 import { Planner } from "./planner";
 import { Choice } from "./planner-fields";
 import { SearchEvidence } from "./search-evidence";
 import { Evidence } from "./evidence";
 import { Summary, ChannelList, Results, Decisions } from "./results";
 
-function channelOption({
-  target,
-  assistant,
-  channel,
-  supplier: id,
-}: VisibilityData["options"][number]) {
-  const parsed = supplier.safeParse(id);
-  const provider = parsed.success ? supplierLabels[parsed.data] : id;
-  const detail = {
-    app: "App via " + provider,
-    api: provider + " API",
-    router: "Routed via " + provider,
-  }[channel];
-  return { value: target, label: assistant, detail };
+function channelOption(option: VisibilityData["options"][number]) {
+  return {
+    value: option.target,
+    label: option.assistant,
+    detail:
+      option.supplier === "dataforseo"
+        ? channelProvider(option)
+        : channelProvider(option) + " · History",
+  };
 }
 
 const tabs = ["Overview", "Questions", "Competitors", "Citations"];
@@ -64,7 +58,32 @@ export function Visibility({
   const current = tabs.find((t) => t.toLowerCase() === tab) ?? "Overview";
   const [showFilters, toggleFilters] = useState(false);
   const citations = current === "Citations";
-  const allApps = citations && query.sources === "apps";
+  const groups = [
+    {
+      value: "all-dataforseo",
+      label: "All DataForSEO channels",
+      source: "dataforseo" as const,
+      options: data.options.filter((o) => o.supplier === "dataforseo"),
+    },
+    {
+      value: "all-apps",
+      label: "All assistant apps",
+      source: "apps" as const,
+      options: data.options.filter((o) => o.channel === "app"),
+    },
+  ].filter((group) => group.options.length > 0);
+  const group = groups.find((g) => g.source === query.sources);
+  const defaultGroup = groups.find((g) =>
+    g.options.some(
+      (o) =>
+        o.market === selected?.market &&
+        o.kind === selected.kind &&
+        o.track === selected.track,
+    ),
+  );
+  const defaultSource = query.target
+    ? "selected"
+    : (defaultGroup?.source ?? "selected");
   const samples = data.sourceSamples ?? data.samples;
   const active = data.channels.reduce((n, r) => n + r.pending, 0);
   useRefresh(active > 0, 6000);
@@ -83,11 +102,10 @@ export function Visibility({
     dimension: "target" | "market" | "kind" | "track",
     value: string,
   ) => {
-    const aggregate = dimension === "target" ? value === "all-apps" : allApps;
-    const options = data.options.filter(
-      (o) =>
-        (!aggregate || o.channel === "app") &&
-        ((dimension === "target" && aggregate) || o[dimension] === value),
+    const next =
+      dimension === "target" ? groups.find((g) => g.value === value) : group;
+    const options = (next?.options ?? data.options).filter(
+      (o) => (dimension === "target" && next) || o[dimension] === value,
     );
     const same =
       options.find((o) =>
@@ -102,7 +120,7 @@ export function Visibility({
       options[0];
     if (same)
       go({
-        sources: citations ? (aggregate ? "apps" : "selected") : undefined,
+        sources: citations ? (next?.source ?? "selected") : undefined,
         target: same.target,
         market: same.market,
         kind: same.kind,
@@ -116,14 +134,11 @@ export function Visibility({
   const channels = Array.from(
     new Map(data.options.map((o) => [o.target, channelOption(o)])).values(),
   );
-  const appOptions = data.options.filter((o) => o.channel === "app");
-  if (citations && appOptions.length)
-    channels.unshift({
-      value: "all-apps",
-      label: "All assistant apps",
-      detail: "",
-    });
-  const dimensions = allApps ? appOptions : data.options;
+  if (citations)
+    channels.unshift(
+      ...groups.map(({ value, label }) => ({ value, label, detail: "" })),
+    );
+  const dimensions = group?.options ?? data.options;
   const markets = Array.from(
     new Set(dimensions.map((o) => o.market)),
     (value) => ({ value, label: value }),
@@ -198,8 +213,7 @@ export function Visibility({
               ...selected,
               sources:
                 label === "Citations"
-                  ? (query.sources ??
-                    (!query.target && appOptions.length ? "apps" : "selected"))
+                  ? (query.sources ?? defaultSource)
                   : undefined,
             },
             label,
@@ -222,7 +236,7 @@ export function Visibility({
                 compact
                 label="Channel"
                 options={channels}
-                value={allApps ? "all-apps" : selected.target}
+                value={group?.value ?? selected.target}
                 change={(v) => select("target", v)}
               />
             )}
