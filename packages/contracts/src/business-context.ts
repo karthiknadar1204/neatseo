@@ -1,6 +1,51 @@
 import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
 import { item } from "./text";
+import { routeSupplier } from "./providers";
+import type { ModelRoute } from "./model-routing";
+import type { ContextAnalysis } from "./context-analysis";
+
+const route = z.strictObject({ supplier: routeSupplier, model: item(180) });
+const qualifier = z.optional(item(160));
+const instant = z.optional(z.iso.datetime({ offset: true }));
+export const contextReviewDetail = z.strictObject({
+  reason: z.optional(item(1000)),
+  publicText: z.optional(item(4000)),
+  proposal: z.optional(item(4000)),
+  route: z.optional(route),
+  product: qualifier,
+  market: qualifier,
+  plan: qualifier,
+  language: qualifier,
+  audience: qualifier,
+  effectiveFrom: instant,
+  effectiveUntil: instant,
+  timeZone: qualifier,
+  comparedId: z.optional(resourceId),
+});
+export type ContextDetail = z.infer<typeof contextReviewDetail> & {
+  relationship?:
+    | "new"
+    | "duplicate"
+    | "complementary"
+    | "updated"
+    | "conflicting"
+    | "unrelated";
+  relatedId?: string;
+  reviewedBy?: string;
+  uncertain?: boolean;
+  decision?: ContextDecision;
+};
+const decisions = z.enum([
+  "approve",
+  "reject",
+  "correct",
+  "schedule",
+  "request",
+  "keep",
+  "withdraw",
+]);
+export type ContextDecision = z.infer<typeof decisions>;
 
 export const contextProvider = z.enum(["slack", "notion", "google-docs"]);
 export type ContextConnection = {
@@ -9,6 +54,8 @@ export type ContextConnection = {
   drive?: boolean;
 };
 export type ContextStructure = {
+  surrounding?: string;
+  language?: string;
   headingPath?: string[];
   links?: { text: string; url: string }[];
   structure?: string;
@@ -64,6 +111,7 @@ export type LocalContext = {
 export type ContextRead =
   | {
       status: "ok" | "partial";
+      requests?: number;
       account: string;
       accountId: string;
       externalId: string;
@@ -84,10 +132,17 @@ export type ContextRead =
       retryAfter?: number;
       cursor: string | null;
     }
-  | { status: "denied" | "missing" | "retry" | "invalid"; retryAfter?: number };
+  | {
+      status: "denied" | "missing" | "retry" | "invalid";
+      retryAfter?: number;
+      requests?: number;
+    };
 export type ContextStatus =
   "current" | "syncing" | "partial" | "paused" | "retry" | "reconnect";
 export type ContextSource = {
+  ai?: ModelRoute;
+  requests?: number;
+  analysis?: Omit<ContextAnalysis, "results">;
   retryUntil?: number;
   descendants?: boolean;
   drive?: boolean;
@@ -105,6 +160,7 @@ export type ContextSource = {
   count: number;
 };
 export type ContextEvidence = ContextStructure & {
+  documentId: string;
   id: string;
   sourceId: string;
   provider: ContextOrigin;
@@ -117,8 +173,18 @@ export type ContextEvidence = ContextStructure & {
   author: string | null;
 };
 export type ContextFactState =
-  "suggested" | "approved" | "rejected" | "withdrawn" | "provided" | "feedback";
+  | "scheduled"
+  | "disputed"
+  | "superseded"
+  | "requested"
+  | "suggested"
+  | "approved"
+  | "rejected"
+  | "withdrawn"
+  | "provided"
+  | "feedback";
 export type ContextVersion = {
+  detail?: ContextDetail;
   id: string;
   text: string;
   status: ContextFactState;
@@ -139,6 +205,7 @@ export type BusinessContext = Omit<
   "documents" | "references" | "complete" | "websiteScope"
 > & {
   canManage: boolean;
+  route?: ModelRoute;
   skipped?: number;
   providers?: ContextProvider[];
   pending?: ContextProvider;
@@ -149,6 +216,9 @@ export type BusinessContext = Omit<
   sources: ContextSource[];
   facts: ContextFact[];
   activity: {
+    id: string;
+    status?: string;
+    documentId?: string;
     at: string;
     title: string;
     detail: string;
@@ -190,7 +260,19 @@ export const contextCommand = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("review"),
     id: resourceId,
-    decision: z.enum(["approve", "reject"]),
+    decision: decisions,
+    detail: z.optional(contextReviewDetail),
+  }),
+  z.strictObject({
+    action: z.literal("processing"),
+    id: resourceId,
+    route: z.nullable(route),
+  }),
+  z.strictObject({
+    action: z.literal("statement"),
+    text: item(4000),
+    reason: item(1000),
+    id: z.optional(resourceId),
   }),
   z.strictObject({
     action: z.enum(["sync", "pause", "resume", "disconnect"]),

@@ -3,6 +3,9 @@ import type {
   ContextOrigin,
   ContextPassage,
   ContextStatus,
+  ContextAnalysis,
+  ContextDetail,
+  ModelRoute,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
@@ -52,6 +55,13 @@ export const contextSources = pgTable(
       withhold?: boolean;
       retryUntil?: number;
       receipts?: string[];
+      ai?: ModelRoute;
+      analysis?: ContextAnalysis;
+      analysisRetry?: boolean;
+      requests?: number;
+      checkpoint?: string;
+      statement?: { reason: string; comparedId?: string };
+      operations?: string[];
     }>(),
     generation: integer("generation").notNull(),
     failures: integer("failures").notNull(),
@@ -132,6 +142,7 @@ export const contextFacts = pgTable(
     key: text("key").notNull(),
     previous: uuid("previous"),
     status: text("status").$type<ContextFactState>().notNull(),
+    detail: jsonb("detail").$type<ContextDetail>(),
     proofs: jsonb("proofs").$type<Proof[]>().notNull(),
     uses: jsonb("uses").$type<ContextUse[]>().notNull(),
     createdAt: time("created_at").notNull(),

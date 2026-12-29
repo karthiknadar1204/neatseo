@@ -1,0 +1,1 @@
+ALTER TABLE "context_facts" ADD COLUMN "detail" jsonb;

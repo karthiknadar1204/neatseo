@@ -36,6 +36,8 @@ export type CurrentUser = z.infer<typeof currentUser>;
 
 export * from "./workspaces";
 export * from "./business-context";
+export * from "./context-analysis";
+export * from "./context-inspect";
 export * from "./operations";
 export * from "./tasks";
 export * from "./sites";
