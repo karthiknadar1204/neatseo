@@ -386,6 +386,17 @@ export function Schedules({
       });
     return () => c.abort();
   }, [path, attempt]);
+  useEffect(() => {
+    if (
+      failed ||
+      pending ||
+      !data?.items.some((s) => s.occurrences.some((o) => o.progress?.pending))
+    )
+      return;
+    const timer = setTimeout(() => reload((n) => n + 1), 8000);
+    return () => clearTimeout(timer);
+  }, [data, failed, pending]);
+
   function change(s: Schedule, action: "pause" | "resume" | "cancel") {
     run(async (send) => {
       await send(
@@ -472,6 +483,7 @@ export function Schedules({
           </Button>
         )}
       {data.items.map((s) => {
+        const latest = s.occurrences[0]?.progress;
         const legacy =
           s.monthlyLimitMicros === null || s.reason === "MONITORING_RETIRED";
         return (
@@ -490,7 +502,7 @@ export function Schedules({
             </div>
             <p className="text-muted-foreground">
               {s.targets.join(", ")} · {s.markets.join(", ")} ·{" "}
-              {observations(s.planned)} · {usd(s.capMicros)} per check
+              {observations(s.planned)} · up to {usd(s.capMicros)} per run
             </p>
             {s.monthlyLimitMicros !== null && (
               <p>
@@ -509,6 +521,20 @@ export function Schedules({
               <p>Next · {localDate(s.nextDueAt, s.timing.timeZone)}</p>
             )}
             {s.reason && <p>{reason(s.reason)}</p>}
+            {latest && latest.pending > 0 && (
+              <div className="grid gap-1.5 text-xs" role="status">
+                <span>
+                  {latest.planned - latest.pending} of {latest.planned}{" "}
+                  processed · {latest.answered} answers
+                </span>
+                <progress
+                  aria-label="Check progress"
+                  className="h-1.5 w-full accent-primary"
+                  value={latest.planned - latest.pending}
+                  max={latest.planned}
+                />
+              </div>
+            )}
             {s.occurrences.length > 0 && (
               <Accordion>
                 <AccordionItem>
@@ -517,14 +543,27 @@ export function Schedules({
                     <ul className="grid gap-2">
                       {s.occurrences.map((o) => (
                         <li key={o.dueAt}>
-                          {localDate(o.dueAt, s.timing.timeZone)} · {o.status}
+                          {localDate(o.dueAt, s.timing.timeZone)} ·{" "}
+                          {o.progress?.finishedAt
+                            ? o.progress.partial
+                              ? "Partial results"
+                              : "Completed"
+                            : o.status}
                           {o.reason && <p>{reason(o.reason)}</p>}
                           {o.progress && (
                             <p>
                               {o.progress.answered} answers ·{" "}
                               {o.progress.noOverview} without Overview ·{" "}
                               {o.progress.pending} pending · {o.progress.failed}{" "}
-                              failed · {usd(o.progress.spentMicros)}
+                              failed
+                              {o.progress.unknown > 0 &&
+                                ` · ${o.progress.unknown} unconfirmed`}
+                              {o.progress.skipped > 0 &&
+                                ` · ${o.progress.skipped} skipped`}
+                              {o.progress.canceled > 0 &&
+                                ` · ${o.progress.canceled} canceled`}
+                              {" · "}
+                              {usd(o.progress.spentMicros)}
                             </p>
                           )}
                         </li>

@@ -136,6 +136,9 @@ test("59C · one approval starts the recommended channels now and repeats weekly
         .getByRole("button", { name: "Schedules", exact: true })
         .click();
       await expect(drawer).toContainText("Weekly question suggestions");
+      await expect(drawer).toContainText("0 of 15 processed");
+      await drawer.getByRole("button", { name: "Recent checks" }).click();
+      await expect(drawer).toContainText("15 pending");
       await drawer.getByRole("button", { name: "Pause", exact: true }).click();
       await expect(drawer).toContainText("paused");
       await drawer
