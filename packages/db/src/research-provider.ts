@@ -32,6 +32,8 @@ import { spendingAccess } from "./provider-access";
 import { matches, type ProviderScope } from "./provider-targets";
 import { type Tx, WorkspaceError } from "./tenant";
 
+export const incompleteCheckpoint = "INCOMPLETE_CHECKPOINT";
+
 export function requestId(runId: string, key: string) {
   const id = createHash("sha256")
     .update(runId + "." + key)
@@ -210,7 +212,7 @@ export function researchProvider(
         throw new ResearchWaiting(new Date(Date.now() + 15000));
       }
       const code =
-        error instanceof WorkspaceError ? error.code : "INCOMPLETE_CHECKPOINT";
+        error instanceof WorkspaceError ? error.code : incompleteCheckpoint;
       console.warn(
         JSON.stringify({
           event: "research_checkpoint_failed",

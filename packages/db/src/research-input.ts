@@ -23,7 +23,7 @@ import { day, type Market } from "./keyword-rules";
 import { keywordTasks } from "./keyword-schema";
 import { keywordAccount, inMarket } from "./keyword-store";
 import { matches, type ProviderScope } from "./provider-targets";
-import { researchRuns } from "./research-schema";
+import { researchRuns, type ResearchRun } from "./research-schema";
 import { projects } from "./workspace-schema";
 import { WorkspaceError, type Tx } from "./tenant";
 import {
@@ -592,4 +592,31 @@ export async function researchInput(
     refillPolicy,
     market,
   };
+}
+
+export function researchSettingsChanged(
+  row: ResearchRun,
+  current: Awaited<ReturnType<typeof researchInput>>,
+  actorId: string,
+) {
+  const { input, readiness, settings } = current;
+  const blocked = row.request.shadow
+    ? readiness.comparisonBlockers
+    : readiness.blockers;
+  return (
+    !input ||
+    blocked.length > 0 ||
+    actorId !== row.requesterId ||
+    input.profile.url !== row.input.profile.url ||
+    input.profile.priority?.kind !== row.input.profile.priority?.kind ||
+    input.profile.priority?.text !== row.input.profile.priority?.text ||
+    JSON.stringify(input.profile.disabledTypes ?? []) !==
+      JSON.stringify(row.input.profile.disabledTypes ?? []) ||
+    input.authorization !== row.input.authorization ||
+    JSON.stringify(input.profile.blockedTopics) !==
+      JSON.stringify(row.input.profile.blockedTopics) ||
+    input.market.country !== row.input.market.country ||
+    input.market.language !== row.input.market.language ||
+    (row.request.scheduled && !settings.enabled)
+  );
 }

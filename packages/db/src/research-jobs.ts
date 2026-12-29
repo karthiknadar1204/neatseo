@@ -6,7 +6,7 @@ import { and, eq, lte, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import type { KeywordProvider } from "./keyword-store";
 import { matches, type ProviderScope } from "./provider-targets";
-import { researchInput } from "./research-input";
+import { researchInput, researchSettingsChanged } from "./research-input";
 import { researchRuns as runs } from "./research-schema";
 import { researchService } from "./research-service";
 import { researchProvider } from "./research-provider";
@@ -59,13 +59,8 @@ export async function runResearchJob(
       .where(and(match, lte(runs.nextAt, new Date())))
       .for("update");
     if (!row) return;
-    const { input, site, readiness, settings } = await researchInput(
-      tx,
-      scope,
-      actorId,
-      vault,
-      new Date(),
-    );
+    const current = await researchInput(tx, scope, actorId, vault, new Date());
+    const { site, readiness, settings } = current;
     if (!site) return;
     const blocked = row.request.shadow
       ? readiness.comparisonBlockers
@@ -91,22 +86,7 @@ export async function runResearchJob(
       await tx.update(runs).set(held()).where(where);
       return;
     }
-    if (
-      !input ||
-      blocked.length ||
-      actorId !== row.requesterId ||
-      input.profile.url !== row.input.profile.url ||
-      input.profile.priority?.kind !== row.input.profile.priority?.kind ||
-      input.profile.priority?.text !== row.input.profile.priority?.text ||
-      JSON.stringify(input.profile.disabledTypes ?? []) !==
-        JSON.stringify(row.input.profile.disabledTypes ?? []) ||
-      input.authorization !== row.input.authorization ||
-      JSON.stringify(input.profile.blockedTopics) !==
-        JSON.stringify(row.input.profile.blockedTopics) ||
-      input.market.country !== row.input.market.country ||
-      input.market.language !== row.input.market.language ||
-      (row.request.scheduled && !settings.enabled)
-    ) {
+    if (researchSettingsChanged(row, current, actorId)) {
       const [failed] = await tx
         .update(runs)
         .set({

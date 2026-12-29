@@ -1,5 +1,9 @@
 import { tracePreviews, type TracePreview } from "./trace-previews";
-import { requestId, reconcileResearchReceipts } from "./research-provider";
+import {
+  incompleteCheckpoint,
+  requestId,
+  reconcileResearchReceipts,
+} from "./research-provider";
 import { researchTrace } from "./provider-trace";
 import { contentState } from "./content-view";
 import { contentIdeas, type Idea } from "./content-schema";
@@ -16,7 +20,7 @@ import type {
   ResearchSchedule,
   TraceQuery,
 } from "@repo/contracts";
-import { and, eq, isNotNull, desc, sql, lte } from "drizzle-orm";
+import { and, eq, ne, or, gte, isNotNull, desc, sql, lte } from "drizzle-orm";
 import type { Database } from "./index";
 import { keywordMarkets as markets } from "./keyword-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -29,7 +33,8 @@ import {
   researchEveryMs,
 } from "./research-choices";
 import { visibilityInsights } from "./visibility-intelligence";
-import { researchInput } from "./research-input";
+import { selectionCurrent } from "./context-selection";
+import { researchInput, researchSettingsChanged } from "./research-input";
 import { researchRuns as runs, type ResearchRun } from "./research-schema";
 
 type ReportRow = Pick<
@@ -237,13 +242,105 @@ export function researchService(
   const state = (tx: Tx, now: Date) =>
     researchInput(tx, scope, actor.id, vault, now);
   const active = and(matches(scope, runs), isNotNull(runs.nextAt));
+  async function recoverable(
+    tx: Tx,
+    current: Awaited<ReturnType<typeof state>>,
+    id: string,
+  ) {
+    const { site, stored } = current;
+    if (!site || site.content?.pause || site.setup?.githubJob) return;
+    const [row] = await tx
+      .select()
+      .from(runs)
+      .where(
+        and(matches(scope, runs), eq(runs.id, id), eq(runs.status, "failed")),
+      );
+    if (
+      !row?.finishedAt ||
+      !row.reason?.endsWith(incompleteCheckpoint) ||
+      row.result ||
+      row.request.id !== id ||
+      researchSettingsChanged(row, current, actor.id)
+    )
+      return;
+    if (
+      row.request.scheduled &&
+      (stored?.research?.owner !== actor.id ||
+        stored.research.authorization !== row.input.authorization)
+    )
+      return;
+    const [conflict] = await tx
+      .select({ id: runs.id })
+      .from(runs)
+      .where(
+        and(
+          matches(scope, runs),
+          ne(runs.id, row.id),
+          or(gte(runs.createdAt, row.createdAt), isNotNull(runs.nextAt)),
+        ),
+      )
+      .limit(1);
+    if (
+      conflict ||
+      !(await selectionCurrent(tx, scope, row.input.business, new Date()))
+    )
+      return;
+    const checkpoints = Object.values(row.checkpoints);
+    if (!checkpoints.some((item) => !item.receipts.length)) return;
+    await reconcileResearchReceipts(tx, scope, [row]);
+    if (
+      checkpoints.some(
+        (item) =>
+          !item.ids.length ||
+          !item.receipts.length ||
+          item.receipts.some((receipt) => receipt.status !== "complete"),
+      )
+    )
+      return;
+    return row;
+  }
+  function resume(id: string, finishedAt: string) {
+    return access("spend.write", async (tx) => {
+      const row = await recoverable(tx, await state(tx, new Date()), id);
+      if (!row || row.finishedAt?.toISOString() !== finishedAt)
+        throw new WorkspaceError(409, "RESEARCH_NOT_READY");
+      const [queued] = await tx
+        .update(runs)
+        .set({
+          status: "queued",
+          nextAt: new Date(),
+          reason: null,
+          finishedAt: null,
+          step: "Resuming saved research",
+          checkpoints: row.checkpoints,
+        })
+        .where(
+          and(matches(scope, runs), eq(runs.id, id), eq(runs.status, "failed")),
+        )
+        .returning({ id: runs.id });
+      if (!queued) throw new WorkspaceError(409, "RESEARCH_NOT_READY");
+    });
+  }
   async function dashboard(selected?: string): Promise<ResearchDashboard> {
     return access("reports.read", async (tx, role) => {
-      const { readiness, settings, stored, ideas } = await state(
-        tx,
-        new Date(),
-      );
+      const current = await state(tx, new Date());
+      const { readiness, settings, stored, ideas } = current;
       const canManage = role === "owner";
+      const reports: ResearchDashboard["runs"] = await history(
+        tx,
+        scope,
+        selected,
+        canManage ? actor.id : null,
+        ideas,
+      );
+      const latest = reports[0];
+      if (
+        canManage &&
+        latest?.status === "failed" &&
+        latest.reason?.endsWith(incompleteCheckpoint) &&
+        (await recoverable(tx, current, latest.id))
+      )
+        latest.canResume = true;
       return {
         canManage,
         readiness: canManage
@@ -256,13 +353,7 @@ export function researchService(
           nextAt: stored?.researchAt?.toISOString() ?? null,
           ...(canManage && { blockedTopics: settings.blockedTopics ?? [] }),
         },
-        runs: await history(
-          tx,
-          scope,
-          selected,
-          canManage ? actor.id : null,
-          ideas,
-        ),
+        runs: reports,
       };
     });
   }
@@ -483,6 +574,7 @@ export function researchService(
   }
   return {
     dashboard,
+    resume,
     scheduleIn,
     schedule: (settings: ResearchSchedule) =>
       access("spend.write", (tx) => scheduleIn(tx, settings)),

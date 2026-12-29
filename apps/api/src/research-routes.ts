@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import {
+  researchResume,
   researchRun,
   researchSchedule,
   resourceId,
@@ -84,6 +85,13 @@ export function researchRoutes(
       c.var.projectId,
       c.req.valid("json"),
     );
+    return c.json({ ok: true });
+  });
+  api.post("/:id/resume", json(researchResume), async (c) => {
+    const runId = id(c.req.param("id"), resourceId);
+    const dispatch = await worker(c.var.research, control);
+    await c.var.research.resume(runId, c.req.valid("json").finishedAt);
+    await dispatch(c.var.projectId).catch(() => undefined);
     return c.json({ ok: true });
   });
   api.post("/schedule", json(researchSchedule), async (c) => {

@@ -13,6 +13,10 @@ export const researchRun = z
     ignoreDead: z.boolean(),
   })
   .check(z.refine((v) => v.shadow || !v.ignoreDead));
+export const researchResume = z.strictObject({
+  confirmed: z.literal(true),
+  finishedAt: z.iso.datetime(),
+});
 export const researchSchedule = z.strictObject({
   enabled: z.boolean(),
   blockedTopics: z.optional(z.array(item(120)).check(z.maxLength(50))),
@@ -62,6 +66,7 @@ export type ResearchReceipt = {
   provider: string;
 };
 export type ResearchReport = ResearchRequest & {
+  canResume?: boolean;
   visibility?: import("./ai-visibility").VisibilityInsight[];
   status: "queued" | "running" | "completed" | "failed" | "skipped";
   step: string | null;

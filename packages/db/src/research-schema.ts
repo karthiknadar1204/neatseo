@@ -33,6 +33,7 @@ export type Checkpoint = {
 export type ResearchResult = Omit<
   ResearchReport,
   | keyof ResearchRequest
+  | "canResume"
   | "status"
   | "createdAt"
   | "scheduled"
