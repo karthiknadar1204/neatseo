@@ -1,0 +1,237 @@
+.site,
+.stack,
+.intro,
+.proof,
+.preview {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  min-width: 0;
+  gap: 16px;
+}
+.site {
+  border: 1px solid var(--border);
+  background: var(--card);
+  padding: clamp(14px, 2.3vw, 24px);
+  border-radius: 8px;
+  overflow-wrap: anywhere;
+  font-size: 13px;
+}
+.stack {
+  padding: 0;
+  margin: 0;
+  border: 0;
+}
+.site h2,
+.site h3 {
+  font-weight: 550;
+  letter-spacing: -0.02em;
+  font-size: 16px;
+}
+.site h3 {
+  font-size: 15px;
+}
+.intro {
+  gap: 4px;
+}
+.site p {
+  max-width: 76ch;
+  color: var(--muted-foreground);
+  font-size: 13px;
+  line-height: 1.55;
+}
+.title,
+.address,
+.value,
+.progress {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+}
+.title,
+.address {
+  flex-wrap: wrap;
+}
+.title > svg,
+.host {
+  color: var(--muted-foreground);
+}
+.host {
+  margin-left: auto;
+  min-width: 0;
+  font-weight: 450;
+}
+.progress {
+  gap: 3px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.progress span {
+  width: 13px;
+  height: 3px;
+  background: var(--border);
+  border-radius: 2px;
+}
+.progress span:first-child {
+  margin-left: 4px;
+}
+.progress span[data-active="true"] {
+  background: var(--primary);
+}
+.verified {
+  background: #183529;
+  color: #84d3aa;
+}
+.site button[aria-pressed="true"] {
+  background: #352119;
+  color: #ffb094;
+  border-color: #754330;
+  opacity: 1;
+}
+.address {
+  align-items: flex-end;
+  max-width: 640px;
+}
+.address label {
+  flex: 1 1 168px;
+}
+.grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+.site label {
+  display: grid;
+  gap: 6px;
+  min-width: 0;
+  font-weight: 500;
+}
+.site textarea,
+.site select {
+  min-width: 0;
+  width: 100%;
+  padding: 8px 10px;
+  border: 1px solid var(--input);
+  font: inherit;
+  font-size: 14px;
+  font-weight: 400;
+  color: inherit;
+  background: color-mix(in srgb, var(--input) 30%, transparent);
+  border-radius: 8px;
+  resize: vertical;
+}
+.site textarea:focus-visible,
+.site select:focus-visible {
+  outline: 2px solid var(--ring);
+}
+.preview {
+  gap: 6px;
+  padding-bottom: 14px;
+  border-bottom: 1px solid var(--border);
+}
+.fold {
+  min-width: 0;
+  border-top: 1px solid var(--border);
+  padding-top: 14px;
+}
+.fold > summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 500;
+  list-style: none;
+}
+.fold > summary::-webkit-details-marker {
+  display: none;
+}
+.fold > summary svg {
+  color: var(--muted-foreground);
+}
+.fold > summary svg:last-child {
+  margin-left: auto;
+}
+.fold[open] > summary svg:last-child {
+  transform: rotate(180deg);
+}
+.fold > .stack,
+.fold > .preview {
+  padding-top: 16px;
+}
+.fold > .preview {
+  padding-bottom: 0;
+  border-bottom: none;
+}
+.preview summary,
+.proof a {
+  cursor: pointer;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+.preview summary:hover,
+.proof a:hover {
+  color: var(--foreground);
+}
+.preview ul,
+.preview dl {
+  margin-top: 10px;
+  max-height: 240px;
+  overflow: auto;
+}
+.proof {
+  gap: 10px;
+  border-left: 2px solid var(--border);
+  padding-left: 16px;
+}
+.proof a {
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  width: fit-content;
+}
+.value {
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 4px 6px 4px 10px;
+  margin-top: 4px;
+  max-width: 640px;
+  background: var(--background);
+  justify-content: space-between;
+}
+.value code {
+  font-size: 12px;
+  user-select: all;
+}
+.value + span {
+  color: var(--muted-foreground);
+  font-size: 12px;
+}
+.facts {
+  display: grid;
+  align-items: baseline;
+  grid-template-columns: minmax(125px, 23%) minmax(0, 1fr);
+  gap: 9px 16px;
+  line-height: 1.55;
+}
+.facts dt {
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 600px) {
+  .grid,
+  .facts {
+    grid-template-columns: minmax(0, 1fr);
+  }
+  .host {
+    margin-left: 0;
+  }
+  .site textarea {
+    font-size: 16px;
+  }
+  .facts {
+    gap: 2px;
+  }
+  .facts dd {
+    margin-bottom: 8px;
+  }
+  .proof {
+    padding-left: 10px;
+  }
+}

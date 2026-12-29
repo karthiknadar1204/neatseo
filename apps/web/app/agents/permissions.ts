@@ -1,0 +1,93 @@
+export const projectAccess = {
+  title: "Read project",
+  detail:
+    "View website analysis, research, the content queue, article status, search performance, costs, reports and activity. This includes access to archived monitoring data.",
+};
+
+type Permission = {
+  scope: string;
+  title: string;
+  detail: string;
+  legacy?: boolean;
+};
+
+export const optionalAccess: Permission[] = [
+  {
+    scope: "research",
+    title: "Analyze the website and research topics",
+    detail:
+      "Rescan the site, save research notes and run one-time research. AI and DataForSEO requests can use your project keys.",
+  },
+  {
+    scope: "keywords",
+    title: "Track keywords",
+    detail:
+      "Get Google suggestions and run paid DataForSEO checks. New keywords join any active schedule.",
+  },
+  {
+    scope: "discovery",
+    title: "Research trends",
+    detail:
+      "Scan for trends, expand or dismiss topics and reject proposed angles. Scans and expansions can use your project keys.",
+  },
+  {
+    scope: "suggestions",
+    title: "Propose article ideas",
+    detail:
+      "Suggest topics for your approval. Managing the queue requires automation access.",
+  },
+  {
+    scope: "automation",
+    title: "Manage the queue and automation",
+    detail:
+      "Approve and reorder topics, schedule research, configure writing and start or stop articles. This can incur recurring charges and publish under your current policy.",
+  },
+  {
+    scope: "writer",
+    title: "Write and submit articles",
+    detail:
+      "Read drafts and sources, complete delegated tasks and submit articles for approved topics. Research and images can use your project keys.",
+  },
+  {
+    scope: "editorial",
+    title: "Review and approve drafts",
+    detail:
+      "Edit, verify, approve or discard drafts and change review settings. Verification can use your AI keys. Approval can trigger publication.",
+  },
+  {
+    scope: "publication",
+    title: "Manage GitHub publishing",
+    detail:
+      "Inspect source files, build previews, change publishing settings and manage pull requests, merges and rollbacks. AI revisions send published articles and feedback to your project’s AI provider. These actions can incur charges and change or remove live pages.",
+  },
+  {
+    scope: "search",
+    title: "Manage search settings",
+    detail:
+      "Change the search market, switch Search Console properties and record indexing requests.",
+  },
+  {
+    scope: "notifications",
+    title: "Manage SEO notifications",
+    detail:
+      "Change your delivery schedule, refresh reports and queue alerts for existing subscribers.",
+  },
+  {
+    scope: "prompts",
+    title: "Create draft buyer questions",
+    detail: "Add draft questions to the project's monitoring library.",
+    legacy: true,
+  },
+  {
+    scope: "checks",
+    title: "Run AI monitoring checks",
+    detail:
+      "Run checks using your project keys. Your providers charge you directly.",
+    legacy: true,
+  },
+];
+
+export function permissionTitle(scope: string) {
+  if (scope === "read") return projectAccess.title;
+  return optionalAccess.find((p) => p.scope === scope)?.title ?? scope;
+}

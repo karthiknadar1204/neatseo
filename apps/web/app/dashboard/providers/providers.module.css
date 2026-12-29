@@ -1,0 +1,194 @@
+.mode {
+  display: inline-flex;
+  flex-wrap: wrap;
+  justify-self: start;
+  gap: 2px;
+  padding: 3px;
+  border-radius: 8px;
+  background: var(--muted);
+}
+
+.mode button {
+  padding: 5px 9px;
+  border-radius: 6px;
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.mode button[aria-pressed="true"] {
+  background: var(--accent);
+  color: var(--foreground);
+}
+
+.mode button:hover {
+  color: var(--foreground);
+}
+
+.choices,
+.balances {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 150px), 1fr));
+  gap: 10px;
+  min-width: 0;
+  margin: 0;
+  padding: 0;
+  border: 0;
+}
+
+.choices.assistants {
+  grid-template-columns: repeat(auto-fit, minmax(min(100%, 220px), 1fr));
+}
+
+.choices.assistants label {
+  align-items: flex-start;
+}
+
+.assistants input {
+  margin-top: 3px;
+}
+
+.choices legend {
+  padding: 0 0 10px;
+  font-size: 13px;
+  font-weight: 500;
+}
+
+.choices label {
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 9px 10px;
+  transition:
+    background-color 120ms,
+    border-color 120ms;
+}
+.choices label:has(input:enabled):hover {
+  border-color: #555;
+  background: var(--muted);
+}
+
+.choices label:has(input:checked),
+.choices label:has(input:checked):hover {
+  background: color-mix(in srgb, var(--primary) 10%, var(--card));
+  border-color: color-mix(in srgb, var(--primary) 40%, var(--border));
+}
+
+.choices label:has(input:disabled) {
+  cursor: default;
+  color: var(--muted-foreground);
+}
+
+.choices small,
+.balances small {
+  display: block;
+  margin-top: 2px;
+  color: var(--muted-foreground);
+  font-size: 12px;
+  font-weight: 400;
+  line-height: 1.4;
+}
+
+.total,
+.table,
+.fees,
+.balances dd {
+  font-variant-numeric: tabular-nums;
+}
+
+.total,
+.balances dd {
+  font-size: 20px;
+  font-weight: 540;
+  letter-spacing: -0.035em;
+}
+
+.balances {
+  border-top: 1px solid var(--border);
+  padding-top: 12px;
+}
+
+.balances dt {
+  color: var(--muted-foreground);
+  font-size: 13px;
+}
+
+.balances small {
+  letter-spacing: -0.01em;
+}
+
+.prompt {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.table {
+  width: 100%;
+  border-collapse: collapse;
+  text-align: right;
+  font-size: 13px;
+}
+
+.table th,
+.table td {
+  border-bottom: 1px solid var(--border);
+  padding: 8px 0 8px 10px;
+}
+
+.table th {
+  font-weight: 500;
+  color: var(--muted-foreground);
+}
+
+.table th:first-child,
+.table td:first-child {
+  width: 70%;
+  padding-left: 0;
+  text-align: left;
+}
+
+.table th:not(:first-child),
+.table td:not(:first-child),
+.fees dd {
+  white-space: nowrap;
+}
+
+p.reason {
+  font-size: 13px;
+  color: var(--chart-4);
+}
+
+.fees {
+  margin-top: 8px;
+  display: grid;
+  gap: 4px;
+  font-size: 13px;
+}
+
+.fees div {
+  display: flex;
+  gap: 8px;
+  justify-content: space-between;
+}
+
+.fees dt {
+  color: var(--muted-foreground);
+}
+
+@media (max-width: 580px) {
+  .choices,
+  .balances {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .choices label {
+    padding: 9px;
+  }
+
+  .table {
+    font-size: 12px;
+  }
+  .table th,
+  .table td {
+    padding-inline-start: 5px;
+  }
+}
