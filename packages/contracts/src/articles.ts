@@ -1,3 +1,8 @@
+import {
+  pageFormats,
+  type PageFormat,
+  type PinnedTemplate,
+} from "./page-templates";
 import type { CrawlPage } from "./crawl";
 import type { InventorySnapshot } from "./inventory";
 import type { ArticleListStats } from "./article-performance";
@@ -81,6 +86,7 @@ export const writingCommand = z.union([
   z.strictObject({ action: z.literal("settings"), settings: writerSettings }),
   z.strictObject({
     action: z.literal("start"),
+    format: z.optional(z.enum(pageFormats)),
     ideaId: resourceId,
     target: z.nullable(item(2048)),
   }),
@@ -181,10 +187,13 @@ export function activityMessage(reason: string | null | undefined) {
 }
 
 export type ArticleDetail = ArticleSummary & {
+  format?: PageFormat;
+  template?: PinnedTemplate | null;
+  currentTemplateVersion?: number;
   canRecover?: boolean;
   writing?: {
     skills?: { path: string; text: string }[];
-    examples?: { url: string; title: string; text: string }[];
+    examples?: { url: string; title: string; text: string; reason?: string }[];
     siteCopy?: string;
     repositorySha?: string;
     houseRules?: string;

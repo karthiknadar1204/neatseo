@@ -1,6 +1,7 @@
 import { z } from "zod/mini";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
+import { pageFormats } from "./page-templates";
 
 const weekdays = z.array(z.int().check(z.minimum(0), z.maximum(6))).check(
   z.maxLength(6),
@@ -34,6 +35,11 @@ export const contentCommand = z.union([
     ),
   }),
   z.strictObject({ action: z.enum(["pause", "resume", "check"]) }),
+  z.strictObject({
+    action: z.literal("check"),
+    ideaId: resourceId,
+    format: z.enum(pageFormats),
+  }),
   z.strictObject({
     action: z.literal("settings"),
     enabled: z.boolean(),

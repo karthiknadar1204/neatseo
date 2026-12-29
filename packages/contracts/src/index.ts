@@ -101,6 +101,8 @@ export * from "./content";
 export * from "./article-evidence";
 export * from "./article-writer";
 export * from "./articles";
+export * from "./page-templates";
+export * from "./template-review";
 export * from "./article-performance";
 export * from "./article-submission";
 export * from "./editorial";

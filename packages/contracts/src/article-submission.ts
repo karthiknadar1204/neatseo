@@ -1,9 +1,11 @@
 import { z } from "zod/mini";
 import { item, bounded } from "./text";
 import { resourceId } from "./workspaces";
+import { pageFormats } from "./page-templates";
 
 export const articleSubmission = z.strictObject({
   suggestion_id: z.optional(resourceId),
+  format: z.optional(z.enum(pageFormats)),
   title: item(300),
   slug: item(200),
   primary_keyword: item(200),

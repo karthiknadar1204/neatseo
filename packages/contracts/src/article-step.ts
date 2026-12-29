@@ -22,6 +22,7 @@ export function stepTitle(key: string) {
     if (index === "claim") return "Check claims";
     if (index === "references") return "Check repeated internal links";
     if (index === "rubric") return "Review quality";
+    if (index === "style") return "Check writing style";
     if (index === "source") return "Check source links";
     if (action === "numeric") return "Correct numerical claims";
     if (action === "patch") return "Repair draft";
