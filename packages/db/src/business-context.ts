@@ -24,6 +24,8 @@ import {
 import { reconcileFacts, type Decision } from "./context-facts";
 import { matches, type ProviderScope } from "./provider-targets";
 import { projects } from "./workspace-schema";
+import { openSecret, sealSecret } from "./vault";
+import { contextDigest } from "./context-store";
 import { siteProfiles } from "./site-schema";
 import { required, setScope, tenant, type Tx, WorkspaceError } from "./tenant";
 import type { Database } from "./index";
@@ -208,6 +210,8 @@ type Lease = {
   connection: ContextConnection;
   provider: ContextProvider;
   url: string;
+  cursor: string | null;
+  descendants: boolean;
 };
 export async function dueContext(database: Database, sourceId?: string) {
   return (
@@ -250,6 +254,44 @@ function locked<T>(
     return run(tx, scope, row);
   });
 }
+export async function signalContext(
+  database: Database,
+  provider: "slack" | "notion",
+  eventId: string,
+  locations: string[],
+) {
+  if (!locations.length || !eventId) return [];
+  const targets = sql.join(
+    locations.map((id) => sql`${id}`),
+    sql`,`,
+  );
+  const { rows } = await database.db.execute<Job>(
+    sql`select * from neatseo.context_targets(${provider},array[${targets}]::text[])`,
+  );
+  const receipt = contextDigest([provider, eventId]);
+  const ids: string[] = [];
+  for (const job of rows) {
+    const accepted = await locked(database, job, async (tx, _scope, s) => {
+      const previous = s.sync?.receipts ?? [];
+      if (previous.includes(receipt)) return false;
+      const now = new Date();
+      const waiting = s.failures > 0 && s.nextAt && s.nextAt > now;
+      await tx
+        .update(sources)
+        .set({
+          sync: { ...s.sync, receipts: [...previous.slice(-127), receipt] },
+          generation: s.generation + 1,
+          nextAt: waiting ? s.nextAt : now,
+          cursor: null,
+        })
+        .where(eq(sources.id, s.id));
+      return !waiting;
+    });
+    if (accepted) ids.push(job.sourceId);
+  }
+  return ids;
+}
+const checkpoint = (id: string) => Buffer.from("slack-context:" + id);
 export function claimContext(
   database: Database,
   job: Job,
@@ -273,6 +315,13 @@ export function claimContext(
       provider: s.provider,
       url: s.url,
       connection: accountFor(s, key),
+      cursor:
+        s.cursor && s.provider === "slack"
+          ? s.cursor.startsWith("v1:")
+            ? openSecret(checkpoint(s.id), s.cursor.slice(3), key)
+            : null
+          : s.cursor,
+      descendants: s.sync?.descendants === true,
     };
   });
 }
@@ -280,6 +329,7 @@ export async function finishContext(
   database: Database,
   lease: Lease,
   result: ContextRead,
+  key?: string,
 ) {
   await locked(database, lease.job, async (tx, scope, s) => {
     if (s.status !== "syncing") return;
@@ -314,6 +364,14 @@ export async function finishContext(
     const denied =
       mismatch || ["denied", "missing", "invalid"].includes(result.status);
     const partial = !stale && result.status === "partial";
+    const withhold = partial && result.withhold;
+    let cursor = s.cursor;
+    if (denied || withhold) cursor = null;
+    else if (s.provider === "slack" && partial)
+      cursor =
+        result.cursor && key
+          ? "v1:" + sealSecret(checkpoint(s.id), result.cursor, key)
+          : null;
     const failures = s.failures + 1;
     const delay = Math.max(
       "retryAfter" in result ? (result.retryAfter ?? 0) : 0,
@@ -321,18 +379,25 @@ export async function finishContext(
     );
     const error = denied
       ? "Access lost. Reconnect to check this location."
-      : partial
-        ? "The read was incomplete. Keeping the last complete version."
-        : stale
-          ? "An older copy was ignored."
-          : "The provider was unavailable. A retry is scheduled.";
+      : withhold
+        ? "A branch could not be verified. Content is hidden until access is confirmed."
+        : partial
+          ? "The read was incomplete. Keeping the last complete version."
+          : stale
+            ? "An older copy was ignored."
+            : "The provider was unavailable. A retry is scheduled.";
     await tx
       .update(sources)
       .set({
         generation: s.generation + 1,
         status: denied ? "reconnect" : partial ? "partial" : "retry",
         error,
-        cursor: denied ? null : (snapshot?.cursor ?? s.cursor),
+        cursor,
+        sync: {
+          ...s.sync,
+          issues: partial ? result.issues : undefined,
+          withhold: denied || withhold || s.sync?.withhold,
+        },
         failures,
         nextAt: denied ? null : new Date(Date.now() + delay * 1000),
       })

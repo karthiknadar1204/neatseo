@@ -44,6 +44,14 @@ export const contextSources = pgTable(
     nextAt: time("next_at"),
     error: text("error"),
     cursor: text("cursor"),
+    sync: jsonb("sync").$type<{
+      descendants?: boolean;
+      drive?: boolean;
+      eventIds?: string[];
+      issues?: string[];
+      withhold?: boolean;
+      receipts?: string[];
+    }>(),
     generation: integer("generation").notNull(),
     failures: integer("failures").notNull(),
   },

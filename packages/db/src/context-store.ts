@@ -159,6 +159,15 @@ export async function storeDocuments(
         ? "The site scan is incomplete. Previous evidence is retained."
         : null,
       cursor: "cursor" in item ? item.cursor : null,
+      sync:
+        "reads" in batch && "cursor" in item
+          ? {
+              drive: batch.connection.drive,
+              descendants: item.descendants,
+              eventIds: item.eventIds,
+              receipts: source?.sync?.receipts,
+            }
+          : null,
     };
     if ("reads" in batch) {
       record.sealed =
@@ -235,6 +244,7 @@ export async function storeDocuments(
           failures: sql`excluded.failures`,
           error: sql`excluded.error`,
           cursor: sql`excluded.cursor`,
+          sync: sql`excluded.sync`,
         },
       });
   if (retire.length)

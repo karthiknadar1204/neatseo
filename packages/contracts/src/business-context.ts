@@ -3,12 +3,24 @@ import { resourceId } from "./workspaces";
 import { item } from "./text";
 
 export const contextProvider = z.enum(["slack", "notion", "google-docs"]);
-export type ContextConnection = { userId: string; accountId: string };
+export type ContextConnection = {
+  userId: string;
+  accountId: string;
+  drive?: boolean;
+};
+export type ContextStructure = {
+  headingPath?: string[];
+  links?: { text: string; url: string }[];
+  structure?: string;
+  threadRoot?: string;
+  stage?: "proposal" | "plan" | "beta" | "release" | "discussion";
+};
 export type ContextProvider = z.infer<typeof contextProvider>;
 export type ContextOrigin = ContextProvider | "website" | "owner" | "example";
 export type ContextKind =
   "fact" | "proof" | "guidance" | "example" | "feedback";
-export type ContextPassage = {
+export type ContextPassage = ContextStructure & {
+  url?: string;
   location: string;
   text: string;
   claim?: string;
@@ -59,13 +71,26 @@ export type ContextRead =
       url: string;
       modifiedAt: string | null;
       author: string | null;
-      passages: { location: string; text: string; kind?: "feedback" }[];
+      passages: (ContextStructure & {
+        location: string;
+        text: string;
+        kind?: "feedback";
+        url?: string;
+      })[];
+      eventIds?: string[];
+      descendants?: boolean;
+      issues?: string[];
+      withhold?: boolean;
+      retryAfter?: number;
       cursor: string | null;
     }
   | { status: "denied" | "missing" | "retry" | "invalid"; retryAfter?: number };
 export type ContextStatus =
   "current" | "syncing" | "partial" | "paused" | "retry" | "reconnect";
 export type ContextSource = {
+  descendants?: boolean;
+  drive?: boolean;
+  issues?: string[];
   id: string;
   provider: ContextOrigin;
   title: string;
@@ -78,7 +103,7 @@ export type ContextSource = {
   error: string | null;
   count: number;
 };
-export type ContextEvidence = {
+export type ContextEvidence = ContextStructure & {
   id: string;
   sourceId: string;
   provider: ContextOrigin;
@@ -117,6 +142,8 @@ export type BusinessContext = Omit<
   providers?: ContextProvider[];
   pending?: ContextProvider;
   authorizing?: ContextProvider;
+  driveAvailable?: boolean;
+  drive?: boolean;
   canConnect: boolean;
   sources: ContextSource[];
   facts: ContextFact[];
@@ -132,6 +159,7 @@ const locations = z.array(item(2048)).check(z.minLength(1), z.maxLength(10));
 const credentials = {
   provider: contextProvider,
   urls: locations,
+  descendants: z.optional(z.boolean()),
 };
 export const contextPreviewRequest = z.strictObject(credentials);
 export type ContextPreviewRequest = z.infer<typeof contextPreviewRequest>;
@@ -143,11 +171,15 @@ export type ContextPreview = {
         account: string;
         title: string;
         sample: string;
+        count: number;
+        feedback: number;
         proof: string;
       }
     | {
         url: string;
         status: "invalid" | "denied" | "missing" | "retry" | "partial";
+        issues?: string[];
+        retryAfter?: number;
       }
   )[];
 };
@@ -166,6 +198,7 @@ export const contextCommand = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("connect"),
     provider: contextProvider,
+    descendants: z.optional(z.boolean()),
     items: z
       .array(z.strictObject({ url: item(2048), proof: item(255) }))
       .check(z.minLength(1), z.maxLength(10)),

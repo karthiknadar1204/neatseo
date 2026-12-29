@@ -33,6 +33,7 @@ function statement(p: ContextPassage) {
     p.language,
     p.effectiveFrom,
     p.effectiveUntil,
+    ...(p.stage ? [p.stage] : []),
   ]);
 }
 type Group = {
@@ -88,6 +89,7 @@ const proofKey = (p: Proof) => p.documentId + "-" + p.index;
 const visible = (s: SourceRow) =>
   !connected(s) ||
   (!!s.sealed &&
+    !s.sync?.withhold &&
     s.status !== "reconnect" &&
     (s.failures === 0 || s.status === "partial"));
 
@@ -264,6 +266,9 @@ function present(
       account,
       status,
       error,
+      drive: s.sync?.drive,
+      descendants: s.sync?.descendants,
+      issues: s.sync?.issues,
       url: visible(s) ? s.url : null,
       count: counts.get(s.id) ?? 0,
       attemptedAt: s.attemptedAt?.toISOString() ?? null,
@@ -295,7 +300,12 @@ function present(
         sourceId: doc.sourceId,
         provider: source.provider,
         title: doc.title,
-        url: doc.url,
+        url: entry.url ?? doc.url,
+        headingPath: entry.headingPath,
+        links: entry.links,
+        structure: entry.structure,
+        stage: entry.stage,
+        threadRoot: entry.threadRoot,
         author: doc.author,
         modifiedAt: doc.modifiedAt?.toISOString() ?? null,
         importedAt: doc.importedAt.toISOString(),
