@@ -150,6 +150,7 @@ export function Decision({
   const required = decision !== "approve" && decision !== "reject";
   const factual = fact.kind === "fact" || fact.kind === "proof";
   const share = factual && publish && route && live;
+  const needsWording = live && fact.detail?.discussion && !share;
   const correction = decision === "correct";
   const options = Object.entries(choices).flatMap(([value, label]) => {
     if (uncertain && (value === "approve" || value === "schedule")) return [];
@@ -162,6 +163,8 @@ export function Decision({
     e.preventDefault();
     const values = new FormData(e.currentTarget);
     const effectiveFrom = instant(values, "effectiveFrom");
+    if (needsWording)
+      return setProblem("Choose the wording you want to allow in articles.");
     const effectiveUntil = instant(values, "effectiveUntil");
     const wording = field(values, "wording");
     const reason = field(values, "reason");
@@ -337,13 +340,22 @@ export function Decision({
           approved wording.
         </p>
       )}
-      {(share || correction) && (
+      {needsWording && (
+        <p className="text-xs text-muted-foreground">
+          Approval requires explicit public wording. You can also reject this
+          suggestion or request evidence.
+        </p>
+      )}
+      {(share || (correction && !fact.detail?.discussion)) && (
         <Label className="grid gap-2">
           {share ? "Exact public wording" : "Corrected statement"}
           <Textarea
             key={decision}
             name="wording"
-            defaultValue={fact.detail?.publicText ?? fact.text}
+            defaultValue={
+              fact.detail?.publicText ??
+              (fact.detail?.discussion ? "" : fact.text)
+            }
             required
             maxLength={4000}
           />
@@ -375,7 +387,7 @@ export function Decision({
         variant={decision === "withdraw" ? "destructive" : "default"}
         className="justify-self-start"
         type="submit"
-        disabled={actions.pending}
+        disabled={actions.pending || !!needsWording}
       >
         {actions.pending ? "Saving…" : choices[decision]}
       </Button>

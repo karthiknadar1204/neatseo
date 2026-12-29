@@ -46,11 +46,15 @@ const notices = {
 
 type Processing = Extract<ContextCommand, { action: "processing" }>;
 
-function matchesPermission(data: BusinessContext, { id, route }: Processing) {
+function matchesPermission(
+  data: BusinessContext,
+  { id, route, discussions }: Processing,
+) {
   const source = data.sources.find((s) => s.id === id);
   return (
     !!source &&
     data.canManage &&
+    !!source.discussions === !!discussions &&
     source.ai?.supplier === route?.supplier &&
     source.ai?.model === route?.model
   );

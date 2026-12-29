@@ -211,6 +211,8 @@ function Processing({
 }) {
   const [confirm, setConfirm] = useState(false);
   const active = source.ai;
+  const supportsDiscussions = source.provider === "notion" || source.comments;
+  const [discussions, setDiscussions] = useState(false);
   const selected =
     route &&
     active?.supplier === route.supplier &&
@@ -231,6 +233,11 @@ function Processing({
           <>
             <span className="text-foreground">AI fact extraction</span> ·{" "}
             {supplierLabels[active.supplier]} · {active.model}
+            {supportsDiscussions && (
+              <span className="block">
+                {source.discussions ? "Text and discussions" : "Text only"}
+              </span>
+            )}
             {!selected && (
               <span className="block text-chart-4">
                 The project model changed. Check access before continuing.
@@ -240,7 +247,9 @@ function Processing({
               <span className="block">
                 {latest.status === "unresolved"
                   ? "Provider response unknown. Automatic retries are on hold."
-                  : "Analysis · " + latest.status}
+                  : latest.status === "partial"
+                    ? "Some suggestions need your attention in Review."
+                    : "Analysis · " + latest.status}
                 {latest.pending > 0 && " · " + latest.pending + " remaining"}
               </span>
             )}
@@ -263,17 +272,18 @@ function Processing({
           Turn off AI
         </Button>
       )}
-      {route && !selected && (
+      {route && (!selected || supportsDiscussions) && (
         <Button
           size="sm"
           variant="outline"
           disabled={actions.pending || blocked}
           onClick={() => {
             actions.clear();
+            setDiscussions(!!selected && !!source.discussions);
             setConfirm(true);
           }}
         >
-          {active ? "Review model" : "Set up AI"}
+          {selected ? "AI settings" : active ? "Review model" : "Set up AI"}
         </Button>
       )}
       {confirm && route && (
@@ -281,7 +291,7 @@ function Processing({
           confirmation
           pending={actions.pending}
           close={dismiss}
-          title="Allow AI fact extraction?"
+          title={selected ? "AI settings" : "Allow AI fact extraction?"}
         >
           <div className="grid gap-3 text-sm leading-relaxed">
             <p className="font-medium wrap-anywhere">{source.title}</p>
@@ -293,6 +303,24 @@ function Processing({
               to find and compare claims. This applies to future changes while
               access stays on.
             </p>
+            {supportsDiscussions && (
+              <div className="grid gap-2 rounded-lg border p-3">
+                <Label className="cursor-pointer items-start">
+                  <Checkbox
+                    checked={discussions}
+                    onCheckedChange={setDiscussions}
+                  />
+                  Include comments and replies
+                </Label>
+                <p className="pl-6 text-xs text-muted-foreground">
+                  Send discussions to the selected model to suggest business
+                  updates. You decide which wording to approve in Review.
+                  {source.discussions &&
+                    !discussions &&
+                    " Turning this off removes these suggestions and their support for approved wording."}
+                </p>
+              </div>
+            )}
             <p>
               Your provider may charge your project key. Public wording requires
               a separate decision in Review.
@@ -307,15 +335,24 @@ function Processing({
                 Cancel
               </Button>
               <Button
-                disabled={actions.pending || blocked}
+                disabled={
+                  actions.pending ||
+                  blocked ||
+                  (!!selected && discussions === !!source.discussions)
+                }
                 onClick={() =>
                   actions.submit(
-                    { action: "processing", id: source.id, route },
+                    {
+                      action: "processing",
+                      id: source.id,
+                      route,
+                      ...(discussions && { discussions }),
+                    },
                     dismiss,
                   )
                 }
               >
-                Allow extraction
+                {selected ? "Save settings" : "Allow extraction"}
               </Button>
             </div>
           </div>
@@ -476,10 +513,15 @@ export function Sources({
   const pending = data.pending;
   const [connecting, setConnecting] = useState<ContextProvider | null>(null);
   const [trackChanges, setTrackChanges] = useState(false);
+  const [comments, setComments] = useState(false);
   const auth = useMutation();
   const ready = (provider: ContextProvider) =>
     data.canConnect && data.providers?.includes(provider);
-  function authorize(provider: ContextProvider, drive: boolean) {
+  function authorize(
+    provider: ContextProvider,
+    drive: boolean,
+    withComments: boolean,
+  ) {
     if (
       !ready(provider) ||
       auth.pending ||
@@ -497,9 +539,11 @@ export function Sources({
       const response = await send(
         actions.path + "/authorize/" + provider,
         "POST",
-        provider === "google-docs" && data.driveAvailable && drive
-          ? { drive: true }
-          : {},
+        provider === "google-docs" && withComments
+          ? { drive: true, comments: true }
+          : provider === "google-docs" && drive
+            ? { drive: true }
+            : {},
         {
           CONTEXT_UNAVAILABLE:
             "This connection is unavailable. Check the provider configuration and retry.",
@@ -598,26 +642,44 @@ export function Sources({
                   {permissions[provider].description}
                 </p>
                 {provider === "google-docs" &&
-                  data.driveAvailable &&
+                  (data.driveAvailable || data.commentsAvailable) &&
                   ready(provider) &&
                   !pending && (
                     <div className="grid gap-1.5 rounded-md bg-muted/40 p-2.5">
-                      <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
-                        <Checkbox
-                          checked={trackChanges}
-                          aria-label="Track Drive changes"
-                          onCheckedChange={setTrackChanges}
-                          disabled={auth.pending || actions.pending}
-                          aria-describedby="drive-scope"
-                        />
-                        Track Drive changes
-                      </Label>
+                      {data.driveAvailable && (
+                        <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
+                          <Checkbox
+                            checked={trackChanges || comments}
+                            aria-label="Track Drive changes"
+                            onCheckedChange={setTrackChanges}
+                            disabled={
+                              comments || auth.pending || actions.pending
+                            }
+                            aria-describedby="drive-scope"
+                          />
+                          Track Drive changes
+                        </Label>
+                      )}
+                      {data.commentsAvailable && (
+                        <Label className="cursor-pointer gap-2 text-[13px] leading-snug">
+                          <Checkbox
+                            checked={comments}
+                            onCheckedChange={setComments}
+                            disabled={auth.pending || actions.pending}
+                            aria-describedby="drive-scope"
+                          />
+                          Import comments and replies
+                        </Label>
+                      )}
                       <p
                         id="drive-scope"
                         className="text-xs leading-relaxed text-muted-foreground"
                       >
-                        Requires separate read access to Drive file metadata.
-                        Only selected Docs are imported.
+                        {comments
+                          ? "Google requires read access across Drive. Neatseo imports only the Docs you select, including open discussions."
+                          : trackChanges
+                            ? "Requires read access to Drive file metadata. Only selected Docs are imported."
+                            : "Optional. Leave off to import document text only."}
                       </p>
                     </div>
                   )}
@@ -632,7 +694,7 @@ export function Sources({
                     actions.pending ||
                     !!(pending && pending !== provider)
                   }
-                  onClick={() => authorize(provider, trackChanges)}
+                  onClick={() => authorize(provider, trackChanges, comments)}
                 >
                   {!ready(provider) ? (
                     "Setup required"
@@ -679,6 +741,7 @@ export function Sources({
               account={account}
               provider={pending}
               drive={!!data.drive}
+              comments={!!data.comments}
               actions={actions}
               reconnect={external.flatMap((s) =>
                 s.provider === pending && s.status === "reconnect" && s.url
@@ -710,7 +773,7 @@ export function Sources({
                 authorize={
                   ready(contextProvider.parse(s.provider)) &&
                   (!pending || pending === s.provider)
-                    ? (provider) => authorize(provider, !!s.drive)
+                    ? (provider) => authorize(provider, !!s.drive, !!s.comments)
                     : undefined
                 }
               />

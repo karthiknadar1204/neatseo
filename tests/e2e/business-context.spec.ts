@@ -378,6 +378,102 @@ test("Notion changes and unchanged Drive checks preserve their last full reads o
   });
 });
 
+test("Private comments and replies are read-only and only owner wording from a suggestion reaches articles", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { api, path, endpoint, workspaceId, projectId } = await website(
+      page,
+      user.id,
+    );
+    await connectOpenAI(page.request, api, false);
+    const records = (mode: "discussion" | "public") =>
+      fixture("context-reads-data", workspaceId, projectId, user.id, mode);
+    const {
+      comment,
+      reply,
+      url,
+      suggestion,
+    }: Record<"comment" | "reply" | "url" | "suggestion", string> =
+      records("discussion");
+    const blocked = await page.request.post(endpoint, {
+      headers,
+      data: { action: "review", id: suggestion, decision: "approve" },
+    });
+    expect(blocked.status()).toBe(400);
+    expect(records("public")).toEqual([]);
+    await page.goto(path + "&tab=sources");
+    await expect(
+      page.getByText(/Selected document, comments and replies/),
+    ).toBeVisible();
+    await tab(page, "Knowledge").click();
+    const feedback = page.locator("section").filter({
+      has: page.getByRole("heading", { name: "Feedback", exact: true }),
+    });
+    await expect(feedback.getByRole("button")).toHaveCount(2);
+    const drawer = page.getByRole("dialog", { name: "Feedback and history" });
+    for (const [kind, message] of [
+      ["Comment", comment],
+      ["Reply", reply],
+    ] as const) {
+      if (kind === "Reply")
+        await page.setViewportSize({ width: 390, height: 844 });
+      await feedback.getByRole("button").filter({ hasText: message }).click();
+      await expect(drawer.getByText(/read-only/)).toBeVisible();
+      await expect(drawer.getByText("Google Docs · " + kind)).toBeVisible();
+      const thread = drawer.getByRole("list", { name: "Private discussion" });
+      await expect(thread.locator("blockquote")).toHaveText([comment, reply]);
+      await expect(
+        thread.getByRole("listitem").filter({ hasText: "Selected" }),
+      ).toContainText(message);
+      await expect(
+        drawer.getByRole("link", { name: "Mentoring" }),
+      ).toHaveAttribute("href", url);
+      await expect(
+        drawer.getByRole("button", { name: /Review|Approve|Respond/ }),
+      ).toHaveCount(0);
+      await expect(drawer.getByRole("textbox")).toHaveCount(0);
+      if (kind === "Reply") await fitsPhone(page);
+      await page.keyboard.press("Escape");
+      await expect(drawer).toHaveCount(0);
+    }
+    await tab(page, "Review").click();
+    const review = page.getByRole("tabpanel", { name: "Review" });
+    const proposal = review.getByRole("button", {
+      name: /Suggested from comments/,
+    });
+    await expect(proposal).toContainText(reply);
+    await expect(
+      review.getByRole("button").filter({ hasText: comment }),
+    ).toHaveCount(0);
+    await proposal.click();
+    await expect(
+      page.getByText(/Suggested from a private discussion/),
+    ).toBeVisible();
+    await expect(
+      page
+        .getByRole("list", { name: "Private discussion" })
+        .locator("blockquote"),
+    ).toHaveText([comment, reply]);
+    const approve = page.getByRole("button", { name: "Approve", exact: true });
+    await expect(approve).toBeDisabled();
+    await page
+      .getByRole("checkbox", {
+        name: "Allow specific wording in public articles",
+      })
+      .check();
+    const wording = page.getByRole("textbox", { name: /Exact public wording/ });
+    await expect(wording).toHaveValue("");
+    await expect(wording).toHaveJSProperty("required", true);
+    await fitsPhone(page);
+    const approved = "Weekly mentoring is included with each course.";
+    await wording.fill(approved);
+    await approve.click();
+    await expect(page.getByText("Review decision saved.")).toBeVisible();
+    expect(records("public")).toEqual([approved]);
+  });
+});
+
 test("An assigned viewer cannot read private context or submit changes", async ({
   page,
   browser,

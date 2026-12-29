@@ -127,6 +127,7 @@ const stageNames = {
 } satisfies Record<NonNullable<ContextEvidence["stage"]>, string>;
 
 function sourceDetail(item: ContextEvidence) {
+  if (item.discussionId) return item.reply ? "Reply" : "Comment";
   if (item.structure) return item.structure.replaceAll("_", " ");
   if (item.provider === "notion") return "Comment";
   return item.location;
@@ -172,7 +173,9 @@ function FactRows({
               <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                 <FactBadge status={f.status} />
                 {[
-                  f.kind !== "feedback" && kindNames[f.kind],
+                  f.detail?.discussion
+                    ? "Suggested from comments"
+                    : f.kind !== "feedback" && kindNames[f.kind],
                   f.detail?.relationship &&
                     f.detail.relationship !== "new" &&
                     f.detail.relationship,
@@ -386,8 +389,8 @@ export function Knowledge(props: KnowledgeProps) {
           <header>
             <h2>Feedback</h2>
             <p className="mt-1 text-muted-foreground">
-              Comments are read-only. They stay separate from factual claims and
-              never enter the review queue.
+              Comments and replies stay private. If you allow discussion
+              analysis in Sources, suggested updates appear in Review.
             </p>
           </header>
           <FactRows facts={feedback} reasons={reasons} />
@@ -408,7 +411,60 @@ export function Knowledge(props: KnowledgeProps) {
   );
 }
 
-export function Evidence({ items }: { items: ContextEvidence[] }) {
+function SourceQuote({
+  entry,
+  facts,
+}: {
+  entry: ContextEvidence;
+  facts?: ContextFact[];
+}) {
+  const messages =
+    entry.discussionId && facts
+      ? facts
+          .filter(isFeedback)
+          .flatMap((f) => f.evidence)
+          .filter(
+            (e) =>
+              e.documentId === entry.documentId &&
+              e.discussionId === entry.discussionId,
+          )
+          .sort((a, b) => (a.messageIndex ?? 0) - (b.messageIndex ?? 0))
+      : [];
+  if (messages.length < 2 || !messages.some((m) => m.id === entry.id))
+    return (
+      <blockquote className="border-l-2 border-primary/60 pl-3 leading-relaxed whitespace-pre-wrap">
+        {entry.text}
+      </blockquote>
+    );
+  return (
+    <ol aria-label="Private discussion" className="grid gap-3">
+      {messages.map((message) => (
+        <li
+          key={message.id}
+          className={message.reply ? "ml-3 border-l-2 pl-3" : ""}
+        >
+          <div className="mb-1 flex items-center gap-2 text-xs text-muted-foreground">
+            {sourceDetail(message)}
+            {message.id === entry.id && (
+              <Badge variant="outline">Selected</Badge>
+            )}
+          </div>
+          <blockquote className="leading-relaxed whitespace-pre-wrap">
+            {message.text}
+          </blockquote>
+        </li>
+      ))}
+    </ol>
+  );
+}
+
+export function Evidence({
+  items,
+  facts,
+}: {
+  items: ContextEvidence[];
+  facts?: ContextFact[];
+}) {
   if (!items.length)
     return (
       <p className="text-muted-foreground">
@@ -441,16 +497,15 @@ export function Evidence({ items }: { items: ContextEvidence[] }) {
               </p>
             )}
           </div>
-          <blockquote className="border-l-2 border-primary/60 pl-3 leading-relaxed whitespace-pre-wrap">
-            {e.text}
-          </blockquote>
+          <SourceQuote entry={e} facts={facts} />
           {e.surrounding && e.surrounding !== e.text && (
             <p className="text-xs leading-relaxed text-muted-foreground">
               In context · {e.surrounding}
             </p>
           )}
           <p className="text-xs text-muted-foreground">
-            {e.location} · Version {e.documentId.slice(0, 8)}
+            {!e.discussionId && e.location + " · "}Version{" "}
+            {e.documentId.slice(0, 8)}
           </p>
           {!!e.links?.length && (
             <ul
@@ -646,7 +701,7 @@ export function EvidenceDrawer({
                   This comment is read-only. Open the original page to respond.
                 </p>
               )}
-              {f.evidence.some((item) => item.stage) && (
+              {!isFeedback(f) && f.evidence.some((item) => item.stage) && (
                 <p className="text-muted-foreground">
                   Check the original source for limits on availability before
                   approving this claim.
@@ -673,7 +728,7 @@ export function EvidenceDrawer({
                 <h3>
                   {isFeedback(f) ? "Source" : "Evidence"} · {f.evidence.length}
                 </h3>
-                <Evidence items={f.evidence} />
+                <Evidence items={f.evidence} facts={data.facts} />
               </section>
               {!isFeedback(f) && <Impact articles={f.articles} base={base} />}
               <section className="grid gap-3 border-t pt-5">
@@ -712,9 +767,11 @@ export function EvidenceDrawer({
 export function ComparisonCards({
   previous,
   current,
+  facts,
 }: {
   previous?: ContextVersion;
   current: ContextVersion;
+  facts?: ContextFact[];
 }) {
   const changes = previous
     ? diffWordsWithSpace(previous.text, current.text, { maxEditLength: 512 })
@@ -757,7 +814,7 @@ export function ComparisonCards({
             : "Current version"}
         </h3>
         <Version version={current}>{display(false)}</Version>
-        <Evidence items={current.evidence} />
+        <Evidence items={current.evidence} facts={facts} />
       </Card>
     </div>
   );
@@ -804,12 +861,14 @@ function Comparison({
               {fact.detail.relationship}
             </Badge>
           )}
-          {fact.detail?.uncertain
-            ? "Check missing details before approving."
-            : "Compare the wording, dates and audience before deciding."}
+          {fact.detail?.discussion
+            ? "Suggested from a private discussion. Check the thread and enter your own public wording before approving."
+            : fact.detail?.uncertain
+              ? "Check missing details before approving."
+              : "Compare the wording, dates and audience before deciding."}
         </p>
       </header>
-      <ComparisonCards current={fact} previous={previous} />
+      <ComparisonCards current={fact} previous={previous} facts={data.facts} />
       <Impact articles={articles} base={base} />
       {fact.detail?.relatedId && !related ? (
         <Empty title="Comparison unavailable">

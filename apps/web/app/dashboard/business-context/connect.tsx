@@ -26,7 +26,7 @@ export const permissions = {
     location: "Document",
     description: "Read accepted text in selected documents across all tabs.",
     access:
-      "Paste Google Docs links only. Neatseo reads all tabs, excluding comments and pending suggestions. This permission is separate from Google sign-in and Analytics.",
+      "Paste Google Docs links only. Neatseo reads accepted text across all tabs. Pending edits are excluded. This permission is separate from Google sign-in and Analytics.",
   },
 };
 
@@ -81,6 +81,7 @@ export function Connect({
   account,
   provider,
   drive,
+  comments,
   reconnect,
   actions,
   close,
@@ -89,6 +90,7 @@ export function Connect({
   account: string;
   provider: ContextProvider;
   drive: boolean;
+  comments: boolean;
   reconnect: { url: string; title: string }[];
   actions: ContextActions;
   close: () => void;
@@ -167,9 +169,11 @@ export function Connect({
         </dl>
         {provider === "google-docs" && (
           <p className="text-xs text-muted-foreground">
-            {drive
-              ? "Drive change tracking is on. Neatseo checks changes against your selected document IDs."
-              : "Neatseo checks each selected document hourly without Drive change tracking."}
+            {comments
+              ? "Drive change tracking is on. Open comments and replies appear in Knowledge as private feedback."
+              : drive
+                ? "Drive change tracking is on. Neatseo checks changes against your selected document IDs."
+                : "Neatseo checks each selected document hourly without Drive change tracking."}
           </p>
         )}
         {preview ? (
