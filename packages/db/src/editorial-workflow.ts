@@ -391,12 +391,33 @@ export async function reviewPass(
     retry = true;
   } else if (canRepair) {
     const mode = repairMode(progress.patches, preflight, blocking);
-    const repaired = await editorialRepair(
-      reviewed,
-      runtime,
-      preflight ? numeric : blocking,
-      mode,
-    );
+    const repeated =
+      mode === "patch" &&
+      revision.origin === "verify" &&
+      revision.markdown === previous?.markdown &&
+      blocking.every(
+        (issue) =>
+          issue.code === "unsupported_claim" &&
+          issue.passage &&
+          previous.report?.issues.some(
+            (prior) =>
+              prior.severity === "block" &&
+              prior.code === issue.code &&
+              prior.passage === issue.passage,
+          ),
+      );
+    const trimmed = repeated
+      ? await editorialRepair(reviewed, runtime, blocking, "fallback")
+      : undefined;
+    const repaired =
+      trimmed && trimmed.draft.markdown !== reviewed.draft.markdown
+        ? trimmed
+        : await editorialRepair(
+            reviewed,
+            runtime,
+            preflight ? numeric : blocking,
+            mode,
+          );
     const patch = { ...reviewed, draft: repaired.draft, plan: repaired.plan };
     next = { ...patch, draft: synchronizeArticle(patch) };
     report.fixes.push(...repaired.fixes);

@@ -150,10 +150,24 @@ export function removeUnresolved(
   );
   const units = editorialUnits(markdown, language);
   const disputed = new Set(disputedClaims(blocking).map((i) => i.passage));
+  const unsupported = new Set(
+    blocking
+      .filter(
+        (issue) =>
+          issue.code === "unsupported_claim" &&
+          issue.confidence === 0 &&
+          issue.factIds?.length === 0,
+      )
+      .map((issue) => issue.passage),
+  );
   const removable = units.filter(
     (unit) =>
       disputed.has(unit.raw) &&
-      !hasFigure(unit.raw) &&
+      (!hasFigure(unit.raw) ||
+        (unsupported.has(unit.raw) &&
+          !unit.raw.startsWith(">") &&
+          !unit.raw.includes("`") &&
+          !unit.raw.includes("]("))) &&
       ![...unit.raw.matchAll(inlineLink)].length &&
       !unit.row &&
       !unit.cell &&

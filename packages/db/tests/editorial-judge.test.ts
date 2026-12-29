@@ -1355,6 +1355,45 @@ test("numbered claims lose only an unsupported item and its continuation, while 
   expect(result.fixes).toHaveLength(1);
 });
 
+test("fallback removes only unique unsupported figures in prose after a complete negative review", () => {
+  const first = "The starter package costs €42 and includes 15 units.";
+  const second = "It supports 48 kHz output.";
+  const keep = "Compare the published terms.";
+  const issues = [first, second].map((passage): EditorialIssue => ({
+    ...issue,
+    passage,
+    code: "unsupported_claim",
+    confidence: 0,
+    factIds: [],
+  }));
+  const prose = [keep, first, second].join(" ");
+  const result = removeUnresolved({ ...draft, markdown: prose }, issues, "en");
+  expect(result.draft.markdown.trim()).toBe(keep);
+  expect(result.fixes).toHaveLength(2);
+  for (const markdown of [
+    first + " " + first,
+    "## " + first,
+    "> " + first,
+    "~~~\n" + first + "\n~~~",
+  ]) {
+    expect(
+      removeUnresolved({ ...draft, markdown }, issues, "en").draft.markdown,
+    ).toBe(markdown);
+  }
+  for (const change of [
+    { factIds: ["f2"] },
+    { confidence: 0.45 },
+    { factIds: undefined },
+    { code: "contradiction" },
+  ]) {
+    const guarded = { ...issues[0]!, ...change };
+    expect(
+      removeUnresolved({ ...draft, markdown: prose }, [guarded], "en").draft
+        .markdown,
+    ).toBe(prose);
+  }
+});
+
 test("exhausted repairs remove a specific unverified cited statement without relabelling it as advice", () => {
   const rejected =
     "Shared storage guarantees unlimited retention ([docs.org](https://docs.org/capacity)).";
