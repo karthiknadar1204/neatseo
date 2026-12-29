@@ -27,6 +27,7 @@ import css from "../readings.module.css";
 import { Controls } from "./controls";
 import { PriorityBadge } from "../../content/priority";
 import { Outcome } from "./outcome";
+import { ResearchContext } from "../../../ai-visibility/research-context";
 import { clearResearch, selectRun } from "./location";
 import { Evidence, statuses } from "./evidence";
 import {
@@ -389,6 +390,13 @@ export function Workspace({ path, base, data, refresh }: Props) {
               </p>
             )}
             <Outcome run={run} base={base} />
+            {!!run.visibility?.length && (
+              <ResearchContext
+                insights={run.visibility}
+                path={path.replace(/\/research$/, "")}
+                base={base}
+              />
+            )}
           </section>
           {run.candidates.length > 0 && <Candidates key={run.id} run={run} />}
         </>

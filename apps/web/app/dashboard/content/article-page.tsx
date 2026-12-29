@@ -26,6 +26,7 @@ import { LivePages } from "./live-pages";
 import { LiveScreenshot } from "./live-screenshot";
 import { WritingProgress, PublicationProgress } from "./article-progress";
 import { ReviewGuide, KeywordDetails } from "./article-guide";
+import { ResearchContext } from "../../ai-visibility/research-context";
 import { Outcomes } from "./article-performance";
 import Link from "next/link";
 import { projectHref } from "@/app/routes";
@@ -928,6 +929,13 @@ function Review({
                 <Outline key={tab} panel={panel} />
               )}
               <KeywordDetails article={data} />
+              {!!data.focus?.visibility?.length && (
+                <ResearchContext
+                  insights={data.focus.visibility}
+                  path={path.replace(/\/content\/articles$/, "")}
+                  base={base}
+                />
+              )}
               <section
                 className="order-last grid gap-3 border-t pt-4"
                 aria-label="Article details"
