@@ -20,7 +20,12 @@ import {
 import { misplacedSections } from "./editorial-sections";
 import { guidelineIssues, minimumArticleWords } from "./article-guidelines";
 import { checkOriginality } from "./editorial-check-originality";
-import { canonicalLinks, checkLinks } from "./editorial-check-links";
+import { focusedEdit } from "./article-citation";
+import {
+  synchronizeArticle,
+  canonicalLinks,
+  checkLinks,
+} from "./editorial-check-links";
 import {
   sectionBlocks,
   syncFaq,
@@ -405,6 +410,51 @@ export function editorialChecks(ctx: EditorialContext) {
   if (ctx.draft.markdown.length > 200000) {
     report("word_count", "Reduce the article to at most 200,000 characters.");
     return { issues, fixes, plan, draft: ctx.draft, score: 0 };
+  }
+  const { citationOriginal: original, citation, target } = ctx.input;
+  if (original) {
+    const heading = citation?.diagnosis.section;
+    const edit = heading && focusedEdit(original, heading, ctx.draft.markdown);
+    if (
+      !edit ||
+      !target ||
+      target !== citation?.diagnosis.url ||
+      plan.targetUrl !== target ||
+      plan.title !== original.title ||
+      plan.description !== original.description ||
+      plan.slug !== urlSegment(target) ||
+      ctx.draft.cover ||
+      ctx.draft.figures.length ||
+      ctx.draft.faq.length ||
+      ctx.draft.faqHeading
+    ) {
+      report(
+        "citation_scope",
+        "Restore the approved page, metadata, links and all text outside the selected section.",
+      );
+      return { issues, fixes, plan, draft: ctx.draft, score: 0 };
+    }
+    const fragment = {
+      ...ctx,
+      draft: { ...ctx.draft, markdown: edit.changed },
+    };
+    const checked = verifyNumbers(fragment, issues, []);
+    if (checked !== edit.changed)
+      report(
+        "unsupported_number",
+        "Use figures supported by the original citation or remove them.",
+      );
+    checkOriginality(fragment, issues);
+    proseChecks(fragment, edit.changed, report);
+    if (
+      proseLines(edit.changed).unclosed ||
+      edit.changed
+        .split("\n")
+        .some((line) => (line.match(/(?<!\\)\*\*/g)?.length ?? 0) % 2)
+    )
+      report("unsafe_markup", "Use balanced Markdown in the changed passage.");
+    const draft = synchronizeArticle(ctx);
+    return { issues, fixes, plan, draft, score: editorialScore(issues) };
   }
   const canonical = canonicalLinks(ctx);
   if (canonical !== ctx.draft.markdown)

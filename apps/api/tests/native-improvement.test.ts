@@ -6,7 +6,8 @@ import { analyzeImplementation } from "../src/native";
 import { coordinateImprovement } from "../src/native/improvement";
 import { incomingLinks } from "../src/native/improvement-links";
 import { writeNative, NativeWriteError } from "../src/native/write";
-import { checkIncomingLink } from "../src/publication/live";
+import { readDocument, documentDigest } from "../src/native/owner-document";
+import { checkArticle, checkIncomingLink } from "../src/publication/live";
 import {
   websiteChanges,
   rollbackChanges,
@@ -139,6 +140,36 @@ const source = md(
   "## Studio light\n\n`studio light` and [studio light](/sources) are examples.\n\nPlace the Studio Light next to the camera.",
 );
 const articles = { [target]: md("light", original), [peer]: source };
+
+test("the approved section edit retains the exact route, metadata and surrounding linked sections and refuses stale sources", () => {
+  const body =
+    "## Introduction\n\nUse the [setup guide](/guides/setup) before starting.\n\n## Set exposure\n\n" +
+    original +
+    "\n\n## Output\n\nKeep a reference image of the scene.";
+  const initial = md("light", body);
+  const ctx = project({ ...articles, [target]: initial }, "refresh");
+  const page = readDocument(ctx.native, target, url, "light", initial);
+  ctx.article.improvement = {
+    ...ctx.article.improvement!,
+    related: [],
+    links: [],
+    focused: true,
+    originalDigest: documentDigest(page.current),
+  };
+  const replacement =
+    "Measure daylight where your subject stands before setting exposure.";
+  ctx.article.draft!.markdown =
+    "# " + page.current.title + "\n\n" + body.replace(original, replacement);
+  const files = writeNative(ctx);
+  coordinateImprovement(ctx, files, site, "en");
+  expect([...files]).toEqual([
+    [target, initial.replace(original, replacement)],
+  ]);
+  ctx.files.set(target, initial.replace("scene.", "studio."));
+  expect(() => writeNative(ctx)).toThrow(NativeWriteError);
+  ctx.files.delete(target);
+  expect(() => writeNative(ctx)).toThrow();
+});
 
 test("two scoped Markdown links publish and roll back with their target as one change", () => {
   const second = "content/guides/flash.md";
@@ -647,4 +678,111 @@ test("43E · New Markdown articles get relevant incoming links in the same chang
   expect(related.get(second)).toContain(
     "Related: [" + title + "](" + route + ")",
   );
+});
+
+test("a citation link changes only the source paragraph, even on replay, and leaves the destination intact", () => {
+  const ctx = project(articles, "link");
+  const improvement = ctx.article.improvement!;
+  improvement.linkOnly = true;
+  improvement.links[0]!.anchor = "Studio Light";
+  const changes = new Map<string, string>();
+  const links = coordinateImprovement(ctx, changes, site, "en");
+  const updated = source.replace(
+    "the Studio Light",
+    "the [Studio Light](/guides/light)",
+  );
+  expect([...changes]).toEqual([[peer, updated]]);
+  expect(coordinateImprovement(ctx, changes, site, "en")).toEqual(links);
+  expect([...changes]).toEqual([[peer, updated]]);
+  const html =
+    '<link rel="canonical" href="' +
+    url +
+    '"><article><h1>' +
+    title +
+    "</h1><p>" +
+    original +
+    "</p></article>";
+  const input = {
+    site,
+    url,
+    title,
+    markdown: original,
+    faq: [],
+    previousHash: null,
+  };
+  const base = checkArticle(input, new URL(url), html);
+  if (!base.ok) throw Error(base.reason);
+  const after = {
+    ...input,
+    markdown: "Place the [Studio Light](/guides/light) next to the camera.",
+    improvement,
+    previousHash: base.hash,
+  };
+  expect(checkArticle(after, new URL(url), html).ok).toBe(true);
+  expect(
+    checkArticle(after, new URL(url), html.replace(original, "Changed")).ok,
+  ).toBe(false);
+  expect(
+    checkArticle({ ...after, previousHash: null }, new URL(url), html).ok,
+  ).toBe(false);
+  const linked =
+    '<article><p>Place the <a href="' +
+    route +
+    '">Studio Light</a> next to the camera.</p></article>';
+  expect(
+    checkIncomingLink(site, url, links[0]!, new URL(from), linked),
+  ).toBeNull();
+  expect(
+    checkIncomingLink(
+      site,
+      url,
+      links[0]!,
+      new URL(from),
+      linked.replace(route, "/other"),
+    ),
+  ).toMatch(/missing/);
+  expect(
+    checkIncomingLink(
+      site,
+      url,
+      links[0]!,
+      new URL(from),
+      linked.replace("Studio Light", "Other"),
+    ),
+  ).toMatch(/missing/);
+  changes.set(peer, updated + " unrelated copy");
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  changes.clear();
+  changes.set(target, articles[target] + " changed");
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  changes.clear();
+  ctx.files.set(peer, updated);
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  ctx.files.set(peer, source);
+  const approved = improvement.links[0]!;
+  approved.anchor = "";
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  approved.anchor = "Studio Light";
+  ctx.files.set(peer, source.replace("the Studio Light", "the Studio light"));
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  ctx.files.set(peer, source + "\n\nAnother Studio Light.");
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  ctx.files.set(peer, source);
+  ctx.files.delete(target);
+  expect(() => coordinateImprovement(ctx, changes, site, "en")).toThrow(
+    NativeWriteError,
+  );
+  expect(changes.size).toBe(0);
 });

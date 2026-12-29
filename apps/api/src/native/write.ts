@@ -9,6 +9,8 @@ import {
   type NativeInput,
 } from "./write-content";
 import { fields } from "./write-fields";
+import { readDocument, documentDigest } from "./owner-document";
+import { pagePath, validateRewrittenBody } from "./owner-markdown";
 import { writeMarkdown } from "./write-markdown";
 import { prepareStore, storeSlugs } from "./write-store";
 
@@ -149,6 +151,28 @@ export function writeNative(input: NativeInput): Map<string, string> {
   if (!page && !["markdown", "mdx", "structured"].includes(kind))
     return new Map();
   const { scoped, slug, verified } = verifiedInput(input);
+  if (input.article.improvement?.focused) {
+    const { article, native, files } = scoped;
+    const path = pagePath(native, slug, [...files.keys()]);
+    const source = files.get(path);
+    if (!source || !article.target)
+      throw new NativeWriteError("The approved destination is missing.");
+    const file = readDocument(native, path, article.target, slug, source);
+    const prefix = "# " + file.current.title + "\n\n";
+    if (
+      documentDigest(file.current) !== article.improvement?.originalDigest ||
+      !article.draft?.markdown.startsWith(prefix)
+    )
+      throw new NativeWriteError(
+        "The source page changed. Review the current section before publishing.",
+      );
+    const edit = {
+      ...file.current,
+      body: article.draft.markdown.slice(prefix.length),
+    };
+    validateRewrittenBody(file.current.body, edit);
+    return verified(new Map([[path, file.render(edit)]]));
+  }
   try {
     if (page) return verified(updateNativePage(scoped));
     if (!store) return verified(writeMarkdown(scoped, slug));

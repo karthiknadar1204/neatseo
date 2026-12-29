@@ -143,7 +143,12 @@ async function prepare(
   if (matchesBlockedTopic(question, blocked))
     throw new WorkspaceError(409, "TOPIC_BLOCKED");
   const at = new Date();
-  const routes = await taskRoutes(tx, scope, ["extractor", "judge", "writer"]);
+  const routes = await taskRoutes(tx, scope, [
+    "extractor",
+    "judge",
+    "writer",
+    "planner",
+  ]);
   const market = defaultMarket(sample.market, sample.language);
   const context = await selectContext(
     tx,
@@ -334,8 +339,20 @@ export async function currentCitationFacts(
   versions: string[],
 ) {
   if (!versions.length) return true;
-  const routes = await taskRoutes(tx, scope, ["extractor", "judge", "writer"]);
+  const routes = await taskRoutes(tx, scope, [
+    "extractor",
+    "judge",
+    "writer",
+    "planner",
+  ]);
   const facts = await permittedContext(tx, scope, new Date(), routes);
+  return includesCitationFacts(facts, versions);
+}
+
+export function includesCitationFacts(
+  facts: PublicContextFact[],
+  versions: string[],
+) {
   const allowed = new Set(facts.map(version));
   return versions.every((v) => allowed.has(v));
 }

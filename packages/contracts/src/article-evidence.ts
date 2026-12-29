@@ -87,7 +87,7 @@ export type EvidenceSheet = {
   relatedSearches: string[];
   coverage: { topic: string; sources: number }[];
   medianWords: number;
-  grounding: "serp";
+  grounding: "serp" | "inventory";
   site: EvidenceSite;
   unread: EvidenceUnread[];
   retrievedAt: string;

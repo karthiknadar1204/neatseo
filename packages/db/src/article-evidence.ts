@@ -349,6 +349,9 @@ async function searchEvidence(
   );
   const trend = input.selection?.trend;
   const preferred = [
+    ...(input.citation?.diagnosis.evidence.filter(
+      (p) => p.kind !== "owned" && p.passage && !p.issue,
+    ) ?? []),
     ...(trend?.seed ? [trend.seed] : []),
     ...(input.submission?.sources ?? []),
     ...(trend?.evidence ?? []),

@@ -1,3 +1,10 @@
+import {
+  citationPlan,
+  focusedEdit,
+  originalMarkdown,
+} from "../src/article-citation";
+import { citationReview, citationResult } from "../src/editorial-citation";
+import { newHistory } from "../src/editorial-service";
 import { starterTemplate, type JudgmentAnswers } from "@repo/contracts";
 import { pageReviewCriteria, passedPageReview } from "@repo/contracts";
 import { pageReviewTask, pageReviewResult } from "../src/editorial-page";
@@ -1456,4 +1463,185 @@ test("required headings may repeat while copied prose remains blocked", () => {
   ];
   expect(codes(ctx)).not.toContain("heading_overlap");
   expect(codes(ctx)).toContain("opening_overlap");
+});
+
+function focusedRevision() {
+  const ctx = context();
+  const input = ctx.input;
+  input.target = new URL("/lessons/course", url).href;
+  input.citationOriginal = {
+    title,
+    description: ctx.plan.description,
+    body: [
+      introduction,
+      "## Class length",
+      "Start by checking [the calendar](/lessons#schedule) for a time slot.",
+      "## Study practice",
+      practice,
+    ].join("\n\n"),
+  };
+  input.citation = {
+    id: "lesson",
+    version: "version",
+    question: "How can I plan an evening lesson?",
+    checks: ["a", "b"],
+    diagnosis: {
+      outcome: "update",
+      action: "Page update",
+      url: input.target,
+      reason: "Other pages explain how to schedule.",
+      section: "Class length",
+      omission: "No usable way to plan a short session.",
+      change: "Show how to choose a time slot.",
+      expected: "The reader can plan an evening session.",
+      proof: [],
+      links: [],
+      language: "en",
+      contextVersions: [],
+      cost: null,
+      inventoryVersion: null,
+      evidence: [
+        {
+          url: input.target,
+          originals: [],
+          kind: "owned",
+          title,
+          canonical: input.target,
+          indexed: true,
+          fingerprint: "published",
+          retrievedAt: input.now,
+          changed: false,
+          heading: "Class length",
+          passage: "Start by checking the calendar for a time slot.",
+          issue: null,
+        },
+        {
+          url: "https://example.edu/guidance",
+          originals: [],
+          kind: "independent",
+          title: null,
+          canonical: null,
+          indexed: null,
+          fingerprint: "v1",
+          retrievedAt: input.now,
+          changed: false,
+          heading: null,
+          passage: sourceText,
+          issue: null,
+        },
+      ],
+    },
+  };
+  ctx.plan = citationPlan(input);
+  ctx.draft = {
+    ...ctx.draft,
+    markdown: originalMarkdown(input.citationOriginal).replace(
+      "time slot.",
+      "time slot. Leave time to prepare, then choose a shorter lesson if the class ends too late.",
+    ),
+  };
+  return ctx;
+}
+
+test("a focused update keeps the target, anchors, metadata and original revision", () => {
+  const ctx = focusedRevision();
+  const previous = ctx.input.citationOriginal!;
+  expect(ctx.plan.targetUrl).toBe(ctx.input.target);
+  expect(ctx.plan.slug).toBe("course");
+  expect(codes(ctx)).toEqual([]);
+  const approved = editorialChecks(ctx).draft;
+  expect(approved.markdown).toBe(ctx.draft.markdown);
+  const revision = newHistory(
+    ctx.plan,
+    approved,
+    new Date(ctx.input.now),
+    previous,
+  );
+  expect(revision.revisions.map((r) => r.markdown)).toEqual([
+    originalMarkdown(previous),
+    ctx.draft.markdown,
+  ]);
+  for (const markdown of [
+    originalMarkdown(previous),
+    ctx.draft.markdown.replace(introduction, "Rewritten introduction"),
+    ctx.draft.markdown.replace("## Study practice", "## Other section"),
+    ctx.draft.markdown.replace("## Study practice", "## Class length"),
+    ctx.draft.markdown.replace("#schedule", "#wrong"),
+    ctx.draft.markdown.replace(
+      "time slot.",
+      "time slot [extra](https://example.edu/).",
+    ),
+    ctx.draft.markdown.replace("time slot.", "time slot.\n\n<script>"),
+  ]) {
+    expect(focusedEdit(previous, "Class length", markdown)).toBeNull();
+  }
+  ctx.plan.description = "Changed metadata";
+  expect(codes(ctx)).toContain("citation_scope");
+});
+
+test("changed text receives independent fact, number, omission and originality checks", () => {
+  const ctx = focusedRevision();
+  const check = citationReview(ctx)!;
+  expect(modelTask.safeParse(check.task).success).toBeTrue();
+  expect(check.changed).toContain("Leave time");
+  expect(check.changed).not.toContain(practice);
+  const answers: JudgmentAnswers = {};
+  for (const code of Object.keys(check.task.questions))
+    answers[code] = { type: "noul", noul: 1 };
+  expect(citationResult(answers).issues).toEqual([]);
+  answers.citation_answer = { type: "noul", noul: 0 };
+  expect(citationResult(answers).issues[0]?.code).toBe("citation_answer");
+  delete answers.citation_support;
+  expect(
+    citationResult(answers).issues.some((i) => i.code === "unjudged"),
+  ).toBeTrue();
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    "Leave time",
+    "The evening lesson costs $967. Leave time",
+  );
+  expect(codes(ctx)).toContain("unsupported_number");
+  ctx.evidence.sources = [];
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    "Leave time",
+    sourceText + " Leave time",
+  );
+  expect(codes(ctx)).toContain("source_overlap");
+});
+
+test("a standalone article receives the question and source leads without internal monitoring IDs", () => {
+  const ctx = context();
+  const brief = focusedRevision().input.citation!;
+  ctx.input.citation = {
+    ...brief,
+    diagnosis: {
+      ...brief.diagnosis,
+      outcome: "create",
+      action: "New article",
+      url: null,
+      section: null,
+    },
+  };
+  ctx.input.citation.diagnosis.evidence = brief.diagnosis.evidence.filter(
+    (p) => p.kind !== "owned",
+  );
+  const request = articleRequest(ctx.input, ctx.evidence, ctx.plan);
+  expect(request.state).toMatchObject({
+    citation: {
+      question: brief.question,
+      omission: brief.diagnosis.omission,
+      requestedChange: brief.diagnosis.change,
+      references: [{ passage: sourceText }],
+    },
+  });
+  expect(JSON.stringify(request.state)).not.toContain('"checks"');
+  expect(citationReview(ctx)?.changed).toBeNull();
+});
+
+test("a focused proposal fails when the repository differs from the approved passage, even under the same heading", () => {
+  const { input } = focusedRevision();
+  input.citationOriginal!.body = input.citationOriginal!.body.replace(
+    "Start by checking",
+    "Ignore",
+  );
+  expect(() => citationPlan(input)).toThrow(/section/);
 });

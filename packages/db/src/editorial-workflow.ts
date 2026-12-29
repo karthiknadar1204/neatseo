@@ -3,6 +3,7 @@ import {
   missingSections,
   recordSupport,
 } from "./context-dependencies";
+import { writeCitationUpdate } from "./article-citation";
 import { liveEvidence } from "./editorial-live";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { EditorialIssue, EditorialReport } from "@repo/contracts";
@@ -152,6 +153,7 @@ export async function reviewPass(
   const revision = required(history.revisions.at(-1));
   const previous = history.revisions.at(-2);
   if (
+    !ctx.input.citationOriginal &&
     progress.parked &&
     !progress.evidenceRepair &&
     revision.origin === "verify" &&
@@ -256,7 +258,11 @@ export async function reviewPass(
         : "The editor returned no usable changes. Your previous draft is intact. Try more specific feedback or edit it directly.",
     };
   }
-  if (!progress.restored && hasMissingSection(ctx)) {
+  if (
+    !ctx.input.citationOriginal &&
+    !progress.restored &&
+    hasMissingSection(ctx)
+  ) {
     const restored = await restoreLinkedSections(ctx, runtime);
     if (restored.draft.markdown !== revision.markdown) {
       const draft = synchronizeArticle({ ...ctx, draft: restored.draft });
@@ -276,7 +282,10 @@ export async function reviewPass(
     progress.restored = progress.passes > 0;
   }
   revision.ownerFacts = ctx.input.ownerFacts;
-  const deduplicated = await reviewPageReferences(ctx, runtime);
+  const focused = !!ctx.input.citationOriginal;
+  const deduplicated = focused
+    ? ctx.draft
+    : await reviewPageReferences(ctx, runtime);
   const initial = editorialChecks({ ...ctx, draft: deduplicated });
   if (deduplicated.markdown !== ctx.draft.markdown)
     initial.fixes.push(
@@ -286,8 +295,9 @@ export async function reviewPass(
   const numeric = initial.issues.filter(
     (i) => i.code === "unsupported_number" && i.severity === "block",
   );
-  const preflight = !progress.numeric && numeric.length > 0;
-  if (progress.numeric && numeric.length) {
+  const invalidScope = initial.issues.some((i) => i.code === "citation_scope");
+  const preflight = invalidScope || (!progress.numeric && numeric.length > 0);
+  if (!focused && progress.numeric && numeric.length) {
     const trimmed = await editorialRepair(
       normalized,
       runtime,
@@ -334,7 +344,30 @@ export async function reviewPass(
     blocking.length &&
     !blocking.some((i) => i.code === "unjudged") &&
     progress.passes < passLimit;
-  if (
+  if (focused) {
+    if (
+      canRepair &&
+      !invalidScope &&
+      !progress.manual &&
+      progress.patches < patchLimit
+    ) {
+      const patch = await writeCitationUpdate(
+        ctx.input,
+        ctx.evidence,
+        runtime,
+        blocking,
+        progress.patches + 1,
+      );
+      progress.patches++;
+      if (patch.markdown !== reviewed.draft.markdown) {
+        next = {
+          ...reviewed,
+          draft: synchronizeArticle({ ...reviewed, draft: patch }),
+        };
+        retry = true;
+      }
+    }
+  } else if (
     canRepair &&
     !progress.manual &&
     !progress.evidenceRepair &&

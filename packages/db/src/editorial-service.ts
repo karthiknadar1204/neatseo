@@ -64,10 +64,30 @@ export function newHistory(
   plan: ArticlePlan,
   draft: ArticleDraft,
   now: Date,
+  original?: import("./owner-rewrite").EditText,
 ): EditorialHistory {
   return {
     state: "checking",
-    revisions: [snapshot(plan, draft, "writer", 1, now)],
+    revisions: original
+      ? [
+          snapshot(
+            {
+              ...plan,
+              title: original.title,
+              description: original.description,
+            },
+            {
+              ...draft,
+              markdown: "# " + original.title + "\n\n" + original.body,
+              citations: [],
+            },
+            "writer",
+            1,
+            now,
+          ),
+          snapshot(plan, draft, "repair", 2, now),
+        ]
+      : [snapshot(plan, draft, "writer", 1, now)],
     decisions: [],
   };
 }
@@ -150,6 +170,11 @@ export async function changeEditorial(
     .where(and(match, eq(runs.id, command.id)))
     .for("update");
   const run = required(found);
+  if (
+    run.input.improvement?.linkOnly &&
+    !["approve", "discard"].includes(command.action)
+  )
+    changed();
   const recovering = run.recoverable && command.action === "verify";
   if (
     run.updatedAt.toISOString() !== command.updatedAt ||

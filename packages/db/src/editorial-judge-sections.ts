@@ -40,7 +40,7 @@ export function uniqueTables(markdown: string, fixes: string[]) {
     .join("\n");
 }
 
-function outsideFences(markdown: string) {
+export function outsideFences(markdown: string) {
   const { lines } = proseLines(markdown);
   return markdown
     .split("\n")

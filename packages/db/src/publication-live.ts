@@ -1,5 +1,11 @@
 import { and, eq, sql } from "drizzle-orm";
-import { type CurrentUser, type LivePublication } from "@repo/contracts";
+import {
+  type CurrentUser,
+  type LivePublication,
+  type CitationRelease,
+} from "@repo/contracts";
+import { freezeCitationBaseline } from "./citation-results";
+import { readReviews, saveReview } from "./citation-store";
 import { articleRuns as runs, type ArticleRun } from "./article-schema";
 import { articleSearchTerm } from "./keyword-rules";
 import { inventories } from "./inventory-schema";
@@ -180,6 +186,50 @@ async function publicationNotice(
   }
 }
 
+export async function recordCitationRelease(
+  tx: Tx,
+  scope: ProviderScope,
+  site: string,
+  ideaId: string,
+  articleId: string,
+  release: CitationRelease & { commit: string | null },
+) {
+  const reviews = await readReviews(tx, scope, site);
+  for (const row of reviews) {
+    if (row.ideaId !== ideaId || (row.articleId && row.articleId !== articleId))
+      continue;
+    if (release.rolledBack) {
+      if (!row.release || row.release.rolledBack) continue;
+      await saveReview(tx, scope, {
+        ...row,
+        status: "rolled-back",
+        release: {
+          ...row.release,
+          rolledBack: true,
+          rollback: { at: release.at, commit: release.commit },
+        },
+      });
+      continue;
+    }
+    if (row.release || row.stage !== "approved") continue;
+    const baseline = await freezeCitationBaseline(
+      tx,
+      scope,
+      row.baseline,
+      release,
+    );
+    await saveReview(tx, scope, {
+      ...row,
+      articleId,
+      stage: "published",
+      status: "published",
+      baseline,
+      release,
+      url: release.url,
+    });
+  }
+}
+
 export async function recordLive(
   tx: Tx,
   scope: ProviderScope,
@@ -205,6 +255,21 @@ export async function recordLive(
     live.status = "rolled-back";
     live.nextCheck = null;
     log(live, now.toISOString(), "Rollback merged in GitHub.");
+    if (run.input.citation && previous?.verifiedAt)
+      await recordCitationRelease(
+        tx,
+        scope,
+        run.input.profile.url,
+        run.ideaId,
+        articleId,
+        {
+          url: live.canonical ?? live.url,
+          at: now.toISOString(),
+          created: run.plan?.mode === "new",
+          rolledBack: true,
+          commit: job.view.mergeSha,
+        },
+      );
     const replaced = sql`exists (
       select 1 from ${contentIdeas} as active
       where active.workspace_id=${scope.workspaceId} and active.project_id=${scope.projectId}
@@ -283,6 +348,37 @@ export async function recordLive(
       );
   }
   if (firstCheck) {
+    if (
+      run.input.citation &&
+      job.view.status === "merged" &&
+      job.view.mergeSha &&
+      live.canonical &&
+      live.verifiedAt
+    ) {
+      const changedUrls = new Set<string>();
+      if (!run.input.improvement?.linkOnly) changedUrls.add(live.canonical);
+      for (const link of run.input.improvement?.links ?? [])
+        changedUrls.add(link.from);
+      for (const link of run.context.native?.view.incoming ?? [])
+        changedUrls.add(new URL(link.path, live.canonical).href);
+      await recordCitationRelease(
+        tx,
+        scope,
+        run.input.profile.url,
+        run.ideaId,
+        articleId,
+        {
+          url: live.canonical,
+          at: live.verifiedAt,
+          created: run.plan?.mode === "new",
+          rolledBack: false,
+          commit: job.view.mergeSha,
+          revision: job.view.revision,
+          previousCommit: job.view.baseSha,
+          changedUrls: [...changedUrls],
+        },
+      );
+    }
     log(
       live,
       now.toISOString(),

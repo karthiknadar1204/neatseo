@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import { load } from "cheerio";
 import { marked } from "marked";
 import { nativeDestination, WorkspaceError } from "@repo/db";
@@ -133,10 +134,12 @@ export function coordinateImprovement(
     throw new NativeWriteError(
       "The approved original article must keep its existing URL.",
     );
+  const { linkOnly } = article.improvement;
   const links = incomingLinks(site, preview.url, article.improvement);
   const edits = new Map<string, string>();
   try {
     nativeDestination(site, native, plan, plan.slug);
+    if (linkOnly) originalText(scoped, preview.url, plan.slug);
     for (const incoming of links) {
       const slug = posix
         .basename(publicPath(incoming.path)!)
@@ -144,6 +147,7 @@ export function coordinateImprovement(
       const from = new URL(incoming.path, site).href;
       const link = {
         ...incoming,
+        exact: linkOnly,
         from,
         to: preview.url,
         title: plan.title,
@@ -160,9 +164,18 @@ export function coordinateImprovement(
         throw new NativeWriteError(
           "The source pages are no longer identical. Recheck the overlap before consolidation.",
         );
+      if (
+        linkOnly &&
+        originalText(scoped, from, slug).split(incoming.anchor).length !== 2
+      )
+        throw new NativeWriteError(
+          "The approved anchor must occur exactly once in the source article.",
+        );
       const original = scoped.files.get(path);
       if (!original) throw uncertain();
-      const before = edits.get(path) ?? proposed.get(path) ?? original;
+      const before = linkOnly
+        ? original
+        : (edits.get(path) ?? proposed.get(path) ?? original);
       const next = store
         ? editStoredArticle(store, before, slug, (row) => stored(row, link))
         : kind === "pages"
@@ -183,6 +196,13 @@ export function coordinateImprovement(
       throw uncertain();
     throw error;
   }
+  if (
+    linkOnly &&
+    (edits.size !== 1 || (proposed.size && !isDeepStrictEqual(proposed, edits)))
+  )
+    throw new NativeWriteError(
+      "Only the approved link may change. Refresh the proposal if the source page has changed.",
+    );
   for (const [path, change] of edits) proposed.set(path, change);
   return links;
 }

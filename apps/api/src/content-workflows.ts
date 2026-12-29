@@ -1,4 +1,6 @@
 import { wakeWriter } from "./setup-github-client";
+import { ownerCommand } from "./owner-pages";
+import { documentDigest } from "./native/owner-document";
 import { renderEvidence } from "./site-preview";
 import { verifyPublication } from "./publication/verify";
 import { advancePublication } from "./publication";
@@ -14,6 +16,9 @@ import {
   runNativeJob,
   runArticleJob,
   dueContentProjects,
+  setupService,
+  NativeFailure,
+  revalidateCitation,
   runContentJob,
   googleService,
   type ContentSource,
@@ -21,7 +26,10 @@ import {
 } from "@repo/db";
 import { confirmZeroImpressions } from "@repo/google";
 import type { Inngest } from "inngest";
-import { readEvidencePage } from "worker/article-evidence-fetch";
+import {
+  readCitationPage,
+  readEvidencePage,
+} from "worker/article-evidence-fetch";
 import * as provider from "worker/keywords";
 import { setupGithub } from "./setup-github";
 import { googleAccess } from "./setup-google";
@@ -35,6 +43,30 @@ export function contentSource(
   const google = readGoogleConfig(env);
   return {
     check: github.check,
+    revalidate: (actor, scope, diagnosis) =>
+      revalidateCitation(database, actor, scope, diagnosis, (url, language) =>
+        readCitationPage(url, language, renderEvidence),
+      ),
+    async original(actor, scope, url) {
+      const row = await ownerCommand(
+        setupService(database, actor, scope),
+        { ...scope, ownerId: actor.id },
+        undefined,
+        { action: "read", url },
+        env,
+      );
+      if (
+        !("body" in row) ||
+        row.rewriting ||
+        !["available", "tracked"].includes(row.status)
+      )
+        return null;
+      const { title, description, body } = row;
+      return {
+        text: { title, description, body },
+        digest: documentDigest(row),
+      };
+    },
     async confirm(actor, scope, { link, articles }) {
       const store = googleService(
         database,
@@ -92,18 +124,45 @@ export function contentWorkflows(
       if (!vault) return;
       const projectId = resourceId.parse(event.data.projectId);
       const more = await step.run("reconcile", () =>
-        runPublicationJob(database, vault, projectId, (input) =>
-          input.action === "verify-live"
-            ? verifyPublication(input, database, vault, env)
-            : advancePublication(
-                {
-                  ...input,
-                  repair: (sha, problems, changed) =>
-                    repairPublication(input, sha, problems, changed, env),
-                },
-                env,
-              ),
-        ),
+        runPublicationJob(database, vault, projectId, async (input) => {
+          if (input.action === "verify-live")
+            return verifyPublication(input, database, vault, env);
+          let checked = false;
+          let landing: unknown;
+          const guard = async () => {
+            const { citation, memo } = input;
+            if (citation && (!checked || landing !== memo.landing)) {
+              if (!source.revalidate)
+                throw new NativeFailure(
+                  "Check the cited evidence before changing the repository.",
+                );
+              const problem = await source.revalidate(
+                citation.actor,
+                citation.scope,
+                citation.diagnosis,
+              );
+              if (problem) throw new NativeFailure(problem);
+              checked = true;
+              landing = memo.landing;
+            }
+            await input.guard();
+          };
+          return advancePublication(
+            {
+              ...input,
+              guard,
+              repair: (sha, problems, changed) =>
+                repairPublication(
+                  { ...input, guard },
+                  sha,
+                  problems,
+                  changed,
+                  env,
+                ),
+            },
+            env,
+          );
+        }),
       );
       if (more)
         await step.sendEvent(

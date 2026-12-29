@@ -35,6 +35,7 @@ import {
 import { approved, queueNative, sourceFor } from "./native-plan";
 import { consent, scheduledMerge } from "./publication-policy";
 import { writerQueue } from "./article-task";
+import { linkRevision } from "./citation-link";
 import { newHistory } from "./editorial-service";
 import { reviewPass, reviewContext } from "./editorial-workflow";
 import { preferences, queueNotice } from "./notification-planner";
@@ -353,6 +354,11 @@ export async function runArticleJob(
     await access("spend.read", (tx) =>
       authorizeArticle(tx, scope, run, vault, actorId),
     );
+    if (
+      run.input.citation?.diagnosis.outcome === "link" ||
+      run.input.improvement?.linkOnly
+    )
+      return await finish(run, linkRevision(run.input, new Date()), null);
     const runtime = articleProvider(
       database,
       actor,
@@ -407,14 +413,19 @@ export async function runArticleJob(
           context: {
             ...run.context,
             verification: {
-              start: 1,
+              start: input.citationOriginal ? 2 : 1,
               manual: false,
               passes: 0,
               patches: 0,
               numeric: false,
             },
           },
-          editorial: newHistory(plan, draft, new Date()),
+          editorial: newHistory(
+            plan,
+            draft,
+            new Date(),
+            input.citationOriginal,
+          ),
         }),
       );
     }

@@ -1,3 +1,5 @@
+import { analysisVersions } from "./analysis-schema";
+import { citationDependencies } from "./citation-evidence";
 import { passedTemplateReview } from "./editorial-template";
 import { invalidSupport, proofChanged } from "./context-dependencies";
 import { randomUUID, createHash } from "node:crypto";
@@ -28,10 +30,41 @@ type Site = {
   setup?: WebsiteSetup | null;
   content?: {
     site?: string;
+    pause?: { reason: string } | null;
     improvements?: boolean;
     writer?: { internalLinks: boolean };
   } | null;
 };
+export async function staleCitation(
+  tx: Tx,
+  scope: ProviderScope,
+  site: Site,
+  idea: string,
+  brief: ArticleRun["input"]["citation"] | null,
+) {
+  if (!brief) return null;
+  if (site.content?.pause) return site.content.pause.reason;
+  if (brief.diagnosis.outcome === "link" && !canAddLinks(site))
+    return "Permission to change internal links is off.";
+  const review = analysisVersions.citationReview;
+  const [accepted] = await tx
+    .select({ id: analysisVersions.id })
+    .from(analysisVersions)
+    .where(
+      and(
+        matches(scope, analysisVersions),
+        eq(analysisVersions.status, "ready"),
+        sql`${review}->>'site'=${site.url} and ${review}->>'id'=${brief.id} and ${review}->>'version'=${brief.version}
+      and ${review}->>'stage'='approved' and ${review}->>'ideaId'=${idea}
+      and ${review}->'checks'=${JSON.stringify(brief.checks)}::jsonb and ${review}->'diagnosis'=${JSON.stringify(brief.diagnosis)}::jsonb`,
+      ),
+    )
+    .limit(1);
+  if (!accepted)
+    return "The approved citation proposal changed. Review its evidence and destination again.";
+  return citationDependencies(tx, scope, brief.diagnosis);
+}
+
 export const disabledEditReason =
   "Automatic edits to existing pages are turned off. Enable improvements before continuing this update.";
 export async function disabledImprovement(
@@ -428,6 +461,7 @@ export async function requestNative(
     run.requesterId !== actor ||
     site.url !== run.input.profile.url ||
     run.updatedAt.toISOString() !== command.updatedAt ||
+    (await staleCitation(tx, scope, site, run.ideaId, run.input.citation)) ||
     (await disabledImprovement(
       tx,
       scope,
@@ -506,6 +540,7 @@ export async function recoverNative(
   for (const run of waiting) {
     if (
       site.url !== run.input.profile.url ||
+      (await staleCitation(tx, scope, site, run.ideaId, run.input.citation)) ||
       (await disabledImprovement(
         tx,
         scope,

@@ -19,6 +19,7 @@ import {
   type NativeJob,
   canAddLinks,
   disabledImprovement,
+  staleCitation,
   reviewChanged,
 } from "./native-plan";
 import { consent, reserveMerge, sourceIdentity } from "./publication-policy";
@@ -315,6 +316,15 @@ export async function requestPublication(
   const source = sourceFor(site, actorId);
   if (command.action !== "stop-auto-merge" && !source?.repo.canPublish)
     throw new WorkspaceError(409, "NATIVE_REPOSITORY");
+  if (
+    !old?.rollbackOf &&
+    (automatic ||
+      ["publish", "retry-pr", "merge-pr"].includes(command.action)) &&
+    (await staleCitation(tx, scope, site, run.ideaId, run.input.citation))
+  ) {
+    if (automatic) return null;
+    changed();
+  }
   const { publicationActions } = publicationState(
     site,
     actorId,

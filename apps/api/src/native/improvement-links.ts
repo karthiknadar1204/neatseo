@@ -22,6 +22,10 @@ export function incomingLinks(
   const consolidate = improvement.kind === "consolidate";
   if (
     improvement.blocked ||
+    (improvement.linkOnly &&
+      (improvement.kind !== "link" ||
+        improvement.links.length !== 1 ||
+        !improvement.links[0]?.anchor.trim())) ||
     !sameAddress(site, improvement.url, target) ||
     target.search ||
     !publicPath(target.pathname) ||
@@ -57,13 +61,14 @@ export function incomingLinks(
 }
 
 export type Placement = IncomingLink & {
+  exact?: boolean;
   from: string;
   to: string;
   title: string;
   language: string;
 };
 
-function textRange(text: string, anchor: string) {
+function textRange(text: string, { anchor, exact }: Placement) {
   const words = anchor
     .split(/\s+/)
     .map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"));
@@ -71,7 +76,7 @@ function textRange(text: string, anchor: string) {
     "(?<![\\p{L}\\p{N}./@_-])" +
       words.join("\\s+") +
       "(?![\\p{L}\\p{N}_-]|\\.\\p{L})",
-    "iu",
+    exact ? "u" : "iu",
   ).exec(text);
   if (
     !match ||
@@ -166,7 +171,7 @@ export function linkMarkdown(body: string, edit: Placement) {
           ((part.type === "strong" || part.type === "em") &&
             part.tokens?.every((t) => t.type === "text"))) &&
         !/[[\]<>]/.test(part.raw) &&
-        textRange(part.raw, edit.anchor);
+        textRange(part.raw, edit);
       if (found) {
         const pos = offset + found.offset;
         const result =
@@ -232,7 +237,7 @@ export function linkHtml(html: string, edit: Placement) {
         if (node.type !== "text" || !loc || loc.startOffset >= before) continue;
         const found = textRange(
           html.slice(loc.startOffset, loc.endOffset),
-          edit.anchor,
+          edit,
         );
         if (!found) continue;
         const pos = loc.startOffset + found.offset;

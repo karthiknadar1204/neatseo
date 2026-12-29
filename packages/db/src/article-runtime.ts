@@ -21,6 +21,8 @@ import type {
 import type { Market } from "./keyword-rules";
 
 export type ArticleInput = {
+  citation?: import("@repo/contracts").CitationBrief;
+  citationOriginal?: import("./owner-rewrite").EditText;
   priority?: BusinessPriority | null;
   format?: PageFormat;
   template?: PinnedTemplate;

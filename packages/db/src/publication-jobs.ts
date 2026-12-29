@@ -22,6 +22,7 @@ import {
   canAddLinks,
   disabledEditReason,
   disabledImprovement,
+  staleCitation,
   reviewChanged,
 } from "./native-plan";
 import {
@@ -48,6 +49,11 @@ import { sealSecret, openSecret } from "./vault";
 import { note } from "./content-service";
 
 export type PublicationBuild = {
+  citation?: {
+    actor: CurrentUser;
+    scope: ProviderScope;
+    diagnosis: import("@repo/contracts").CitationDiagnosis;
+  };
   view: Publication;
   verification?: {
     absent?: boolean;
@@ -270,6 +276,9 @@ export async function acquirePublication(
         requester: runs.requesterId,
         status: runs.status,
         ideaId: runs.ideaId,
+        citation: sql<
+          import("@repo/contracts").CitationBrief | null
+        >`${runs.input}->'citation'`,
         improvement: sql<boolean>`${runs.input}->>'improvement' is not null`,
         initial: sql<string[]>`${runs.input}->'ownerFacts'`,
         plan: runs.plan,
@@ -313,6 +322,16 @@ export async function acquirePublication(
       action !== "verify-live" &&
       action !== "close-pr"
     ) {
+      if (row.citation && site.content?.pause)
+        throw new CycleHold(site.content.pause.reason, null);
+      const hold = await staleCitation(
+        tx,
+        scope,
+        site,
+        row.ideaId,
+        row.citation,
+      );
+      if (hold) throw new NativeFailure(hold);
       if (
         await disabledImprovement(tx, scope, site, row.ideaId, row.improvement)
       )
@@ -355,6 +374,7 @@ export async function acquirePublication(
       throw invalid();
     return {
       ...source,
+      citation: !recovery && action !== "close-pr" ? row.citation : null,
       policy,
       grant,
       paused,
@@ -483,6 +503,9 @@ export async function acquirePublication(
       },
     );
     const build: PublicationBuild = {
+      ...(source.citation && {
+        citation: { actor, scope, diagnosis: source.citation.diagnosis },
+      }),
       view,
       action,
       automatic:

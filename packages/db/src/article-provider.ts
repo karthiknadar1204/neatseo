@@ -50,6 +50,7 @@ import { spendingAccess } from "./provider-access";
 import { matches, type ProviderScope } from "./provider-targets";
 import type { Tx } from "./tenant";
 import { articleSearchTerm, day } from "./keyword-rules";
+import { currentCitationFacts } from "./citation-evidence";
 
 export class ArticlePaused extends Error {}
 export class AutomationPaused extends ArticlePaused {}
@@ -74,6 +75,17 @@ export async function authorizeArticle(
 ) {
   const { site, current, market, stored } = await researchSite(tx, scope);
   const { input, context } = run;
+  if (
+    input.citation &&
+    !(await currentCitationFacts(
+      tx,
+      scope,
+      input.citation.diagnosis.contextVersions,
+    ))
+  )
+    throw new ArticlePaused(
+      "Evidence for this change has expired or been withdrawn. Review the proposal again.",
+    );
   if (
     site &&
     (await disabledImprovement(

@@ -10,6 +10,7 @@ import {
   visualContext,
 } from "./article-writer-art";
 import { articleRequest, formatArticle } from "./article-writer-text";
+import { citationPlan, writeCitationUpdate } from "./article-citation";
 import { submittedBody } from "./article-writer-intake";
 import {
   outlineSupport,
@@ -22,6 +23,7 @@ export async function planArticle(
   sheet: EvidenceSheet,
   runtime: ArticleRuntime,
 ) {
+  if (input.citationOriginal) return citationPlan(input);
   if (input.submission) submittedBody(input.submission, sheet);
   return reviewPlan(input, sheet, runtime);
 }
@@ -39,6 +41,8 @@ export async function writeArticle(
     throw new ArticlePark(
       "Replan this article for the selected destination before writing.",
     );
+  if (input.citationOriginal)
+    return writeCitationUpdate(input, sheet, runtime, [], 0);
   const { issues, unsupported } = outlineSupport(plan, sheet);
   if (unsupported) throw new ArticlePark(issues.join(" "));
   const shared = visualContext(input, plan, runtime.settings);

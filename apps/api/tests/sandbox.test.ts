@@ -663,6 +663,38 @@ test("native article verification follows real links, expands answers and reject
       }
       expect(repaired.slice(0, 4).every((shot) => !shot.body)).toBe(true);
       expect(repaired[5]!.warnings?.join(" ")).toContain("Hosted links");
+
+      const path = "/classes";
+      const anchor = "class guide";
+      const expected = {
+        ...request,
+        routes: [...request.routes, path],
+        article: {
+          ...article,
+          linkOnly: true,
+          markdown: "Read our [class guide](/posts/first).",
+          incoming: [{ path, anchor, consolidate: false }],
+        },
+      };
+      const change = (label: string) =>
+        writeFile(
+          join(input.directory, "classes/index.html"),
+          '<main><article><h1>Classes</h1><p>Read our <a href="/posts/first">' +
+            label +
+            "</a>.</p></article></main>",
+        );
+      await change(anchor);
+      const linked = await previewSite(expected);
+      expect(linked).toHaveLength(8);
+      for (const shot of linked) expect(shot.issues).toEqual([]);
+      for (const shot of linked.slice(6))
+        expect(shot.checks).toContain("Incoming link");
+      for (const shot of linked.slice(4, 6))
+        expect(shot.checks).toContain("Link target");
+      await change("other guide");
+      const absent = await previewSite(expected);
+      for (const shot of absent.slice(6))
+        expect(shot.issues?.join(" ")).toContain("working article link");
     },
   );
 }, 120000);

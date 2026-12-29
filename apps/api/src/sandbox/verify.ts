@@ -4,6 +4,7 @@ import type { Observation } from "./browser-audit";
 import type { PreviewCapture } from "./render";
 
 export type ArticleExpectation = {
+  linkOnly?: boolean;
   route: string;
   listing: string;
   home: string;
@@ -376,14 +377,22 @@ export function verify(
       );
     const schema = structured(post.structured, expected);
     test("Structured data", schema === null, schema ?? "");
-    const unrendered = missingPassage(expected, post);
-    test("Article content", unrendered === null, unrendered ?? "");
-    const absent = missingLinks(expected.markdown, expected.url, post.urls);
-    test(
-      "Citations and links",
-      !absent,
-      "Restore " + absent + " missing approved links or citations.",
-    );
+    if (expected.linkOnly) {
+      test(
+        "Link target",
+        expected.incoming?.length === 1 && !!plain(post.text),
+        "The unchanged destination must still contain article text.",
+      );
+    } else {
+      const unrendered = missingPassage(expected, post);
+      test("Article content", unrendered === null, unrendered ?? "");
+      const absent = missingLinks(expected.markdown, expected.url, post.urls);
+      test(
+        "Citations and links",
+        !absent,
+        "Restore " + absent + " missing approved links or citations.",
+      );
+    }
     test(
       "Section links",
       !post.broken,

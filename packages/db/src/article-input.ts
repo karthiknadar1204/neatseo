@@ -20,6 +20,7 @@ import { executionPlan } from "./automation";
 import { sourceFor } from "./native-plan";
 import { bindScheduledMerge } from "./publication-policy";
 import { selectWriting, pageConstraints, profileVoice } from "./article-style";
+import { includesCitationFacts } from "./citation-evidence";
 import { resolvePageTemplate } from "./page-templates";
 import { pageKey } from "./article-evidence-sources";
 import { urlSegment } from "./article-writer-plan";
@@ -160,6 +161,43 @@ export async function enqueueArticle(
     throw new WorkspaceError(409, "CONTENT_NOT_READY");
   const pages = current.snapshot.pages;
   const improvement = idea.verification?.improvement;
+  const citation = idea.verification?.citation;
+  const diagnosis = citation?.diagnosis;
+  const originalCopy =
+    diagnosis?.outcome === "update"
+      ? idea.verification?.citationOriginal
+      : undefined;
+  if (
+    improvement?.focused &&
+    (!originalCopy?.body.trim() || !improvement.originalDigest)
+  )
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
+  if (
+    improvement?.linkOnly &&
+    (!diagnosis ||
+      !improvement.links.length ||
+      improvement.links.some((link) =>
+        [link.from, link.to].some(
+          (url) => !pages.some((p) => p.url === url && p.exact),
+        ),
+      ))
+  )
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
+  if (
+    diagnosis &&
+    (submission ||
+      diagnosis.url !== target ||
+      !diagnosis.change ||
+      !diagnosis.omission ||
+      !["update", "create", "link"].includes(diagnosis.outcome) ||
+      (diagnosis.outcome === "create"
+        ? !!target || !!improvement
+        : !target || !improvement) ||
+      (diagnosis.outcome === "update" &&
+        (!diagnosis.section || !improvement?.focused)) ||
+      (diagnosis.outcome === "link" && !improvement?.linkOnly))
+  )
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
   if (
     improvement &&
     (target !== improvement.url ||
@@ -245,18 +283,20 @@ export async function enqueueArticle(
       verified !== format)
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
-  const template = pageConstraints(
-    resolvePageTemplate(
-      site?.setup,
-      format,
-      input.market.language,
-      prefs.disabledBlocks,
-      !!(explicit || verified) && !target,
-    ),
-    original,
-    settings.internalLinks,
-    idea.site,
-  );
+  const template = improvement?.linkOnly
+    ? undefined
+    : pageConstraints(
+        resolvePageTemplate(
+          site?.setup,
+          format,
+          input.market.language,
+          prefs.disabledBlocks,
+          !!(explicit || verified) && !target,
+        ),
+        original,
+        settings.internalLinks,
+        idea.site,
+      );
   const { writing, recent: published } = selectWriting({
     template,
     site: idea.site,
@@ -332,12 +372,25 @@ export async function enqueueArticle(
     tx,
     scope,
     input.market,
-    [idea.keyword, idea.title, idea.cluster, idea.rationale, priority?.text]
+    [
+      idea.keyword,
+      idea.title,
+      idea.cluster,
+      idea.rationale,
+      priority?.text,
+      citation?.question,
+    ]
       .filter(Boolean)
       .join(" "),
     now,
     new Date(state.dates.get(idea.id) ?? now),
   );
+  if (
+    diagnosis &&
+    diagnosis.outcome !== "link" &&
+    !includesCitationFacts(business.facts, diagnosis.contextVersions)
+  )
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
   await tx.insert(runs).values({
     ...scope,
     id,
@@ -355,6 +408,8 @@ export async function enqueueArticle(
     },
     input: {
       ...(improvement && { improvement }),
+      ...(citation && { citation }),
+      ...(originalCopy && { citationOriginal: originalCopy }),
       runId: id,
       keyword: idea.keyword,
       intent: idea.intent ?? "",
@@ -379,7 +434,7 @@ export async function enqueueArticle(
       instructions: prefs.houseRules,
       ...(priority && { priority }),
       format,
-      ...(template && { template }),
+      ...(template && !originalCopy && { template }),
       writing,
       style: voice,
       tone: voice,
@@ -399,7 +454,7 @@ export async function enqueueArticle(
       disabledArchetypes: prefs.disabledTypes,
       latinSlugs: settings.latinSlugs,
       cachedSheet:
-        submission || improvement || idea.verification?.trend
+        submission || improvement || citation || idea.verification?.trend
           ? null
           : (cache?.sheet ?? null),
       ...(submission ? { submission } : {}),

@@ -11,17 +11,15 @@ import {
 import {
   pageSlug,
   pagePath,
-  pageDocument,
   validateRewrittenBody,
   type Text,
 } from "./native/owner-markdown";
 import { reviewEdit, ownerBinding } from "./native/owner-review";
-import { storeDocument } from "./native/owner-store";
+import { readDocument } from "./native/owner-document";
 import { removeStoredArticle } from "./native/write-store";
 import { verifyOwnerPage } from "./publication/live";
 import { openGithub, type Github, type Pull } from "./publication/github";
 import {
-  nativeDocument,
   ownerPaths,
   ownerListing,
   removeSitemapPage,
@@ -289,24 +287,6 @@ async function loadFile(
   };
   if (!page) row.status = "available";
   return { row, file, tree };
-}
-
-function readDocument(
-  native: Source["native"],
-  path: string,
-  url: string,
-  slug: string,
-  source: string,
-) {
-  try {
-    if (native.articles.kind === "structured" && native.articles.store)
-      return storeDocument(native.articles.store, slug, source);
-    return /\.[jt]sx?$/.test(path)
-      ? nativeDocument(path, url, source)
-      : pageDocument(path, slug, source);
-  } catch {
-    throw new WorkspaceError(409, "NATIVE_ROUTE");
-  }
 }
 
 async function readBlob(git: Github, tree: Tree, path: string) {

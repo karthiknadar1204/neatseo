@@ -1,3 +1,5 @@
+import { recordCitationRelease } from "../src/publication-live";
+import { readReviews, reviewFor, saveReview } from "../src/citation-store";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
@@ -434,3 +436,88 @@ test("One-time follow-up approval quotes and enqueues only the original question
   });
   await expect(preview()).rejects.toThrow();
 }, 30000);
+
+test("verified publication records each approved question once and never moves the boundary on recheck or rollback", async () => {
+  const { scope, scoped, date, measured, data, release } = await setup();
+  const site = new URL(targetUrl).origin + "/";
+  const ideaId = randomUUID(),
+    articleId = randomUUID();
+  await measured(
+    [-26, -19, -12, -5].flatMap((offset) =>
+      [0, 1, 2].map((prompt) => ({
+        prompt,
+        date: date(offset),
+        text: "Orbit offers invoicing.",
+        citations: [rival],
+      })),
+    ),
+  );
+  const { pairs } = await data();
+  expect(pairs.length).toBe(3);
+  const deployment = {
+    ...release,
+    commit: "ef10",
+    previousCommit: "100f",
+    revision: 2,
+    changedUrls: [targetUrl],
+  };
+  await scoped(
+    scope.workspaceId,
+    scope.projectId,
+    "write",
+    async (tx) => {
+      for (const [i, pair] of pairs.entries())
+        await saveReview(tx, scope, {
+          ...reviewFor(scope, site, pair),
+          stage: "approved",
+          ideaId: i < 2 ? ideaId : randomUUID(),
+        });
+      const record = (change: typeof deployment) =>
+        recordCitationRelease(tx, scope, site, ideaId, articleId, change);
+      await record({ ...deployment, rolledBack: true });
+      expect(
+        (await readReviews(tx, scope, site)).every((r) => !r.release),
+      ).toBe(true);
+      await record(deployment);
+      await record({ ...deployment, at: date(6), commit: "f008" });
+      const linked = (await readReviews(tx, scope, site)).filter(
+        (r) => r.ideaId === ideaId,
+      );
+      expect(linked.length).toBe(2);
+      for (const row of linked) {
+        expect(row.articleId).toBe(articleId);
+        expect(row.stage).toBe("published");
+        expect(row.release).toEqual(deployment);
+        expect(row.baseline.frozen?.eligible).toBe(4);
+      }
+      await record({
+        ...deployment,
+        rolledBack: true,
+        at: date(12),
+        commit: "c109",
+      });
+      await record({
+        ...deployment,
+        rolledBack: true,
+        at: date(13),
+        commit: "c109",
+      });
+      await record({ ...deployment, at: date(14), commit: "f029" });
+      const saved = await readReviews(tx, scope, site);
+      for (const row of saved) {
+        if (row.ideaId !== ideaId) {
+          expect(row.release).toBeUndefined();
+          continue;
+        }
+        expect(row.release).toEqual({
+          ...deployment,
+          rolledBack: true,
+          rollback: { at: date(12), commit: "c109" },
+        });
+        expect(row.baseline.frozen).toEqual(
+          linked.find((r) => r.id === row.id)?.baseline.frozen,
+        );
+      }
+    },
+  );
+});

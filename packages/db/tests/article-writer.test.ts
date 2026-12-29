@@ -1,3 +1,5 @@
+import { linkRevision } from "../src/citation-link";
+import { approved } from "../src/native-plan";
 import { expect, test } from "bun:test";
 import {
   articleOutline,
@@ -976,4 +978,104 @@ test("covers support accessible metadata and multiline drawing commands without 
       palette,
     ).kind,
   ).toBe("fallback");
+});
+
+test("a citation link creates only a reviewable passage diff, pinned to an available source and an existing destination", () => {
+  const from = url + "blog/levels",
+    to = url + "blog/courses";
+  const anchor = "evening classes",
+    text = "Look at evening classes for options after work.";
+  const links = [{ from, to, anchor }];
+  const pages = [from, to].map((url, i) => ({
+    ...input.pages[0]!,
+    url,
+    canonical: url,
+    purpose: "article" as const,
+    title: i ? "Courses" : "Levels",
+    h1: i ? "Courses" : "Levels",
+    text: i ? "Course guide" : text,
+  }));
+  const suggestion: ArticleInput = {
+    ...input,
+    pages,
+    target: to,
+    improvement: {
+      id: crypto.randomUUID(),
+      linkOnly: true,
+      kind: "link",
+      url: to,
+      title: "Courses",
+      keyword: phrase,
+      reason: "Guide readers to course options.",
+      blocked: null,
+      evidence: [],
+      links,
+      related: [{ url: from, title: "Levels", keyword: "levels" }],
+      fingerprint: crypto.randomUUID(),
+    },
+    citation: {
+      id: crypto.randomUUID(),
+      version: crypto.randomUUID(),
+      question: "When are courses offered?",
+      checks: [],
+      diagnosis: {
+        outcome: "link",
+        action: "Internal link",
+        url: to,
+        reason: "An unlinked related guide.",
+        section: "Options",
+        omission: "No link",
+        change: "Link the related page",
+        expected: "Enable navigation",
+        proof: [],
+        evidence: [],
+        links,
+        language: "en",
+        inventoryVersion: null,
+        contextVersions: [],
+        cost: null,
+      },
+    },
+  };
+  const now = new Date(input.now);
+  const result = linkRevision(suggestion, now);
+  expect(result.evidence.grounding).toBe("inventory");
+  expect(result.evidence.sources.map((s) => s.url)).toEqual([from, to]);
+  expect(result.plan.targetUrl).toBe(to);
+  expect(result.plan.slug).toBe("courses");
+  expect(result.draft.markdown).toBe(
+    text.replace(anchor, "[" + anchor + "](" + to + ")"),
+  );
+  expect(result.editorial.revisions.map((r) => r.markdown)).toEqual([
+    text,
+    result.draft.markdown,
+  ]);
+  expect(approved({ ...result, input: suggestion })).toBeNull();
+  expect(
+    approved({
+      ...result,
+      input: suggestion,
+      editorial: {
+        ...result.editorial,
+        state: "approved",
+        decisions: [{ revision: 2, action: "approve", at: input.now }],
+      },
+    }),
+  ).toBe(2);
+  for (const changed of [
+    { ...suggestion, internalLinks: false },
+    { ...suggestion, target: from },
+    {
+      ...suggestion,
+      improvement: {
+        ...suggestion.improvement!,
+        links: [{ from, to, anchor: "other" }],
+      },
+    },
+    { ...suggestion, pages: [pages[1]!] },
+    { ...suggestion, pages: [{ ...pages[0]!, text: "Changed" }, pages[1]!] },
+    { ...suggestion, pages: [{ ...pages[0]!, text: text + text }, pages[1]!] },
+    { ...suggestion, pages: [{ ...pages[0]!, links: [to] }, pages[1]!] },
+  ])
+    expect(() => linkRevision(changed, now)).toThrow(ArticlePark);
 });

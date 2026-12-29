@@ -191,6 +191,7 @@ function references(
   return { ...draft, citations, figures: verifiedFigures(draft, ctx.plan) };
 }
 export function synchronizeArticle(ctx: EditorialContext): ArticleDraft {
+  if (ctx.input.citationOriginal) return references(ctx, []);
   return references(
     { ...ctx, draft: { ...ctx.draft, markdown: canonicalLinks(ctx) } },
     [],

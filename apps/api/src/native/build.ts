@@ -110,7 +110,10 @@ async function propose(input: NativeBuild, tree: SourceTree) {
   const stored =
     ["markdown", "mdx", "structured"].includes(kind) ||
     (kind === "pages" && !!article.target);
-  if (!files.size && stored) {
+  if (article.improvement?.linkOnly) {
+    await input.progress("Adding the approved link to existing text");
+  } else if (article.improvement?.focused || (!files.size && stored)) {
+    if (article.improvement?.focused) files.clear();
     const request = { article, native, files: tree.files, route: view.route };
     let changes = writeNative(request);
     if (!changes.size && kind === "structured")
@@ -142,12 +145,19 @@ async function propose(input: NativeBuild, tree: SourceTree) {
       new Date(),
     );
   }
-  coordinateImprovement(
+  const approved = coordinateImprovement(
     { article, native, files: tree.files, route: view.route },
     files,
     input.site,
     input.language,
   );
+  if (article.improvement?.linkOnly)
+    view.incoming = approved.map(({ path, anchor }) => ({
+      path,
+      anchor,
+      destination: view.route,
+      consolidate: false,
+    }));
   validate(input, tree);
   input.diagnostics.length = 0;
   view.reason = null;
@@ -225,8 +235,9 @@ export async function buildNative(
       }
       return "continue";
     }
+    const linkOnly = article.improvement?.linkOnly;
     const incoming =
-      view.incoming ??
+      (linkOnly ? undefined : view.incoming) ??
       coordinateImprovement(
         { article, native, files: tree.files, route },
         files,
@@ -250,8 +261,9 @@ export async function buildNative(
       home,
       url,
       title: article.plan.title,
-      description: preview.excerpt,
-      author: preview.author,
+      linkOnly,
+      description: linkOnly ? article.plan.description : preview.excerpt,
+      author: linkOnly ? undefined : preview.author,
       markdown: article.draft.markdown,
       faq: article.draft.faq,
       newSection:
@@ -288,6 +300,21 @@ export async function buildNative(
     view.phase = "visual";
     await input.progress("Checking navigation, links and metadata");
     const problems: string[] = [];
+    if (
+      linkOnly &&
+      (incoming.length !== 1 ||
+        !previewSizes.every(({ width }) =>
+          shots.some(
+            (s) =>
+              s.path === incoming[0]?.path &&
+              s.width === width &&
+              s.checks?.includes("Incoming link"),
+          ),
+        ))
+    )
+      problems.push(
+        "Confirm the approved link in both desktop and mobile previews of the source page.",
+      );
     for (const link of forwardedUrls(expected)) {
       const result = await readEvidencePage(
         link,
@@ -302,6 +329,8 @@ export async function buildNative(
         );
     }
     const findings = await assess(input, shots, home, env.REDIS_URL, problems);
+    if (linkOnly && findings.length)
+      throw new NativeFailure(findings.join(" ").slice(0, 770));
     if (findings.length) return retryNative(input, "preview", findings);
     await confirm();
     view.reason = null;
@@ -327,7 +356,11 @@ export async function buildNative(
             error.code.replaceAll("_", " ").toLowerCase() +
             ".",
         );
-      if (error.diagnostics)
+      if (
+        error.diagnostics &&
+        !article.improvement?.linkOnly &&
+        !article.improvement?.focused
+      )
         return retryNative(input, "preview", [error.diagnostics]);
       throw new NativeFailure(
         "The isolated build stopped. " +

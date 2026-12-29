@@ -10,6 +10,7 @@ import type {
   ModelTask,
 } from "@repo/contracts";
 import { ArticleModelError, type ArticleRuntime } from "./article-runtime";
+import { citationReview, citationResult } from "./editorial-citation";
 import { styleTask, styleResult } from "./editorial-template";
 import { pageReviewTask, pageReviewResult } from "./editorial-page";
 import { writingContext } from "./article-style";
@@ -365,17 +366,40 @@ export async function editorialJudge(
   ctx: EditorialContext,
   runtime: ArticleRuntime,
 ) {
-  const task = rubricTask(ctx);
+  const citation = citationReview(ctx);
+  const focus = citation?.changed;
+  const checks = focus
+    ? { ...ctx, draft: { ...ctx.draft, markdown: focus } }
+    : ctx;
+  const task = focus ? citation.task : rubricTask(ctx);
   const [checked, rubric] = await Promise.allSettled([
-    reviewClaims(ctx, runtime),
+    reviewClaims(checks, runtime),
     evaluate(ctx.cacheKey + "-rubric", task, runtime),
   ]);
   if (checked.status === "rejected") throw checked.reason;
   if (rubric.status === "rejected") throw rubric.reason;
   const { issues, claims, fixes, draft } = checked.value;
-  const quality = rubricResult(ctx, task.questions, rubric.value);
-  const checkedDraft = syncFaq(draft, draft.markdown);
+  const quality = focus
+    ? citationResult(rubric.value)
+    : rubricResult(ctx, task.questions, rubric.value);
+  if (focus && draft.markdown !== focus) {
+    fixes.length = 0;
+    issues.push({
+      code: "citation_scope",
+      severity: "block",
+      message:
+        "Revise the claim to match the existing citation without changing its destination.",
+    });
+  }
+  const checkedDraft = focus ? ctx.draft : syncFaq(draft, draft.markdown);
   const checkedContext = { ...ctx, draft: checkedDraft };
+  if (citation && !focus) {
+    const result = citationResult(
+      await evaluate(ctx.cacheKey + "-citation", citation.task, runtime),
+    );
+    issues.push(...result.issues);
+    Object.assign(quality.scores, result.scores);
+  }
   const page = pageReviewTask(checkedContext);
   if (page) {
     const result = pageReviewResult(

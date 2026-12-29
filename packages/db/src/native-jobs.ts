@@ -25,6 +25,7 @@ import {
   canAddLinks,
   disabledEditReason,
   disabledImprovement,
+  staleCitation,
   reviewChanged,
 } from "./native-plan";
 import { researchSite } from "./research-site";
@@ -268,6 +269,9 @@ export async function runNativeJob(
     const [row] = await tx
       .select({
         ideaId: runs.ideaId,
+        citation: sql<
+          import("@repo/contracts").CitationBrief | null
+        >`${runs.input}->'citation'`,
         improvement: sql<boolean>`${runs.input}->>'improvement' is not null`,
         initial: sql<string[]>`${runs.input}->'ownerFacts'`,
         internalLinks: sql<boolean>`(${runs.input}->>'internalLinks')::boolean`,
@@ -297,6 +301,10 @@ export async function runNativeJob(
       );
     const source = site && sourceFor(site, actorId);
     if (!source || !site || binding(source) !== job.binding) throw invalid();
+    if (row.citation && site.content?.pause)
+      throw new CycleHold(site.content.pause.reason, null);
+    const hold = await staleCitation(tx, scope, site, row.ideaId, row.citation);
+    if (hold) throw new NativeFailure(hold);
     if (await disabledImprovement(tx, scope, site, row.ideaId, row.improvement))
       throw new NativeFailure(disabledEditReason);
     if (

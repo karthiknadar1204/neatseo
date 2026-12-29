@@ -239,6 +239,17 @@ export function checkOriginality(
   const all = [...shingleHashes(tokens)];
   const samples = ctx.input.writing?.examples ?? [];
   const references = [
+    ...(ctx.input.citation?.diagnosis.evidence.flatMap((p) =>
+      p.kind !== "owned" && p.passage
+        ? [
+            {
+              style: false,
+              label: p.url,
+              shingles: [...evidenceHashes(p.passage, language)],
+            },
+          ]
+        : [],
+    ) ?? []),
     ...ctx.evidence.sources.map((s) => ({
       style: false,
       label: s.host,

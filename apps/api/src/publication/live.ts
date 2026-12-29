@@ -120,7 +120,15 @@ export function checkArticle(input: Expected, page: URL, html: string) {
     return failed(
       "The public page needs one canonical link to the article URL.",
     );
-  if (!input.ownerHash && hash === input.previousHash)
+  const linkOnly = input.improvement?.linkOnly;
+  if (
+    linkOnly &&
+    (!input.previousHash || hash !== input.previousHash || !plain(text))
+  )
+    return failed(
+      "The link destination changed. Review the original article before confirming this update.",
+    );
+  if (!linkOnly && !input.ownerHash && hash === input.previousHash)
     return failed(
       "The public article has not changed since the pull request opened.",
     );
@@ -153,7 +161,8 @@ export function checkArticle(input: Expected, page: URL, html: string) {
         return failed("The public article links do not match the edit.");
     }
   }
-  const missing = !input.ownerHash && missingPassage(input, { text });
+  const missing =
+    !linkOnly && !input.ownerHash && missingPassage(input, { text });
   if (missing) return failed(missing);
   return {
     ok: true as const,
@@ -277,7 +286,9 @@ export async function verifyLive(input: Expected) {
     targetRead = true;
     const result = checkArticle(input, page, body);
     if (!result.ok) return result;
-    for (const link of input.incoming ??
+    for (const link of (input.improvement?.linkOnly
+      ? undefined
+      : input.incoming) ??
       incomingLinks(input.site, input.url, input.improvement)) {
       const source = await fetchArticle(
         input.site,

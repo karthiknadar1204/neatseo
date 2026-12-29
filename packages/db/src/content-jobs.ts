@@ -6,6 +6,7 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import {
   candidateTask,
+  type CitationDiagnosis,
   type CurrentUser,
   type PageFormat,
   type SetupRepository,
@@ -46,7 +47,8 @@ import {
   rankedQuery,
   relevantPriority,
 } from "./content-order";
-import { contentIdeas, type Idea } from "./content-schema";
+import { contentIdeas, type Idea, type Verification } from "./content-schema";
+import { readReviews, saveReview } from "./citation-store";
 import { siteProfiles } from "./site-schema";
 
 export async function dueContentProjects(database: Database) {
@@ -56,6 +58,19 @@ export async function dueContentProjects(database: Database) {
   return rows.map((r) => r.projectId);
 }
 export type ContentSource = {
+  revalidate?: (
+    actor: CurrentUser,
+    scope: ProviderScope,
+    diagnosis: CitationDiagnosis,
+  ) => Promise<string | null>;
+  original?: (
+    actor: CurrentUser,
+    scope: ProviderScope,
+    url: string,
+  ) => Promise<{
+    text: NonNullable<Verification["citationOriginal"]>;
+    digest: string;
+  } | null>;
   check: (repo: SetupRepository) => Promise<SetupGithubStatus>;
   confirm: (
     actor: CurrentUser,
@@ -161,6 +176,7 @@ export async function redirectRankedIdea(tx: Tx, state: ContentState) {
     !first ||
     !input ||
     first.verification?.improvement ||
+    first.verification?.citation ||
     first.verification?.target ||
     first.verification?.trend ||
     matchesBlockedTopic(first.keyword, input.profile.blockedTopics)
@@ -408,6 +424,8 @@ export async function runContentJob(
       changed();
   };
   let uncertain = false;
+  let original: Awaited<ReturnType<NonNullable<ContentSource["original"]>>> =
+    null;
   async function finishReview(
     reason: string | null,
     verdict: {
@@ -504,6 +522,19 @@ export async function runContentJob(
         config.check = null;
         message = failure;
       } else if (reason) {
+        if (row.verification?.citation) {
+          for (const saved of await readReviews(tx, scope, row.site)) {
+            if (saved.ideaId !== row.id || saved.release) continue;
+            await saveReview(tx, scope, {
+              ...saved,
+              stage: "stale",
+              ideaId: undefined,
+              status: null,
+              reason,
+              action: "No action",
+            });
+          }
+        }
         await changeIdea(tx, fresh, row, {
           status: "parked",
           position: null,
@@ -524,7 +555,22 @@ export async function runContentJob(
         await enqueueArticle(
           tx,
           fresh,
-          { ...row, status: "scheduled", intent: verdict!.intent },
+          {
+            ...row,
+            status: "scheduled",
+            intent: verdict!.intent,
+            ...(original &&
+              row.verification?.improvement && {
+                verification: {
+                  ...row.verification,
+                  citationOriginal: original.text,
+                  improvement: {
+                    ...row.verification.improvement,
+                    originalDigest: original.digest,
+                  },
+                },
+              }),
+          },
           row.verification?.improvement?.url ?? null,
         );
         await changeIdea(tx, fresh, row, {
@@ -579,6 +625,21 @@ export async function runContentJob(
       : "missing";
     if (status === "unknown") return false;
     if (status !== "ready") return finishReview(null, null);
+    const diagnosis = row.verification?.citation?.diagnosis;
+    if (diagnosis) {
+      if (!source.revalidate) return finishReview(null, null);
+      const problem = await source.revalidate(actor, scope, diagnosis);
+      if (problem) return finishReview(problem, null);
+      if (diagnosis.outcome === "update") {
+        if (diagnosis.url && source.original)
+          original = await source.original(actor, scope, diagnosis.url);
+        if (!original)
+          return finishReview(
+            "The current GitHub page could not be matched to the approved section. Review the destination.",
+            null,
+          );
+      }
+    }
   }
   if (!isOwner && row.verification?.improvement)
     return finishReview(null, {
