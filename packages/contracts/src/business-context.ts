@@ -6,7 +6,8 @@ export const contextProvider = z.enum(["slack", "notion", "google-docs"]);
 export type ContextConnection = { userId: string; accountId: string };
 export type ContextProvider = z.infer<typeof contextProvider>;
 export type ContextOrigin = ContextProvider | "website" | "owner" | "example";
-export type ContextKind = "fact" | "proof" | "guidance" | "example";
+export type ContextKind =
+  "fact" | "proof" | "guidance" | "example" | "feedback";
 export type ContextPassage = {
   location: string;
   text: string;
@@ -58,7 +59,7 @@ export type ContextRead =
       url: string;
       modifiedAt: string | null;
       author: string | null;
-      passages: { location: string; text: string }[];
+      passages: { location: string; text: string; kind?: "feedback" }[];
       cursor: string | null;
     }
   | { status: "denied" | "missing" | "retry" | "invalid"; retryAfter?: number };
@@ -90,7 +91,7 @@ export type ContextEvidence = {
   author: string | null;
 };
 export type ContextFactState =
-  "suggested" | "approved" | "rejected" | "withdrawn" | "provided";
+  "suggested" | "approved" | "rejected" | "withdrawn" | "provided" | "feedback";
 export type ContextVersion = {
   id: string;
   text: string;
@@ -112,6 +113,7 @@ export type BusinessContext = Omit<
   "documents" | "references" | "complete" | "websiteScope"
 > & {
   canManage: boolean;
+  skipped?: number;
   providers?: ContextProvider[];
   pending?: ContextProvider;
   canConnect: boolean;

@@ -35,7 +35,12 @@ function statement(p: ContextPassage) {
     p.effectiveUntil,
   ]);
 }
-type Group = { proofs: Proof[]; provided: boolean; uses: ContextUse[] };
+type Group = {
+  proofs: Proof[];
+  provided: boolean;
+  feedback: boolean;
+  uses: ContextUse[];
+};
 function groupDocuments(
   rows: DocumentRow[],
   bySource: Map<string, SourceRow>,
@@ -46,10 +51,14 @@ function groupDocuments(
     const source = bySource.get(doc.sourceId);
     if (!source || doc.retiredAt) continue;
     doc.passages.forEach((p, index) => {
-      const key = statement(p);
+      const key =
+        p.kind === "feedback"
+          ? contextDigest([source.id, p.location])
+          : statement(p);
       const group = groups.get(key) ?? {
         proofs: [],
         provided: false,
+        feedback: p.kind === "feedback",
         uses: [],
       };
       const proof = { documentId: doc.id, index };
@@ -99,7 +108,11 @@ function nextVersion(
       ]);
   if (
     decision &&
-    (!same || !group || group.provided || old?.status === "withdrawn")
+    (!same ||
+      !group ||
+      group.provided ||
+      group.feedback ||
+      old?.status === "withdrawn")
   )
     changed();
   if (!decision && same && !!group === (old.status !== "withdrawn"))
@@ -118,9 +131,11 @@ function nextVersion(
       : "rejected"
     : !group
       ? "withdrawn"
-      : group.provided
-        ? "provided"
-        : (retained?.status ?? "suggested");
+      : group.feedback
+        ? "feedback"
+        : group.provided
+          ? "provided"
+          : (retained?.status ?? "suggested");
   return {
     ...scope,
     id: randomUUID(),
@@ -200,7 +215,10 @@ function present(
   const byDoc = new Map(docs.map((d) => [d.id, d]));
   const counts = new Map<string, number>();
   const visible = (s: SourceRow) =>
-    !connected(s) || (!!s.sealed && s.status!=="reconnect" && (s.failures===0 || s.status==="partial"));
+    !connected(s) ||
+    (!!s.sealed &&
+      s.status !== "reconnect" &&
+      (s.failures === 0 || s.status === "partial"));
   for (const doc of docs) {
     const source = bySource.get(doc.sourceId);
     if (!source || !visible(source)) continue;
@@ -208,7 +226,10 @@ function present(
     activity.push({
       at: doc.importedAt.toISOString(),
       title: "Imported " + doc.title,
-      detail: doc.passages.length + " passages · No model call",
+      detail:
+        doc.passages.length +
+        (doc.passages.length === 1 ? " passage" : " passages") +
+        " · No model call",
       sourceId: doc.sourceId,
       factId: null,
     });

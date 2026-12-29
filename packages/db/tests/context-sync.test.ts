@@ -210,3 +210,41 @@ test("A partial source preserves the last successful copy. Pause, access loss an
   expect(after.facts.some((f) => f.text === unrelated)).toBe(true);
   expect(await dueContext(api, id)).toEqual([]);
 });
+
+test("Notion comments stay separate from matching page claims and cannot be approved", async () => {
+  const service = await project();
+  const text = "Every plan includes a workshop.";
+  const row = snapshot("notion", text);
+  const comment = {
+    location: "block/discussion/comment",
+    text,
+    kind: "feedback" as const,
+  };
+  row.passages.push(comment);
+  const grant = connection();
+  await service.connect("notion", grant, [row]);
+  const initial = await service.get();
+  const item = required(initial.facts.find((f) => f.kind === "feedback"));
+  expect(item.status).toBe("feedback");
+  expect(item.evidence[0]?.location).toBe(comment.location);
+  expect(initial.facts.find((f) => f.kind === "fact")?.status).toBe(
+    "suggested",
+  );
+  await expect(service.review(item.id, "approve")).rejects.toMatchObject({
+    code: "CONTEXT_CHANGED",
+  });
+  const edited = "There is a different limit on the annual plan.";
+  await service.connect("notion", grant, [
+    { ...row, passages: [{ ...comment, text: edited }] },
+  ]);
+  const updated = required(
+    (await service.get()).facts.find((f) => f.kind === "feedback"),
+  );
+  expect(updated.status).toBe("feedback");
+  expect(updated.text).toBe(edited);
+  expect(updated.history[0]?.text).toBe(text);
+  await service.connect("notion", grant, [{ ...row, passages: [] }]);
+  expect(
+    (await service.get()).facts.find((f) => f.kind === "feedback")?.status,
+  ).toBe("withdrawn");
+});
