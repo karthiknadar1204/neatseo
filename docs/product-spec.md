@@ -174,6 +174,8 @@ Three review batches are reserved for wider exploration. Related subjects become
 
 **Result.** The research record shows where candidates came from and why they were accepted, rejected, or deferred. V2 considers more proposals while limiting purchases of detailed search results.
 
+**How keyword research works.** The model proposes search phrases. DataForSEO finds related phrases and measures demand, difficulty and the pages already ranking. Neatseo removes duplicates, checks audience fit and competition, then fills the queue. In one photography project, 26 model suggestions and six starting phrases led to 467 measurements covering 466 distinct terms. Of the 20 qualifying ideas, six entered the approved queue, ten went into reserve and four waited for space.
+
 ### Stage 9. Measure demand and difficulty
 
 **Volume V** estimates monthly searches in the selected market. **Keyword difficulty KD** estimates how hard it is to reach the first ten unpaid results, from 0 to 100. **Rank** tells you where a site appeared in a particular search. Paid advertising competition and cost per click describe the advertising market. [DataForSEO keyword fields](https://docs.dataforseo.com/v3/dataforseo_labs/google/keyword_overview/live/) · [Google Ads metrics](https://support.google.com/google-ads/answer/3022575?hl=en)
@@ -369,6 +371,8 @@ For ordinary topics, saved research must match the request, be less than 45 days
 **More pages needed = `max(1 if facts are short, otherwise 0, required pages − distinct pages)`.** In strict mode, three pages with seven facts still need another attempt. Twelve facts from a single page still need a second source.
 
 **Result.** A brief can proceed only with enough evidence for the selected setting. Otherwise the article waits or is parked with the reason. Two URLs can still repeat the same underlying source.
+
+**How article research works.** Once a topic is chosen, Neatseo looks for supporting evidence. For “old photo restoration prompt gemini”, DataForSEO returned 20 Google results. Neatseo read the accessible pages and asked GPT-5.4 mini to extract facts and check them against the source text. One page yielded 17 candidate facts, so two requests checked facts 1–12 and 13–17. “Review facts from 13” means the second group on that page.
 
 ### Stage 19. Keep facts traceable to the original passage
 
@@ -695,6 +699,8 @@ A 30-place check without a sweep reserves `2,400 + 6,600 = 9,000` microdollars, 
 **Cover image.** The current estimate is `ceil(width ÷ 512) × ceil(height ÷ 512) × 287` microdollars. A 1024 × 576 image gives $0.001148. Cloudflare lists a one-megapixel minimum of $0.001146 for the configured FLUX.2 Klein 4B output. The stored tile estimate differs by $0.000002 in this example. [Cloudflare's pricing table](https://developers.cloudflare.com/workers-ai/platform/pricing/)
 
 **Result.** A project can explain what it bought, what came from earlier work, and which requests still need confirmation. The estimates above do not impose a subscription or trial limit.
+
+**How to read a trace.** Open Provider activity in a research run or an article’s Activity tab. Select a request to see its saved inputs, results, attempts and cost. A model can read supplied text without using its own web search tool. In the first eight requests of the example in Stage 18, one DataForSEO search cost $0.006 and seven OpenAI calls cost $0.033108. The subtotal was $0.039108. OpenAI recorded zero web searches because DataForSEO supplied the results.
 
 ### Stage 37. Resume interrupted work safely
 
