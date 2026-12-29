@@ -85,6 +85,19 @@ function changed(): never {
   throw new WorkspaceError(409, "CONTEXT_CHANGED");
 }
 const proofKey = (p: Proof) => p.documentId + "-" + p.index;
+const visible = (s: SourceRow) =>
+  !connected(s) ||
+  (!!s.sealed &&
+    s.status !== "reconnect" &&
+    (s.failures === 0 || s.status === "partial"));
+
+function passageKey(docs: Map<string, DocumentRow>, proof: Proof) {
+  const doc = docs.get(proof.documentId);
+  const entry = doc?.passages[proof.index];
+  if (!doc || !entry) return proofKey(proof);
+  return contextDigest([doc.sourceId, entry.location, entry.text]);
+}
+
 function nextVersion(
   scope: ProviderScope,
   key: string,
@@ -92,6 +105,7 @@ function nextVersion(
   old: FactRow | undefined,
   now: Date,
   decision: Decision | undefined,
+  docs: Map<string, DocumentRow>,
 ): FactRow | null {
   if (!group && (!old || old.status === "withdrawn")) return null;
   const proofs = group?.proofs ?? old?.proofs ?? [];
@@ -117,12 +131,13 @@ function nextVersion(
     changed();
   if (!decision && same && !!group === (old.status !== "withdrawn"))
     return null;
+  const previous = new Set(old?.proofs.map((proof) => passageKey(docs, proof)));
   const retained =
     old &&
     (old.status === "approved" || old.status === "rejected") &&
     group &&
     !group.provided &&
-    proofs.some((p) => old.proofs.some((q) => proofKey(p) === proofKey(q)))
+    proofs.some((p) => previous.has(passageKey(docs, p)))
       ? old
       : null;
   const status = decision
@@ -177,8 +192,16 @@ export async function reconcileFacts(
   const now = new Date();
   const retire: string[] = [],
     insert: FactRow[] = [];
-  if (decision && !history.some((f) => !f.retiredAt && f.id === decision.id))
-    changed();
+  const byDoc = new Map(docs.map((d) => [d.id, d]));
+  if (decision) {
+    const row = history.find((f) => !f.retiredAt && f.id === decision.id);
+    const readable = row?.proofs.some((proof) => {
+      const doc = byDoc.get(proof.documentId);
+      const source = doc && bySource.get(doc.sourceId);
+      return source && !doc.retiredAt && visible(source);
+    });
+    if (!readable) changed();
+  }
   for (const key of new Set([...current.keys(), ...groups.keys()])) {
     const old = current.get(key);
     const next = nextVersion(
@@ -188,6 +211,7 @@ export async function reconcileFacts(
       old,
       now,
       decision && old?.id === decision.id ? decision : undefined,
+      byDoc,
     );
     if (!next) continue;
     if (old) {
@@ -202,24 +226,18 @@ export async function reconcileFacts(
       .set({ retiredAt: now })
       .where(inArray(facts.id, retire));
   if (insert.length) await tx.insert(facts).values(insert);
-  return present([...insert, ...history], docs, bySource, local.references);
+  return present([...insert, ...history], byDoc, bySource, local.references);
 }
 
 function present(
   rows: FactRow[],
-  docs: DocumentRow[],
+  byDoc: Map<string, DocumentRow>,
   bySource: Map<string, SourceRow>,
   references: ContextReference[],
 ) {
   const activity: BusinessContext["activity"] = [];
-  const byDoc = new Map(docs.map((d) => [d.id, d]));
   const counts = new Map<string, number>();
-  const visible = (s: SourceRow) =>
-    !connected(s) ||
-    (!!s.sealed &&
-      s.status !== "reconnect" &&
-      (s.failures === 0 || s.status === "partial"));
-  for (const doc of docs) {
+  for (const doc of byDoc.values()) {
     const source = bySource.get(doc.sourceId);
     if (!source || !visible(source)) continue;
     if (!doc.retiredAt) counts.set(doc.sourceId, doc.passages.length);

@@ -170,6 +170,9 @@ test("A partial source preserves the last successful copy. Pause, access loss an
   const get = async () =>
     required((await service.get()).sources.find((s) => s.provider === "slack"));
   const { id, succeededAt } = await get();
+  const suggestion = required(
+    (await service.get()).facts.find((f) => f.text === text),
+  );
   expect(succeededAt).not.toBeNull();
   await service.control(id, "sync");
   const partial = await start(id);
@@ -197,6 +200,9 @@ test("A partial source preserves the last successful copy. Pause, access loss an
   expect(await get()).toMatchObject({ status: "retry", succeededAt });
   expect(await dueContext(api, id)).toEqual([]);
   expect(JSON.stringify(await service.get())).not.toContain(text);
+  await expect(service.review(suggestion.id, "approve")).rejects.toMatchObject({
+    code: "CONTEXT_CHANGED",
+  });
   await service.control(id, "sync");
   const active = await start(id);
   expect(JSON.stringify(await service.get())).not.toContain(text);
@@ -227,23 +233,34 @@ test("Notion comments stay separate from matching page claims and cannot be appr
   const item = required(initial.facts.find((f) => f.kind === "feedback"));
   expect(item.status).toBe("feedback");
   expect(item.evidence[0]?.location).toBe(comment.location);
-  expect(initial.facts.find((f) => f.kind === "fact")?.status).toBe(
-    "suggested",
-  );
+  const claim = required(initial.facts.find((f) => f.kind === "fact"));
+  expect(claim.status).toBe("suggested");
+  await service.review(claim.id, "approve");
   await expect(service.review(item.id, "approve")).rejects.toMatchObject({
     code: "CONTEXT_CHANGED",
   });
   const edited = "There is a different limit on the annual plan.";
   await service.connect("notion", grant, [
-    { ...row, passages: [{ ...comment, text: edited }] },
+    {
+      ...row,
+      passages: [{ ...comment, text: edited }, required(row.passages[0])],
+    },
   ]);
-  const updated = required(
-    (await service.get()).facts.find((f) => f.kind === "feedback"),
-  );
+  const current = await service.get();
+  const updated = required(current.facts.find((f) => f.kind === "feedback"));
+  expect(current.facts.find((f) => f.kind === "fact")).toMatchObject({
+    status: "approved",
+    reviewer: owner.name,
+  });
   expect(updated.status).toBe("feedback");
   expect(updated.text).toBe(edited);
   expect(updated.history[0]?.text).toBe(text);
-  await service.connect("notion", grant, [{ ...row, passages: [] }]);
+  await service.connect("notion", grant, [
+    { ...row, passages: [{ location: "Different block", text }] },
+  ]);
+  expect(
+    (await service.get()).facts.find((f) => f.kind === "fact")?.status,
+  ).toBe("suggested");
   expect(
     (await service.get()).facts.find((f) => f.kind === "feedback")?.status,
   ).toBe("withdrawn");

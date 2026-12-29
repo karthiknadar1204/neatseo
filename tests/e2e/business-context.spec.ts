@@ -192,7 +192,7 @@ test("Website suggestions retain source links and the decision after a reload, e
       .getByRole("option", { name: "Website · Accounting home" })
       .click();
     const suggested = page
-      .getByRole("button")
+      .getByRole("button", { name: /\bFact\b/ })
       .filter({ hasText: "Professional language classes" });
     await suggested.click();
     const sheet = page.getByRole("dialog", { name: "Evidence and history" });
