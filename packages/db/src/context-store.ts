@@ -1,0 +1,255 @@
+import { createHash, randomUUID } from "node:crypto";
+import type {
+  ContextConnection,
+  ContextInput,
+  ContextProvider,
+  ContextRead,
+  LocalContext,
+  CurrentUser,
+} from "@repo/contracts";
+import { and, eq, inArray, isNull, sql } from "drizzle-orm";
+import {
+  contextDocuments as documents,
+  contextSources as sources,
+  type SourceRow,
+  type DocumentRow,
+} from "./context-schema";
+import { matches, type ProviderScope } from "./provider-targets";
+import { openSecret, sealSecret } from "./vault";
+import { WorkspaceError, type Tx } from "./tenant";
+
+export type Snapshot = Extract<ContextRead, { status: "ok" | "partial" }>;
+type Selection = (ContextInput | (Snapshot & { provider: ContextProvider })) & {
+  accountId: string;
+  account: string | null;
+};
+export const contextDigest = (value: unknown) =>
+  createHash("sha256").update(JSON.stringify(value)).digest("hex");
+export function connected(
+  source: SourceRow,
+): source is SourceRow & { provider: ContextProvider } {
+  return (
+    source.provider === "slack" ||
+    source.provider === "notion" ||
+    source.provider === "google-docs"
+  );
+}
+function identity(s: SourceRow) {
+  return Buffer.from(
+    JSON.stringify([
+      "business-context",
+      s.workspaceId,
+      s.projectId,
+      s.ownerId,
+      s.id,
+      s.provider,
+      s.accountId,
+      s.externalId,
+    ]),
+  );
+}
+export function accountFor(
+  s: SourceRow,
+  key: string | undefined,
+): ContextConnection {
+  if (!s.sealed) throw new WorkspaceError(409, "CONTEXT_UNAVAILABLE");
+  return JSON.parse(openSecret(identity(s), s.sealed, key));
+}
+export function readSources(tx: Tx, scope: ProviderScope) {
+  return tx.select().from(sources).where(matches(scope, sources));
+}
+
+export async function storeDocuments(
+  tx: Tx,
+  scope: ProviderScope,
+  actorId: CurrentUser["id"],
+  prior: SourceRow[],
+  batch:
+    | { local: LocalContext; refresh: boolean }
+    | {
+        provider: ContextProvider;
+        connection: ContextConnection;
+        reads: Snapshot[];
+        key?: string;
+        existing?: SourceRow;
+      },
+) {
+  const now = new Date();
+  const incoming: Selection[] =
+    "local" in batch
+      ? batch.local.documents.map((d) => ({
+          ...d,
+          accountId: "",
+          account: null,
+        }))
+      : batch.reads.map((d) => ({ ...d, provider: batch.provider }));
+  const old = await tx
+    .select({
+      id: documents.id,
+      hash: documents.hash,
+      sourceId: documents.sourceId,
+      modifiedAt: documents.modifiedAt,
+    })
+    .from(documents)
+    .where(and(matches(scope, documents), isNull(documents.retiredAt)));
+  const current = new Map(old.map((d) => [d.sourceId, d]));
+  const location = (
+    s: Pick<SourceRow, "provider" | "accountId" | "externalId">,
+  ) => JSON.stringify([s.provider, s.accountId, s.externalId]);
+  const byLocation = new Map(prior.map((s) => [location(s), s]));
+  const seen = new Set<string>();
+  const updates: SourceRow[] = [],
+    versions: DocumentRow[] = [],
+    retire: string[] = [],
+    remove: string[] = [];
+  for (const item of incoming) {
+    const name = location(item);
+    if (seen.has(name)) continue;
+    seen.add(name);
+    const source = byLocation.get(name);
+    const id = source?.id ?? randomUUID();
+    const existing = current.get(id);
+    const {
+      provider,
+      accountId,
+      account,
+      externalId,
+      title,
+      url,
+      author,
+      passages,
+    } = item;
+    const modifiedAt = item.modifiedAt ? new Date(item.modifiedAt) : null;
+    const hash = contextDigest([title, url, author, passages]);
+    const partial =
+      "local" in batch && provider !== "owner" && !batch.local.complete;
+    if (
+      existing &&
+      "local" in batch &&
+      !batch.refresh &&
+      existing.hash === hash &&
+      source?.status === (partial ? "partial" : "current")
+    )
+      continue;
+    if (
+      existing?.modifiedAt &&
+      modifiedAt &&
+      modifiedAt < existing.modifiedAt &&
+      "reads" in batch
+    )
+      throw new WorkspaceError(409, "CONTEXT_CHANGED");
+    const record: SourceRow = {
+      ...scope,
+      id,
+      ownerId: actorId,
+      provider,
+      accountId,
+      externalId,
+      account,
+      title,
+      url,
+      sealed: null,
+      generation: (source?.generation ?? 0) + 1,
+      status: partial ? "partial" : "current",
+      attemptedAt: now,
+      succeededAt: partial ? (source?.succeededAt ?? null) : now,
+      nextAt: null,
+      failures: 0,
+      error: partial
+        ? "The site scan is incomplete. Previous evidence is retained."
+        : null,
+      cursor: "cursor" in item ? item.cursor : null,
+    };
+    if ("reads" in batch) {
+      record.sealed =
+        batch.existing?.sealed ??
+        sealSecret(
+          identity(record),
+          JSON.stringify(batch.connection),
+          batch.key,
+        );
+      record.nextAt = new Date(now.getTime() + 86400000);
+    }
+    updates.push(record);
+    if (existing?.hash === hash || (partial && existing)) continue;
+    if (existing) retire.push(existing.id);
+    versions.push({
+      ...scope,
+      id: randomUUID(),
+      sourceId: id,
+      hash,
+      title,
+      url,
+      author,
+      passages,
+      modifiedAt,
+      importedAt: now,
+      retiredAt: null,
+    });
+  }
+  if ("local" in batch) {
+    const { verified, websiteScope, complete } = batch.local;
+    for (const source of prior) {
+      if (connected(source) || seen.has(location(source))) continue;
+      const doc = current.get(source.id);
+      if (
+        source.provider !== "owner" &&
+        (!verified ||
+          (websiteScope && !source.externalId.startsWith(websiteScope + ":")))
+      ) {
+        remove.push(source.id);
+        continue;
+      }
+      if (!doc) continue;
+      if (complete || source.provider === "owner") {
+        retire.push(doc.id);
+      } else if (source.status !== "partial" || batch.refresh) {
+        updates.push({
+          ...source,
+          status: "partial",
+          attemptedAt: now,
+          error:
+            "Not present in the incomplete scan. Retaining the last complete version.",
+        });
+      }
+    }
+  }
+  if (remove.length)
+    await tx.delete(sources).where(inArray(sources.id, remove));
+  if (updates.length)
+    await tx
+      .insert(sources)
+      .values(updates)
+      .onConflictDoUpdate({
+        target: sources.id,
+        set: {
+          title: sql`excluded.title`,
+          url: sql`excluded.url`,
+          account: sql`excluded.account`,
+          sealed: sql`excluded.sealed`,
+          generation: sql`excluded.generation`,
+          status: sql`excluded.status`,
+          attemptedAt: sql`excluded.attempted_at`,
+          succeededAt: sql`excluded.succeeded_at`,
+          nextAt: sql`excluded.next_at`,
+          failures: sql`excluded.failures`,
+          error: sql`excluded.error`,
+          cursor: sql`excluded.cursor`,
+        },
+      });
+  if (retire.length)
+    await tx
+      .update(documents)
+      .set({ retiredAt: now })
+      .where(inArray(documents.id, retire));
+  if (versions.length) await tx.insert(documents).values(versions);
+  return [
+    ...prior.filter(
+      (s) => !remove.includes(s.id) && !updates.some((u) => u.id === s.id),
+    ),
+    ...updates,
+  ];
+}
+export async function discardSource(tx: Tx, source: SourceRow) {
+  await tx.delete(sources).where(eq(sources.id, source.id));
+}

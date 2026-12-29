@@ -2,7 +2,8 @@ import { z } from "zod/mini";
 import { resourceId } from "./workspaces";
 import { item } from "./text";
 
-const contextProvider = z.enum(["slack", "notion", "google-docs"]);
+export const contextProvider = z.enum(["slack", "notion", "google-docs"]);
+export type ContextConnection = { userId: string; accountId: string };
 export type ContextProvider = z.infer<typeof contextProvider>;
 export type ContextOrigin = ContextProvider | "website" | "owner" | "example";
 export type ContextKind = "fact" | "proof" | "guidance" | "example";
@@ -36,6 +37,8 @@ export type ContextReference = {
   quote: string;
 };
 export type LocalContext = {
+  websiteScope?: string;
+  verified?: boolean;
   site: string | null;
   company: string;
   description: string;
@@ -106,9 +109,11 @@ export type ContextFact = ContextVersion & {
 };
 export type BusinessContext = Omit<
   LocalContext,
-  "documents" | "references" | "complete"
+  "documents" | "references" | "complete" | "websiteScope"
 > & {
   canManage: boolean;
+  providers?: ContextProvider[];
+  pending?: ContextProvider;
   canConnect: boolean;
   sources: ContextSource[];
   facts: ContextFact[];
@@ -123,7 +128,6 @@ export type BusinessContext = Omit<
 const locations = z.array(item(2048)).check(z.minLength(1), z.maxLength(10));
 const credentials = {
   provider: contextProvider,
-  token: item(8192),
   urls: locations,
 };
 export const contextPreviewRequest = z.strictObject(credentials);
@@ -145,6 +149,7 @@ export type ContextPreview = {
   )[];
 };
 export const contextCommand = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.literal("cancel") }),
   z.strictObject({ action: z.literal("refresh") }),
   z.strictObject({
     action: z.literal("review"),
@@ -158,7 +163,6 @@ export const contextCommand = z.discriminatedUnion("action", [
   z.strictObject({
     action: z.literal("connect"),
     provider: contextProvider,
-    token: credentials.token,
     items: z
       .array(z.strictObject({ url: item(2048), proof: item(255) }))
       .check(z.minLength(1), z.maxLength(10)),
