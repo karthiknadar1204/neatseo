@@ -10,7 +10,6 @@ import { executionPlan } from "./automation";
 import { locked, type ContextJob } from "./business-context";
 import { saveReceipt } from "./checkpoint";
 import {
-  comparisonCandidates,
   contextClaims,
   contextPassageId,
   contextRules,
@@ -18,6 +17,7 @@ import {
   interpretable,
   validatedClaims,
 } from "./context-analysis-claims";
+import { relatedClaims } from "./context-comparison";
 import { reconcileFacts } from "./context-facts";
 import { localContext } from "./context-local";
 import {
@@ -282,7 +282,7 @@ export async function analyzeContext(
     analysis.receipts.push(receipt);
     analysis.status = "running";
     await persist(tx, scope, s, analysis, false);
-    const examples = comparisonCandidates(batch, previous);
+    const examples = await relatedClaims(tx, scope, batch, previous);
     return {
       id,
       key,

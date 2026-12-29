@@ -55,13 +55,16 @@ type Inputs = Map<string, ContextPassage>;
 export function comparisonCandidates(
   passages: Inputs,
   previous: ContextClaim[],
+  semantic?: ReadonlySet<ContextClaim>,
 ) {
   const examples = new Map<string, ContextClaim>();
   for (const p of passages.values()) {
     for (const claim of previous) {
       if (
         claim.quote === p.text ||
-        overlap(claim.quote, p.text, p.language ?? claim.language ?? "") < 0.6
+        (!semantic?.has(claim) &&
+          overlap(claim.quote, p.text, p.language ?? claim.language ?? "") <
+            0.6)
       )
         continue;
       if (!claim.uncertain)
@@ -72,6 +75,15 @@ export function comparisonCandidates(
             claim.value,
             claim.plan,
             claim.market,
+            claim.product,
+            claim.audience,
+            claim.language,
+            claim.units,
+            claim.period,
+            claim.negated,
+            claim.stage,
+            claim.effectiveFrom,
+            claim.effectiveUntil,
           ]),
           claim,
         );

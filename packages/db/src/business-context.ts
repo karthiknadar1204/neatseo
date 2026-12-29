@@ -17,6 +17,7 @@ import {
 } from "./context-schema";
 import { localContext } from "./context-local";
 import { contextRoute } from "./context-public";
+import { searchKnowledge } from "./context-search";
 import { rejectChange, sameRoute } from "./context-relations";
 import { recheckContextArticles } from "./context-dependencies";
 import {
@@ -118,6 +119,11 @@ export function businessContext(
     };
   }
   return {
+    search: (query: string) =>
+      write(async (tx) => {
+        const data = await view(tx, false);
+        return { data, ...(await searchKnowledge(tx, scope, data, query)) };
+      }),
     get: () =>
       scoped(
         workspaceId,

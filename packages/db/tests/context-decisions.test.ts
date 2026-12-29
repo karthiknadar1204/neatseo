@@ -23,10 +23,14 @@ import {
 } from "../src";
 import { connect } from "../src/connection";
 import {
+  comparisonCandidates,
   contextPassageId,
   contextRules,
   validatedClaims,
 } from "../src/context-analysis-claims";
+import { relatedClaims } from "../src/context-comparison";
+import { warmContextEncoder } from "../src/context-encoder";
+import { selectContext, selectionCurrent } from "../src/context-selection";
 import { publicContextFacts } from "../src/context-public";
 import { contextSources } from "../src/context-schema";
 import { required, tenant } from "../src/tenant";
@@ -199,6 +203,126 @@ function byText(view: BusinessContext, text: string) {
     view.facts.find((f) => f.status !== "withdrawn" && f.text === text),
   );
 }
+
+test("Paraphrases find prior claims without authorizing or merging incompatible amounts", async () => {
+  await warmContextEncoder();
+  const p = await project();
+  const { scope, service } = p;
+  const first = price("₹499", "India");
+  const { fact } = await attach(p, "notion", first.quote, first);
+  const changed = {
+    ...price("₹799", "India"),
+    quote: "In India the monthly fee for Pro is ₹799.",
+  };
+  const inputs = new Map([
+    ["fee", { location: "Billing", text: changed.quote }],
+  ]);
+  const retrieve = () =>
+    tenant(db, owner).scoped(scope.workspaceId, scope.projectId, "read", (tx) =>
+      relatedClaims(tx, scope, inputs, [first]),
+    );
+  expect(comparisonCandidates(inputs, [first]).size).toBe(0);
+  const labels = await retrieve();
+  expect([...labels.values()]).toEqual([first]);
+  const proposed = validatedClaims(
+    inputs,
+    {
+      passages: [
+        {
+          id: "fee",
+          claims: [{ ...changed, equivalentTo: [...labels.keys()][0] }],
+        },
+      ],
+    },
+    labels,
+  );
+  expect(proposed?.fee?.[0]?.uncertain).toBe(true);
+  expect(proposed?.fee?.[0]?.canonicalValue).toBeUndefined();
+  expect(await p.visible(new Date(), p.route)).toBeEmpty();
+  await service.review(fact.id, "reject", {
+    reason: "This amount is no longer valid.",
+  });
+  expect((await retrieve()).size).toBe(0);
+}, 180000);
+
+test("Keyword and semantic retrieval respect project boundaries, public wording, cache versions and withdrawal", async () => {
+  await warmContextEncoder();
+  const p = await project();
+  const { scope, route, service } = p;
+  const internal =
+    "Confidential draft. Customers may cancel their annual membership.";
+  const wording = "You can cancel your annual membership.";
+  const phrase = "End a yearly subscription";
+  const { fact } = await attach(p, "slack", internal);
+  const read = (text: string) =>
+    tenant(db, owner).scoped(scope.workspaceId, scope.projectId, "read", (tx) =>
+      selectContext(
+        tx,
+        scope,
+        { text, market: { country: "US", language: "en" }, at: new Date() },
+        [route],
+      ),
+    );
+  const result = await service.search(phrase);
+  expect(result.semanticAvailable).toBe(true);
+  expect(result.matches).toContainEqual({ id: fact.id, via: "semantic" });
+  expect(JSON.stringify(result.data)).not.toContain("embedding");
+  expect((await read(phrase)).facts).toBeEmpty();
+  const cached = async (id: string) =>
+    (
+      await admin`select embedding_key, vector_dims(embedding) dims, xmin::text version from context_facts where id=${id}`
+    )[0];
+  const original = await cached(fact.id);
+  expect(original.dims).toBe(384);
+  expect(
+    (await service.search("Confidential")).matches.some(
+      (m) => m.id === fact.id,
+    ),
+  ).toBe(true);
+  expect(await cached(fact.id)).toEqual(original);
+  const other = await project();
+  expect((await other.service.search(phrase)).matches).toBeEmpty();
+  await expect(
+    businessContext(db, viewer, scope, vault).search(phrase),
+  ).rejects.toMatchObject({ status: 404 });
+  await service.review(fact.id, "approve", { route, publicText: wording });
+  const selection = await read(phrase);
+  expect(selection.facts).toHaveLength(1);
+  const current = required(selection.facts[0]);
+  expect(current).toMatchObject({
+    text: wording,
+    matched: [],
+    via: "semantic",
+  });
+  expect(JSON.stringify(selection)).not.toContain("Confidential");
+  expect((await cached(fact.id)).embedding_key).toBeNull();
+  expect((await cached(current.id)).embedding_key).not.toBe(
+    original.embedding_key,
+  );
+  expect((await read("Cancel my annual membership")).facts[0]?.via).toBe(
+    "both",
+  );
+  await service.review(current.id, "withdraw", {
+    reason: "Policy no longer applies.",
+  });
+  expect((await read(phrase)).facts).toBeEmpty();
+  expect(
+    await tenant(db, owner).scoped(
+      scope.workspaceId,
+      scope.projectId,
+      "read",
+      (tx) => selectionCurrent(tx, scope, selection, new Date()),
+    ),
+  ).toBe(false);
+  const next = await attach(p, "google-docs", wording);
+  expect((await service.search(phrase)).matches.map((m) => m.id)).toEqual([
+    next.fact.id,
+  ]);
+  const exact = await service.search("annual membership");
+  expect(exact.matches[0]?.id).toBe(next.fact.id);
+  expect(exact.matches.at(-1)?.via).toBe("keyword");
+  expect(exact.matches.length).toBeGreaterThan(1);
+}, 180000);
 
 test("New overlapping current prices withhold one property until an owner separates markets, regardless of import order", async () => {
   for (const pair of [
@@ -394,6 +518,9 @@ test("Private decisions, public paraphrases, read-only viewers and revocation st
   });
   await workspaceService(db, viewer).accept(invite.token);
   const readOnly = businessContext(db, viewer, scope, vault);
+  await expect(readOnly.search("subscription")).rejects.toMatchObject({
+    status: 403,
+  });
   expect((await readOnly.get()).facts).toHaveLength(0);
   await expect(readOnly.processing(source.id, route)).rejects.toMatchObject({
     status: 403,

@@ -202,6 +202,10 @@ export type ContextFact = ContextVersion & {
   history: ContextVersion[];
   articles: ContextReference[];
 };
+export type ContextSearchResult = {
+  matches: { id: string; via: "keyword" | "semantic" | "both" }[];
+  semanticAvailable: boolean;
+};
 export type BusinessContext = Omit<
   LocalContext,
   "documents" | "references" | "complete" | "websiteScope"

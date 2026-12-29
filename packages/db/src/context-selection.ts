@@ -1,10 +1,11 @@
 import {
   keywordLocations,
+  type ContextSearchResult,
   type ExecutionRole,
   type ModelPlan,
   type ModelRoute,
 } from "@repo/contracts";
-import { sql } from "drizzle-orm";
+import { hybridSearch, normalizedTerms as normalized } from "./context-search";
 import { contextDigest } from "./context-store";
 import { executionPlan } from "./automation";
 import { publicContextFacts, type PublicContextFact } from "./context-public";
@@ -20,15 +21,11 @@ type Task = {
 };
 export type Selection = {
   routes: ModelRoute[];
-  facts: (PublicContextFact & { matched: string[] })[];
+  facts: (PublicContextFact & {
+    matched: string[];
+    via?: ContextSearchResult["matches"][number]["via"];
+  })[];
 };
-const normalized = (v: string) =>
-  v
-    .normalize("NFKC")
-    .toLowerCase()
-    .replace(/[^\p{L}\p{M}\p{N}]+/gu, " ")
-    .trim();
-
 export function contextRoutes(plans: (ModelPlan | null)[]) {
   const routes = new Map<string, ModelRoute>();
   for (const plan of plans) {
@@ -109,11 +106,12 @@ export async function selectContext(
     );
   }
   if (!permitted.length) return { routes, facts: [] };
-  return { routes, facts: await rankContext(tx, task, permitted) };
+  return { routes, facts: await rankContext(tx, scope, task, permitted) };
 }
 
 export async function rankContext(
   tx: Tx,
+  scope: ProviderScope,
   { text, market }: Task,
   permitted: PublicContextFact[],
 ) {
@@ -135,37 +133,22 @@ export async function rankContext(
       ),
   );
   if (!candidates.length) return [];
-  candidates.sort((a, b) => a.key.localeCompare(b.key));
-  const config = languageName.toLowerCase();
-  const terms = [...new Set(subject.split(" ").filter(Boolean))].slice(0, 128);
-  if (!terms.length) return [];
-  const { rows } = await tx.execute<{ idx: number; matched: string[] }>(sql`
-    with settings as (
-      select coalesce((
-        select oid::regconfig from pg_catalog.pg_ts_config
-        where cfgnamespace='pg_catalog'::regnamespace and cfgname=${config}
-      ), 'pg_catalog.simple'::regconfig) as config
-    ), candidates as (
-      select idx, to_tsvector(config, phrase) document
-      from jsonb_to_recordset(${JSON.stringify(
-        candidates.map((c, idx) => ({
-          idx,
-          phrase: [c.text, c.product, c.plan, c.audience]
-            .filter(Boolean)
-            .join(" "),
-        })),
-      )}::jsonb) as item(idx int, phrase text), settings
-    ), search as (
-      select websearch_to_tsquery(config,${terms.join(" OR ")}) query,
-        to_tsvector(config, ${terms.join(" ")}) keywords from settings
-    ), ranked as (
-      select idx, array(select unnest(tsvector_to_array(document))
-        intersect select unnest(tsvector_to_array(keywords)) order by 1) matched,
-        ts_rank_cd(document,query) rank
-      from candidates, search where document @@ query
-    )
-    select idx, matched from ranked
-    order by cardinality(matched) desc, rank desc, idx limit 12
-  `);
-  return rows.map(({ idx, matched }) => ({ ...candidates[idx]!, matched }));
+  const byId = new Map(candidates.map((f) => [f.id, f]));
+  const { matches } = await hybridSearch(
+    tx,
+    scope,
+    candidates.map((f) => ({
+      id: f.id,
+      text: f.text,
+      keywords: [f.text, f.product, f.plan, f.audience]
+        .filter(Boolean)
+        .join(" "),
+    })),
+    [text],
+    languageName.toLowerCase(),
+    "any",
+  );
+  return matches
+    .slice(0, 12)
+    .map(({ id, matched, via }) => ({ ...byId.get(id)!, matched, via }));
 }
