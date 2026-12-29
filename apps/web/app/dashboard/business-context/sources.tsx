@@ -1,0 +1,508 @@
+import {
+  contextProvider,
+  type BusinessContext,
+  type ContextProvider,
+  type ContextSource,
+  type ContextStatus,
+} from "@repo/contracts";
+import {
+  ArrowRight,
+  ArrowUpRight,
+  CircleAlert,
+  Pause,
+  Play,
+  RefreshCw,
+  Unplug,
+} from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Badge } from "@/components/ui/badge";
+import { Button } from "@/components/ui/button";
+import { Card } from "@/components/ui/card";
+import { Modal } from "../modal";
+import { useMutation } from "../mutation";
+import { Connect, permissions } from "./connect";
+import {
+  Empty,
+  OriginIcon,
+  OriginLink,
+  type ContextActions,
+  navigate,
+  providerNames,
+  stamp,
+} from "./shared";
+
+const providers = ["slack", "notion", "google-docs"] as const;
+const labels = {
+  current: "Current",
+  syncing: "Syncing",
+  partial: "Partial",
+  paused: "Paused",
+  retry: "Retry scheduled",
+  reconnect: "Reconnect required",
+} satisfies Record<ContextStatus, string>;
+
+function SourceState({ status }: { status: ContextStatus }) {
+  const tone =
+    status === "current"
+      ? "bg-primary/10 text-primary"
+      : status === "paused"
+        ? "text-muted-foreground"
+        : status === "syncing"
+          ? "bg-chart-3/10 text-chart-3"
+          : "bg-chart-4/10 text-chart-4";
+  return (
+    <Badge variant="secondary" className={tone}>
+      {status === "syncing" && <RefreshCw className="animate-spin" />}
+      {labels[status]}
+    </Badge>
+  );
+}
+
+function SourceControls({
+  source,
+  actions,
+  reconnect,
+}: {
+  source: ContextSource;
+  actions: ContextActions;
+  reconnect?: () => void;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const { id, status } = source;
+  const paused = status === "paused";
+  const reconnecting = status === "reconnect";
+  const busy = actions.pending || status === "syncing";
+  function dismiss() {
+    actions.clear();
+    setConfirm(false);
+  }
+  return (
+    <div className="flex flex-wrap gap-2">
+      {reconnecting ? (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={busy || !reconnect}
+          onClick={reconnect}
+        >
+          Reconnect <ArrowUpRight />
+        </Button>
+      ) : (
+        <>
+          {!paused && (
+            <Button
+              size="sm"
+              variant="outline"
+              disabled={busy}
+              onClick={() => actions.submit({ action: "sync", id })}
+            >
+              <RefreshCw />
+              {status === "retry" || status === "partial"
+                ? "Retry"
+                : "Sync now"}
+            </Button>
+          )}
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={actions.pending}
+            onClick={() =>
+              actions.submit({ action: paused ? "resume" : "pause", id })
+            }
+          >
+            {paused ? (
+              <>
+                <Play />
+                Resume
+              </>
+            ) : (
+              <>
+                <Pause />
+                Pause
+              </>
+            )}
+          </Button>
+        </>
+      )}
+      <Button
+        size="sm"
+        variant="ghost"
+        className="text-muted-foreground"
+        disabled={actions.pending}
+        onClick={() => {
+          actions.clear();
+          setConfirm(true);
+        }}
+      >
+        <Unplug />
+        Disconnect
+      </Button>
+      {confirm && (
+        <Modal
+          title="Disconnect source?"
+          confirmation
+          pending={actions.pending}
+          close={dismiss}
+        >
+          <p className="text-sm leading-relaxed text-muted-foreground">
+            Stop reading{" "}
+            <strong className="text-foreground">{source.title}</strong> in this
+            project. Other selections will keep syncing independently.
+          </p>
+          {actions.error && <p role="alert">{actions.error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button
+              variant="outline"
+              disabled={actions.pending}
+              onClick={dismiss}
+            >
+              Cancel
+            </Button>
+            <Button
+              variant="destructive"
+              disabled={actions.pending}
+              onClick={() =>
+                actions.submit({ action: "disconnect", id }, dismiss)
+              }
+            >
+              Disconnect
+            </Button>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
+}
+
+function Source({
+  source,
+  actions,
+  authorize,
+}: {
+  source: ContextSource;
+  actions: ContextActions;
+  authorize?: (provider: ContextProvider) => void;
+}) {
+  const provider = contextProvider.safeParse(source.provider).data;
+  return (
+    <article
+      tabIndex={-1}
+      id={"source-" + source.id}
+      className="grid min-w-0 gap-3 scroll-mt-24 px-4 py-4 target:bg-primary/5 focus:bg-primary/5"
+    >
+      <div className="flex flex-wrap items-center gap-3">
+        <span className="text-muted-foreground">
+          <OriginIcon provider={source.provider} />
+        </span>
+        <div className="min-w-0 flex-1 basis-44">
+          <h3>
+            <OriginLink url={source.url}>{source.title}</OriginLink>
+          </h3>
+          <p className="text-xs text-muted-foreground">
+            {[providerNames[source.provider], source.account]
+              .filter(Boolean)
+              .join(" · ")}
+          </p>
+        </div>
+        <SourceState status={source.status} />
+        <Button
+          size="sm"
+          variant="ghost"
+          disabled={!source.count}
+          onClick={() =>
+            navigate(
+              {
+                tab: "knowledge",
+                source: source.id,
+                q: "",
+                kind: "",
+                product: "",
+                market: "",
+                status: "",
+              },
+              "push",
+            )
+          }
+        >
+          {source.count} {source.count === 1 ? "passage" : "passages"}
+          <ArrowRight />
+        </Button>
+      </div>
+      <div className="flex flex-wrap items-center justify-between gap-3 @lg:pl-7">
+        <dl className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
+          <div>
+            <dt className="text-muted-foreground">Last success</dt>
+            <dd>{stamp(source.succeededAt)}</dd>
+          </div>
+          <div>
+            <dt className="text-muted-foreground">Last attempt</dt>
+            <dd>{stamp(source.attemptedAt)}</dd>
+          </div>
+          {source.nextAt && (
+            <div>
+              <dt className="text-muted-foreground">
+                {source.status === "retry" ? "Next retry" : "Next check"}
+              </dt>
+              <dd>{stamp(source.nextAt)}</dd>
+            </div>
+          )}
+        </dl>
+        {provider && (
+          <SourceControls
+            source={source}
+            actions={actions}
+            reconnect={authorize ? () => authorize(provider) : undefined}
+          />
+        )}
+      </div>
+      {source.error && (
+        <p className="flex items-start gap-2 text-[13px] text-chart-4 @lg:pl-7">
+          <CircleAlert className="mt-0.5 size-4 shrink-0" />
+          {source.error}
+        </p>
+      )}
+    </article>
+  );
+}
+
+export function Sources({
+  data,
+  project,
+  account,
+  actions,
+}: {
+  data: BusinessContext;
+  project: string;
+  account: string;
+  actions: ContextActions;
+}) {
+  const params = useSearchParams();
+  const requested = params.get("connect");
+  const target = params.get("location");
+  const pending = data.pending;
+  const [connecting, setConnecting] = useState<ContextProvider | null>(null);
+  const auth = useMutation();
+  const ready = (provider: ContextProvider) =>
+    data.canConnect && data.providers?.includes(provider);
+  function authorize(provider: ContextProvider) {
+    if (!ready(provider) || auth.pending || actions.pending) return;
+    if (pending === provider)
+      return navigate(
+        { connect: provider, connectionFailed: "", cancelled: "" },
+        "replace",
+      );
+    setConnecting(provider);
+    auth.run(async (send) => {
+      const response = await send(
+        actions.path + "/authorize/" + provider,
+        "POST",
+        {},
+        {
+          CONTEXT_UNAVAILABLE:
+            "This connection is unavailable. Check the provider configuration and retry.",
+        },
+      );
+      const result: { url: string } = await response.json();
+      const url = new URL(result.url);
+      if (url.protocol !== "https:")
+        throw new Error("Couldn’t open the provider. Try again.");
+      window.location.assign(url);
+    });
+  }
+  useEffect(() => {
+    if (target && !requested)
+      document.getElementById("source-" + target)?.focus();
+  }, [target, requested]);
+  function dismiss() {
+    actions.clear();
+    navigate({ connect: "", connectionFailed: "", cancelled: "" }, "replace");
+  }
+  const external = data.sources.filter(
+    (s) => contextProvider.safeParse(s.provider).success,
+  );
+  const local = data.sources.filter(
+    (s) => !contextProvider.safeParse(s.provider).success,
+  );
+  return (
+    <div className="grid min-w-0 gap-7">
+      {data.canManage && (
+        <section className="grid min-w-0 gap-4">
+          <div>
+            <h2>Connect a source</h2>
+            <p className="mt-1 max-w-prose text-muted-foreground">
+              Choose a read-only connection for {project}. Preview the exact
+              links before you import. Each selection syncs independently.
+            </p>
+            <p className="mt-2 text-xs text-muted-foreground">
+              Signed in as {account}
+            </p>
+          </div>
+          {params.has("cancelled") && (
+            <div
+              role="status"
+              className="flex items-center justify-between gap-2 text-sm text-muted-foreground"
+            >
+              Connection cancelled. Nothing was imported.
+              <Button variant="ghost" size="sm" onClick={dismiss}>
+                Dismiss
+              </Button>
+            </div>
+          )}
+          {data.authorizing && (
+            <div
+              role="status"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-sm"
+            >
+              {providerNames[data.authorizing]} sign-in hasn’t finished. Retry
+              or cancel this connection.
+              <Button
+                size="sm"
+                variant="outline"
+                disabled={actions.pending}
+                onClick={() => actions.submit({ action: "cancel" }, dismiss)}
+              >
+                Cancel connection
+              </Button>
+            </div>
+          )}
+          {(params.has("connectionFailed") ||
+            (requested && requested !== pending)) && (
+            <div
+              role="alert"
+              className="flex flex-wrap items-center justify-between gap-2 rounded-lg border p-3 text-chart-4"
+            >
+              Connection incomplete or expired. Choose a provider and try again.
+              <Button variant="outline" size="sm" onClick={dismiss}>
+                Dismiss
+              </Button>
+            </div>
+          )}
+          {auth.error && (
+            <p role="alert" className="text-chart-4">
+              {auth.error}
+            </p>
+          )}
+          <div className="grid min-w-0 gap-3 @2xl:grid-cols-3">
+            {providers.map((provider) => (
+              <Card key={provider} className="min-w-0 gap-2 p-4">
+                <h3 className="flex items-center gap-2">
+                  <span className="rounded-md bg-muted p-2 text-primary">
+                    <OriginIcon provider={provider} />
+                  </span>
+                  {providerNames[provider]}
+                </h3>
+                <p className="mb-2 flex-1 text-[13px] text-muted-foreground">
+                  {permissions[provider].description}
+                </p>
+                <Button
+                  size="sm"
+                  variant="outline"
+                  aria-label={"Connect " + providerNames[provider]}
+                  disabled={
+                    !ready(provider) ||
+                    auth.pending ||
+                    actions.pending ||
+                    !!(pending && pending !== provider)
+                  }
+                  onClick={() => authorize(provider)}
+                >
+                  {!ready(provider) ? (
+                    "Setup required"
+                  ) : auth.pending && connecting === provider ? (
+                    "Connecting…"
+                  ) : pending === provider ? (
+                    "Choose links"
+                  ) : (
+                    <>
+                      Connect <ArrowUpRight />
+                    </>
+                  )}
+                </Button>
+              </Card>
+            ))}
+          </div>
+          {providers.some((provider) => !ready(provider)) && (
+            <p className="text-[13px] text-muted-foreground">
+              {!data.site
+                ? "Add a website in General to enable connections."
+                : !data.canConnect
+                  ? "Ask your administrator to set up secure credential storage before connecting a source."
+                  : "Ask your administrator to configure missing providers in Composio. Website information works without external accounts."}
+            </p>
+          )}
+          {pending && !requested && (
+            <p className="text-muted-foreground">
+              Finish choosing links for {providerNames[pending]} or{" "}
+              <Button
+                size="sm"
+                variant="link"
+                disabled={actions.pending}
+                onClick={() => actions.submit({ action: "cancel" }, dismiss)}
+              >
+                cancel connection
+              </Button>
+              .
+            </p>
+          )}
+          {pending && requested === pending && (
+            <Connect
+              key={pending}
+              project={project}
+              account={account}
+              provider={pending}
+              actions={actions}
+              reconnect={external.flatMap((s) =>
+                s.provider === pending && s.status === "reconnect" && s.url
+                  ? [{ url: s.url, title: s.title }]
+                  : [],
+              )}
+              close={dismiss}
+            />
+          )}
+        </section>
+      )}
+      {data.canManage && external.length > 0 && (
+        <section className="grid min-w-0 gap-3">
+          <h2>Connected locations</h2>
+          <Card className="gap-0 divide-y py-0">
+            {external.map((s) => (
+              <Source
+                source={s}
+                key={s.id}
+                actions={actions}
+                authorize={
+                  ready(contextProvider.parse(s.provider))
+                    ? authorize
+                    : undefined
+                }
+              />
+            ))}
+          </Card>
+        </section>
+      )}
+      <section className="grid min-w-0 gap-3">
+        <div>
+          <h2>Project sources</h2>
+          <p className="mt-1 text-muted-foreground">
+            The latest saved website scan, owner input and article examples.
+            Examples inform style only.
+          </p>
+        </div>
+        {local.length ? (
+          <Card className="gap-0 divide-y py-0">
+            {local.map((s) => (
+              <Source source={s} key={s.id} actions={actions} />
+            ))}
+          </Card>
+        ) : (
+          <Empty title="No project sources yet">
+            {data.canManage
+              ? "Save your website profile in General, then refresh the website here."
+              : "Ask the owner to add a website profile."}
+          </Empty>
+        )}
+      </section>
+    </div>
+  );
+}

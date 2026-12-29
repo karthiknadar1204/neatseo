@@ -30,6 +30,7 @@ import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
 import { SearchView } from "./search";
 import { Content } from "./content";
+import { BusinessContextPage } from "./business-context";
 import { PublishingSettings } from "./content/publishing-settings";
 import { AccountSettings, IntegrationPage, WebsiteRemoval } from "./settings";
 import { Github } from "../start/github";
@@ -170,6 +171,7 @@ export async function WorkspacePage({
         "content",
         "agents",
         "github",
+        "business-context",
         "publishing",
         "danger",
       ].includes(view) ||
@@ -295,6 +297,16 @@ export async function WorkspacePage({
           base={base + "&project=" + selected.id}
         />
       ));
+    } else if (view === "business-context") {
+      content = (
+        <BusinessContextPage
+          key={selected.id}
+          path={path + "/business-context"}
+          base={projectBase}
+          project={selected.name}
+          account={user.email}
+        />
+      );
     } else if (view === "publishing") {
       content = !selected.hostname ? (
         <>

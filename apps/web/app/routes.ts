@@ -13,6 +13,7 @@ export function researchSection(section?: string) {
 }
 
 export const settingsSections = new Map([
+  ["business-context", "business-context"],
   ["connections", "providers"],
   ["publishing", "publishing"],
   ["github", "github"],

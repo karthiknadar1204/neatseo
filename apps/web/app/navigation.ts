@@ -7,6 +7,7 @@ import {
   TriangleAlert,
   ArrowLeft,
   Bell,
+  BookOpen,
   CalendarDays,
   ChartNoAxesCombined,
   ChartColumn,
@@ -76,6 +77,14 @@ export function destinations(
   const integrations: Destination[] = [];
   if (project) {
     site.push(page("General", Settings, "/settings", "website brand profile"));
+    site.push(
+      page(
+        "Business context",
+        BookOpen,
+        "/settings/business-context",
+        "knowledge evidence sources slack notion google docs",
+      ),
+    );
     if (role === "owner")
       site.push(
         page(

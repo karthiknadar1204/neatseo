@@ -1,0 +1,310 @@
+"use client";
+
+import type { BusinessContext, ContextCommand } from "@repo/contracts";
+import {
+  BookOpen,
+  History,
+  LayoutDashboard,
+  ListChecks,
+  LockKeyhole,
+  Plug,
+  RefreshCw,
+} from "lucide-react";
+import { useSearchParams } from "next/navigation";
+import { useEffect, useState } from "react";
+import { Button } from "@/components/ui/button";
+import { Skeleton } from "@/components/ui/skeleton";
+import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { useMutation } from "../mutation";
+import { Activity, Overview } from "./overview";
+import { EvidenceDrawer, Knowledge, Review } from "./knowledge";
+import { Sources } from "./sources";
+import { navigate, needsReview, showTab, providerNames } from "./shared";
+
+const sections = [
+  ["overview", "Overview", LayoutDashboard],
+  ["sources", "Sources", Plug],
+  ["knowledge", "Knowledge", BookOpen],
+  ["review", "Review", ListChecks],
+  ["activity", "Activity", History],
+] as const;
+
+const notices = {
+  refresh: "Updated from the latest saved website data.",
+  review: "Review decision saved.",
+  cancel: "Connection cancelled.",
+  connect: "Selection confirmed. Check each location for sync status.",
+  sync: "Sync requested.",
+  pause: "Source paused.",
+  resume: "Source resumed.",
+  disconnect: "Source disconnected.",
+} satisfies Record<ContextCommand["action"], string>;
+
+function Loading() {
+  return (
+    <div
+      className="grid gap-5"
+      role="status"
+      aria-label="Loading business context"
+    >
+      <Skeleton className="h-10 w-full max-w-md" />
+      <Skeleton className="h-40 w-full" />
+      <Skeleton className="h-5 w-1/3" />
+      <Skeleton className="h-24 w-full" />
+    </div>
+  );
+}
+
+export function BusinessContextPage({
+  path,
+  base,
+  project,
+  account,
+}: {
+  path: string;
+  base: string;
+  project: string;
+  account: string;
+}) {
+  const params = useSearchParams();
+  const tab =
+    sections.find(([key]) => key === params.get("tab"))?.[0] ?? "overview";
+  const [data, setData] = useState<BusinessContext | null>(null);
+  const [reload, retry] = useState(true);
+  const [failure, setFailure] = useState("");
+  const [notice, setNotice] = useState("");
+  const [partialImport, setPartialImport] = useState("");
+  const [operation, setOperation] = useState<ContextCommand["action"]>();
+  const { run, error, pending, clearError } = useMutation();
+  const syncing = data?.sources.some((s) => s.status === "syncing");
+  useEffect(() => {
+    if (!notice) return;
+    const timeout = window.setTimeout(() => setNotice(""), 5000);
+    return () => window.clearTimeout(timeout);
+  }, [notice]);
+  useEffect(() => {
+    if (pending) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    let loading = false;
+    async function load() {
+      if (loading || signal.aborted) return;
+      loading = true;
+      try {
+        const response = await fetch(path, {
+          cache: "no-store",
+          redirect: "error",
+          signal,
+        });
+        if (signal.aborted) return;
+        if ([401, 403, 404].includes(response.status)) {
+          setData(null);
+          setFailure(
+            "Sign in with an account that has access to this project.",
+          );
+          return;
+        }
+        if (!response.ok) throw new Error();
+        const next: BusinessContext = await response.json();
+        if (!signal.aborted) {
+          setData(next);
+          setFailure("");
+        }
+      } catch {
+        if (!signal.aborted)
+          setFailure(
+            "Couldn’t load the latest business context. Check your connection and try again.",
+          );
+      } finally {
+        loading = false;
+        if (!signal.aborted) retry(false);
+      }
+    }
+    if (reload) void load();
+    const timer = syncing ? window.setInterval(load, 5000) : undefined;
+    window.addEventListener("focus", load);
+    return () => {
+      window.removeEventListener("focus", load);
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [path, pending, syncing, reload]);
+
+  function submit(command: ContextCommand, done?: () => void) {
+    setOperation(command.action);
+    setNotice("");
+    run(async (send) => {
+      const response = await send(path, "POST", command, {
+        CONTEXT_CHANGED:
+          "This selection changed. Reload the context and review the latest version.",
+        CONTEXT_PREVIEW_EXPIRED:
+          "This preview expired. Preview the selection again.",
+        CONTEXT_UNAVAILABLE:
+          "This source is unavailable. Check its access and try again.",
+      });
+      const next: BusinessContext = await response.json();
+      if (
+        command.action === "review" &&
+        new URL(location.href).searchParams.get("compare") === command.id
+      ) {
+        const updated = next.facts.find((f) =>
+          f.history.some((version) => version.id === command.id),
+        );
+        if (updated) navigate({ compare: updated.id }, "replace");
+      }
+      setData(next);
+      setFailure("");
+      if (command.action === "connect" && next.skipped) {
+        const requested = command.items.length;
+        setPartialImport(
+          `Saved ${requested - next.skipped} of ${requested} ${providerNames[command.provider]} ${requested === 1 ? "location" : "locations"}. ${next.skipped} skipped. Check access and preview the missing links again.`,
+        );
+      } else {
+        if (command.action === "connect") setPartialImport("");
+        setNotice(notices[command.action]);
+      }
+      done?.();
+    });
+  }
+  const actions = { path, pending, error, clear: clearError, submit };
+  const proposed = data?.facts.filter(needsReview).length;
+  return (
+    <div className="@container grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere">
+      <header className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h1>Business context</h1>
+          <p className="mt-1 text-muted-foreground">
+            Explore what Neatseo knows about {project} and check where it came
+            from.
+          </p>
+        </div>
+        {data?.canManage && (
+          <Button
+            variant="outline"
+            disabled={pending}
+            onClick={() => submit({ action: "refresh" })}
+          >
+            <RefreshCw
+              className={
+                pending && operation === "refresh" ? "animate-spin" : ""
+              }
+            />
+            Refresh website
+          </Button>
+        )}
+      </header>
+      <p
+        className="pointer-events-none fixed bottom-5 left-1/2 z-50 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg bg-popover px-4 py-2 text-center text-sm text-primary shadow-md ring-1 ring-border empty:hidden"
+        role="status"
+      >
+        {notice}
+      </p>
+      {data?.canManage && tab === "sources" && partialImport && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-chart-4/30 bg-chart-4/5 px-4 py-3"
+        >
+          <span>{partialImport}</span>
+          <Button
+            variant="outline"
+            size="sm"
+            onClick={() => setPartialImport("")}
+          >
+            Dismiss
+          </Button>
+        </div>
+      )}
+      {(failure || error) && (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-lg border border-chart-4/30 bg-chart-4/5 px-4 py-3"
+        >
+          <span>{failure || error}</span>
+          <Button
+            size="sm"
+            variant="outline"
+            onClick={() => {
+              clearError();
+              setFailure("");
+              retry(true);
+            }}
+          >
+            {failure ? "Try again" : "Reload context"}
+          </Button>
+        </div>
+      )}
+      {!data && !failure && <Loading />}
+      {data && (
+        <>
+          {!data.canManage && (
+            <div className="flex items-start gap-2 text-muted-foreground">
+              <LockKeyhole className="mt-0.5 size-4 shrink-0" />
+              You can view project information. Only the owner can see private
+              sources or make review decisions.
+            </div>
+          )}
+          <Tabs
+            value={tab}
+            onValueChange={(value) => {
+              clearError();
+              showTab(String(value));
+            }}
+            className="min-w-0 gap-5"
+          >
+            <div className="overflow-x-auto border-b">
+              <TabsList
+                aria-label="Business context"
+                variant="line"
+                className="w-full justify-between gap-0 px-0 pb-1 group-data-horizontal/tabs:h-14 @lg:w-fit @lg:gap-2 @lg:group-data-horizontal/tabs:h-10"
+              >
+                {sections.map(([key, title, Icon]) => (
+                  <TabsTrigger
+                    value={key}
+                    key={key}
+                    className="flex-none flex-col px-0 text-[11px] data-active:after:bg-primary @sm:px-1 @sm:text-xs @lg:flex-row @lg:px-2 @lg:text-sm"
+                    aria-label={title}
+                  >
+                    <Icon className="size-4 @lg:hidden" />
+                    {title}
+                    {key === "review" && !!proposed && (
+                      <span className="hidden rounded-md bg-chart-4/10 px-1.5 text-xs tabular-nums text-chart-4 @lg:inline">
+                        {proposed}
+                      </span>
+                    )}
+                  </TabsTrigger>
+                ))}
+              </TabsList>
+            </div>
+            <TabsContent value="overview">
+              <Overview data={data} base={base} />
+            </TabsContent>
+            <TabsContent value="sources">
+              <Sources
+                data={data}
+                project={project}
+                account={account}
+                actions={actions}
+              />
+            </TabsContent>
+            <TabsContent value="knowledge">
+              <Knowledge data={data} />
+            </TabsContent>
+            <TabsContent value="review">
+              <Review data={data} base={base} actions={actions} />
+            </TabsContent>
+            <TabsContent value="activity">
+              <Activity data={data} />
+            </TabsContent>
+          </Tabs>
+          {params.has("fact") && (
+            <EvidenceDrawer
+              data={data}
+              base={base}
+              id={params.get("fact") ?? ""}
+            />
+          )}
+        </>
+      )}
+    </div>
+  );
+}
