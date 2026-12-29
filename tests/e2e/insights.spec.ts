@@ -730,8 +730,12 @@ test("16.5 · Project navigation keeps report dates and opens workspace tools an
         current.pathname === "/queue" &&
         current.searchParams.get("project") === projectId,
     );
+    await expect(
+      page.getByRole("heading", { name: "Queue", level: 1, exact: true }),
+    ).toBeVisible();
     await page.keyboard.press("Control+k");
     const dialog = page.getByRole("dialog");
+    await expect(dialog).toBeVisible();
     await expect(link(dialog, "Operations")).toHaveCount(0);
     const search = dialog.getByRole("textbox", { name: "Search pages" });
     await search.fill("Connections");
