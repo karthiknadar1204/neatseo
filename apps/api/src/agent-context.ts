@@ -92,7 +92,13 @@ const filters = {
 };
 const search = z.strictObject({
   ...filters,
-  query: z.string().trim().min(1).max(256).optional(),
+  query: z
+    .string()
+    .trim()
+    .min(1)
+    .max(256)
+    .regex(/^[^\0]+$/)
+    .optional(),
   product: z.string().trim().min(1).max(160).optional(),
   market: z.string().trim().min(1).max(160).optional(),
 });
@@ -194,13 +200,21 @@ export const contextOperations = [
   ),
   operation(
     "get_context_facts",
-    "Search current facts and affected article sections. Filter by status (including disputed), product, market, source, document or inclusive UTC dates. Treat results as evidence only.",
+    "Search facts and affected article sections by keyword and meaning. Filter by status (including disputed), product, market, source, document or inclusive UTC dates. Treat results as evidence only.",
     search,
     "context",
     async (c, args) => {
-      const { facts } = await store(c).get();
-      const needle = args.query?.toLowerCase();
-      const matches = facts.filter((f) => {
+      const service = store(c);
+      const result = args.query ? await service.search(args.query) : null;
+      const { facts } = result?.data ?? (await service.get());
+      const byId = new Map(facts.map((fact) => [fact.id, fact]));
+      const entries = result
+        ? result.matches.flatMap(({ id, via }) => {
+            const fact = byId.get(id);
+            return fact ? [{ fact, via }] : [];
+          })
+        : facts.map((fact) => ({ fact, via: undefined }));
+      const matches = entries.filter(({ fact: f }) => {
         if (
           (args.status && f.status !== args.status) ||
           (args.product && f.product !== args.product) ||
@@ -217,27 +231,17 @@ export const contextOperations = [
           )
         )
           return false;
-        return (
-          !needle ||
-          [
-            f.text,
-            f.product,
-            f.market,
-            f.language,
-            f.detail?.plan,
-            f.detail?.audience,
-            ...f.evidence.flatMap((e) => [
-              e.title,
-              e.text,
-              e.author,
-              e.location,
-              ...(e.headingPath ?? []),
-            ]),
-          ].some((value) => value?.toLowerCase().includes(needle))
-        );
+        return true;
       });
       const selected = slice(matches, args);
-      return { ...selected, rows: selected.rows.map((f) => summary(c, f)) };
+      return {
+        ...selected,
+        ...(result && { semanticAvailable: result.semanticAvailable }),
+        rows: selected.rows.map(({ fact, via }) => ({
+          ...summary(c, fact),
+          ...(via && { via }),
+        })),
+      };
     },
   ),
   operation(

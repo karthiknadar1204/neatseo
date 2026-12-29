@@ -81,6 +81,54 @@ test("A project rejects unsolicited callbacks, unauthorized reads and unsupporte
       },
     );
     expect(unsupported.status()).toBe(400);
+    for (const query of ["    ", "a".repeat(257), "a\0b"]) {
+      const invalid = await page.request.post(endpoint + "/search", {
+        headers,
+        data: { query },
+      });
+      expect(invalid.status()).toBe(400);
+    }
+  });
+});
+
+test("A paraphrase retrieves the original fact across languages without exposing evidence in the search response", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { endpoint, path } = await website(page, user.id);
+    await page.goto(path + "&tab=knowledge");
+    const entry = page.getByRole("button").filter({ hasText: fact });
+    await expect(entry).toBeVisible();
+    const query = "Das Jahresabo beinhaltet sechs Schulungen.";
+    const response = page.waitForResponse(
+      (r) =>
+        r.url().endsWith(endpoint + "/search") &&
+        r.request().method() === "POST",
+    );
+    await search(page).fill(query);
+    const result = await response;
+    expect(result.ok()).toBe(true);
+    expect(result.headers()["cache-control"]).toContain("no-store");
+    const body = await result.json();
+    expect(body.semanticAvailable).toBe(true);
+    expect(await result.text()).not.toContain(fact);
+    expect(await result.text()).not.toContain(rules);
+    await expect(entry).toContainText("Similar meaning");
+    const id = (await entry.getAttribute("id"))?.replace(/^fact-/, "");
+    expect(body.matches).toContainEqual({ id, via: "semantic" });
+    await page.setViewportSize({ width: 390, height: 844 });
+    await entry.click();
+    const sheet = page.getByRole("dialog", { name: "Evidence and history" });
+    await expect(sheet.locator("blockquote")).toHaveText(fact);
+    await fitsPhone(page);
+    await page.keyboard.press("Escape");
+    await expect(search(page)).toHaveValue(query);
+    await search(page).fill("Owner fact 1");
+    await expect(entry).toContainText(/Keyword match|Keywords and meaning/);
+    await search(page).clear();
+    await expect(entry).not.toContainText(
+      /Similar meaning|Keyword match|Keywords and meaning/,
+    );
   });
 });
 
@@ -269,6 +317,13 @@ test("An assigned viewer cannot read private context or submit changes", async (
         });
         expect(await result.text()).not.toContain(fact);
         expect(await result.text()).not.toContain(rules);
+        const denied = await guest.request.post(endpoint + "/search", {
+          headers,
+          data: { query: "six training" },
+        });
+        expect(denied.status()).toBe(403);
+        expect(await denied.text()).not.toContain("matches");
+        expect(await denied.text()).not.toContain(fact);
         expect(
           (
             await guest.request.post(endpoint, {

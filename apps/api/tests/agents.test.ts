@@ -12,6 +12,7 @@ import {
 import {
   agentStore,
   businessContext,
+  warmContextEncoder,
   claimContext,
   dueContext,
   finishContext,
@@ -2392,11 +2393,25 @@ test("59B · grants isolate private evidence, exact versions and review requests
     const search = { query: "trois formations" };
     const direct = await post(reader, "get_context_facts", search, 200);
     expect(direct.total).toBe(1);
+    expect(typeof direct.semanticAvailable).toBe("boolean");
+    expect(["keyword", "both"]).toContain(direct.rows[0]?.via);
     expect(direct.rows[0]).toMatchObject({ text, status: "suggested" });
     const id = direct.rows[0].id;
     expect(await run(reader, "get_context_facts", search)).toEqual(direct);
     expect((await call("get_context_facts", search, 200)).result).toEqual(
       direct,
+    );
+    await warmContextEncoder();
+    const translated = {
+      query: "Im Jahrestarif sind drei Schulungen auf Französisch enthalten.",
+      status: "suggested",
+    };
+    const semantic = await post(reader, "get_context_facts", translated, 200);
+    expect(semantic.semanticAvailable).toBe(true);
+    expect(semantic.rows[0]).toMatchObject({ id, via: "semantic" });
+    expect(await run(reader, "get_context_facts", translated)).toEqual(semantic);
+    expect((await call("get_context_facts", translated, 200)).result).toEqual(
+      semantic,
     );
     const dashboard =
       rest +
@@ -2460,6 +2475,14 @@ test("59B · grants isolate private evidence, exact versions and review requests
     expect((await call("get_context_trace", event, 200)).result).toEqual(trace);
     expect(await run(reader, "get_context_trace", event)).toEqual(trace);
     const isolated = await other.connect(rest, "context");
+    const elsewhere = await other.post(
+      isolated,
+      "get_context_facts",
+      translated,
+      200,
+    );
+    expect(JSON.stringify(elsewhere)).not.toContain(id);
+    expect(JSON.stringify(elsewhere)).not.toContain(text);
     await other.post(isolated, "get_context_trace", event, 404);
     await other.post(isolated, "get_context_fact", { id }, 404);
     await writer.call("request_context_review", { id, reason }, 409);
@@ -2493,6 +2516,7 @@ test("59B · grants isolate private evidence, exact versions and review requests
     });
     await agentStore(database).revokeToken(reader.access_token);
     await post(reader, "get_context_fact", { id }, 401);
+    await post(reader, "get_context_facts", translated, 401);
   } finally {
     await other.close();
     await session.close();

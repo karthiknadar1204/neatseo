@@ -11,7 +11,7 @@ import {
   RefreshCw,
 } from "lucide-react";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useState } from "react";
+import { useCallback, useEffect, useState } from "react";
 import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
@@ -93,6 +93,11 @@ export function BusinessContextPage({
   const [operation, setOperation] = useState<ContextCommand["action"]>();
   const [checking, check] = useState<Processing>();
   const { run, error, pending, clearError } = useMutation();
+  const accessLost = useCallback(() => {
+    setData(null);
+    check(undefined);
+    setFailure("Sign in with an account that has access to this project.");
+  }, []);
   const syncing = data?.sources.some(
     (s) =>
       s.status === "syncing" ||
@@ -120,11 +125,7 @@ export function BusinessContextPage({
         });
         if (signal.aborted) return;
         if ([401, 403, 404].includes(response.status)) {
-          setData(null);
-          check(undefined);
-          setFailure(
-            "Sign in with an account that has access to this project.",
-          );
+          accessLost();
           return;
         }
         if (!response.ok) throw new Error();
@@ -162,7 +163,7 @@ export function BusinessContextPage({
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [path, pending, syncing, reload, error, checking]);
+  }, [path, pending, syncing, reload, error, checking, accessLost]);
 
   function submit(command: ContextCommand, done?: () => void) {
     if (pending || checking) return;
@@ -347,7 +348,7 @@ export function BusinessContextPage({
             </TabsContent>
             <TabsContent value="knowledge">
               {data.canManage && <Statement actions={actions} />}
-              <Knowledge data={data} />
+              <Knowledge data={data} path={path} accessLost={accessLost} />
             </TabsContent>
             <TabsContent value="review">
               <Review data={data} base={base} actions={actions} />

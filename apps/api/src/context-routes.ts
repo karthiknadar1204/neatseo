@@ -165,6 +165,28 @@ export function contextRoutes(
     c.json(list(await c.var.store.get(), c.var.attempt)),
   );
   api.post(
+    "/search",
+    json(
+      z.strictObject({
+        query: z
+          .string()
+          .check(
+            z.trim(),
+            z.minLength(1),
+            z.maxLength(256),
+            z.regex(/^[^\0]+$/),
+          ),
+      }),
+    ),
+    async (c) => {
+      const { matches, semanticAvailable } = await c.var.store.search(
+        c.req.valid("json").query,
+      );
+      c.header("Cache-Control", "no-store");
+      return c.json({ matches, semanticAvailable });
+    },
+  );
+  api.post(
     "/authorize/:provider",
     json(z.strictObject({ drive: z.optional(z.boolean()) })),
     async (c) => {

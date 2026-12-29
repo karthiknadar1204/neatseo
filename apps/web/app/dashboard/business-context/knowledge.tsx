@@ -5,6 +5,7 @@ import type {
   BusinessContext,
   ContextEvidence,
   ContextFact,
+  ContextSearchResult,
   ContextVersion,
 } from "@repo/contracts";
 import {
@@ -18,7 +19,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { articleHref } from "@/app/routes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -132,16 +133,26 @@ function sourceDetail(item: ContextEvidence) {
   return item.location;
 }
 
+type Match = ContextSearchResult["matches"][number]["via"];
+const matchLabels = {
+  semantic: "Similar meaning",
+  keyword: "Keyword match",
+  both: "Keywords and meaning",
+} satisfies Record<Match, string>;
+
 function FactRows({
   facts,
   review,
+  reasons,
 }: {
   facts: ContextFact[];
   review?: boolean;
+  reasons?: Map<string, Match>;
 }) {
   return (
     <Card className="gap-0 divide-y py-0">
       {facts.map((f) => {
+        const reason = reasons?.get(f.id);
         const origins = [
           ...new Set(f.evidence.map((e) => providerNames[e.provider])),
         ];
@@ -180,6 +191,7 @@ function FactRows({
               </span>
               <span className="block text-xs font-normal text-muted-foreground">
                 {[
+                  reason && matchLabels[reason],
                   ...origins,
                   stamp(f.at),
                   f.articles.length > 0 &&
@@ -199,40 +211,99 @@ function FactRows({
   );
 }
 
-export function Knowledge({ data }: { data: BusinessContext }) {
+type KnowledgeProps = {
+  data: BusinessContext;
+  path: string;
+  accessLost: () => void;
+};
+
+function useKnowledgeSearch(
+  { data, path, accessLost }: KnowledgeProps,
+  query: string,
+) {
+  const [response, setResponse] = useState<
+    ContextSearchResult & { key: string }
+  >();
+  const enabled = data.canManage && data.facts.length > 0 && !!query;
+  const key = JSON.stringify([path, query, data.facts.map((f) => f.id)]);
+  useEffect(() => {
+    if (!enabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    async function search() {
+      try {
+        const result = await fetch(path + "/search", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          cache: "no-store",
+          redirect: "error",
+          signal,
+          body: JSON.stringify({ query }),
+        });
+        if (signal.aborted) return;
+        if ([401, 403, 404].includes(result.status)) return accessLost();
+        if (!result.ok) throw new Error();
+        const payload: ContextSearchResult = await result.json();
+        if (!signal.aborted) setResponse({ ...payload, key });
+      } catch {
+        if (!signal.aborted)
+          setResponse({ key, matches: [], semanticAvailable: false });
+      }
+    }
+    const timer = window.setTimeout(search, 300);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [enabled, path, key, query, accessLost]);
+  return enabled && response?.key === key ? response : undefined;
+}
+
+export function Knowledge(props: KnowledgeProps) {
+  const { data } = props;
   const params = useSearchParams();
-  const query = (params.get("q") ?? "").trim().toLowerCase();
+  const text = (params.get("q") ?? "").trim();
+  const query = text.toLowerCase();
+  const result = useKnowledgeSearch(props, text);
+  const searching = !!query && !result;
+  const ranks = new Map(result?.matches.map(({ id }, i) => [id, i]));
+  const reasons = new Map(result?.matches.map(({ id, via }) => [id, via]));
   const source = params.get("source");
   const matches = data.facts.filter((f) => {
     for (const key of ["product", "market", "status", "kind"] as const) {
       if (params.get(key) && params.get(key) !== f[key]) return false;
     }
     if (source && !f.evidence.some((e) => e.sourceId === source)) return false;
-    return (
-      !query ||
-      [
-        f.text,
-        f.product,
-        f.market,
-        f.language,
-        f.detail?.plan,
-        f.detail?.audience,
-        f.detail?.publicText,
-        kindNames[f.kind],
-        stateNames[f.status],
-        ...f.evidence.flatMap((e) => [
-          e.title,
-          e.text,
-          e.author,
-          sourceDetail(e),
-          ...(e.headingPath ?? []),
-          ...(e.links ?? []).map((link) => link.text),
-          e.stage && stageNames[e.stage],
-          providerNames[e.provider],
-        ]),
-      ].some((v) => v?.toLowerCase().includes(query))
-    );
+    if (!query || ranks.has(f.id)) return true;
+    const exact = [
+      f.text,
+      f.product,
+      f.market,
+      f.language,
+      f.detail?.plan,
+      f.detail?.audience,
+      f.detail?.publicText,
+      kindNames[f.kind],
+      stateNames[f.status],
+      ...f.evidence.flatMap((e) => [
+        e.title,
+        e.text,
+        e.author,
+        sourceDetail(e),
+        ...(e.headingPath ?? []),
+        ...(e.links ?? []).map((link) => link.text),
+        e.stage && stageNames[e.stage],
+        providerNames[e.provider],
+      ]),
+    ].some((v) => v?.toLowerCase().includes(query));
+    if (exact) reasons.set(f.id, "keyword");
+    return exact;
   });
+  if (ranks.size)
+    matches.sort(
+      (a, b) =>
+        (ranks.get(a.id) ?? ranks.size) - (ranks.get(b.id) ?? ranks.size),
+    );
   const filtered = Object.keys(filters).some((name) => params.get(name));
   if (!data.facts.length)
     return (
@@ -258,7 +329,8 @@ export function Knowledge({ data }: { data: BusinessContext }) {
       <InputGroup className="w-full @lg:max-w-lg">
         <InputGroupInput
           type="search"
-          placeholder="Search entries and evidence"
+          maxLength={256}
+          placeholder="Search entries and evidence by keyword or meaning"
           aria-label="Search knowledge"
           value={params.get("q") ?? ""}
           onChange={(e) => navigate({ q: e.target.value }, "replace")}
@@ -305,6 +377,10 @@ export function Knowledge({ data }: { data: BusinessContext }) {
       <p className="text-xs text-muted-foreground" aria-live="polite">
         {matches.length} of {data.facts.length}{" "}
         {data.facts.length === 1 ? "entry" : "entries"}
+        {searching && " · Searching for related entries…"}
+        {result &&
+          !result.semanticAvailable &&
+          " · Keyword search only. Search by meaning is unavailable."}
       </p>
       {feedback.length > 0 && (
         <section className="grid gap-3">
@@ -315,16 +391,16 @@ export function Knowledge({ data }: { data: BusinessContext }) {
               never enter the review queue.
             </p>
           </header>
-          <FactRows facts={feedback} />
+          <FactRows facts={feedback} reasons={reasons} />
         </section>
       )}
       {otherEntries.length > 0 && (
         <section className="grid gap-3">
           {feedback.length > 0 && <h2>Business information</h2>}
-          <FactRows facts={otherEntries} />
+          <FactRows facts={otherEntries} reasons={reasons} />
         </section>
       )}
-      {!matches.length && (
+      {!matches.length && !searching && (
         <Empty title="No matching entries">
           Try another search or clear the filters.
         </Empty>
