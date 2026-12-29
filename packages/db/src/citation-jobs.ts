@@ -116,15 +116,22 @@ export async function prepareCitations(
           eq(versions.status, "ready"),
           isNull(versions.citationReview),
           sql`${versions.createdAt} > now() - interval '90 days'`,
-          sql`not exists (
-              select 1 from answers origin
+          sql`${versions.answerId} not in (
+              select origin.id from answers origin
               join checks start on start.id=origin.check_id
-              join checks c on c.comparison_id=start.comparison_id
-                and (c.workspace_id,c.project_id)=(start.workspace_id,start.project_id)
-              left join answers a on a.check_id=c.id
-              left join analysis_versions v on v.answer_id=a.id
-              where origin.id=${versions.answerId} and c.input->>'purpose'='measurement'
-              and (c.finished_at is null or v.status='queued')
+              where start.workspace_id=${scope.workspaceId}
+                and start.project_id=${scope.projectId}
+                and start.comparison_id in (
+                  select c.comparison_id from checks c
+                  where c.workspace_id=${scope.workspaceId}
+                    and c.project_id=${scope.projectId}
+                    and c.input->>'purpose'='measurement'
+                    and (c.finished_at is null or exists (
+                      select 1 from answers a
+                      join analysis_versions v on v.answer_id=a.id
+                      where a.check_id=c.id and v.status='queued'
+                    ))
+                )
             )`,
         ),
       )

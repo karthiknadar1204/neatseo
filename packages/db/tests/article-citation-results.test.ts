@@ -51,8 +51,9 @@ afterAll(async () => {
   await Promise.all([api.close(), owner.close()]);
 });
 
-async function setup() {
-  const workspaceId = (await agency.createWorkspace("Citation")).id;
+async function setup(existing?: { workspaceId: string; url: string }) {
+  const workspaceId =
+    existing?.workspaceId ?? (await agency.createWorkspace("Citation")).id;
   const projectId = (await agency.createProject(workspaceId, "Accounting")).id;
   const scope = { workspaceId, projectId };
   const set = await catalog(
@@ -60,7 +61,7 @@ async function setup() {
     scope,
     "Acme",
     "Books",
-    targetUrl,
+    existing?.url ?? targetUrl,
     questions,
   );
   const reports = reportService(api, actor, workspaceId, projectId);
@@ -502,6 +503,61 @@ test("a pending run delays only its own questions and replay cannot re-open a de
     ).rows,
   ).toEqual([]);
 }, 30000);
+
+test("queued analysis holds its comparison together while another project can scan the same comparison ID", async () => {
+  const first = await setup();
+  const sibling = "https://second.invalid/accounting";
+  const second = await setup({
+    workspaceId: first.scope.workspaceId,
+    url: sibling,
+  });
+  const run = randomUUID();
+  for (const [{ scope, date, measured }, url] of [
+    [first, targetUrl],
+    [second, sibling],
+  ] as const) {
+    const { workspaceId, projectId } = scope;
+    const site = siteService(api, actor, workspaceId, projectId);
+    await site.issue({ method: "dns", hostname: new URL(url).hostname });
+    await owner.db.execute(
+      sql`update verification_challenges set verified_at=now(),checked_at=now() where project_id=${projectId}`,
+    );
+    await measured(
+      [0, 1].map((prompt) => ({
+        prompt,
+        run,
+        date: date(1),
+        text: "Orbit offers invoicing.",
+        citations: [rival],
+      })),
+    );
+  }
+  const queued = required(
+    (
+      await owner.db.execute<{ id: string }>(sql`
+    update analysis_versions set status='queued'
+    where id=(select id from analysis_versions where project_id=${first.scope.projectId} limit 1)
+    returning id`)
+    ).rows[0],
+  );
+  const scanned = async (projectId: string) =>
+    (
+      await owner.db.execute(sql`
+    select id from analysis_versions where project_id=${projectId} and citation_review is not null`)
+    ).rows.length;
+  const scan = (scope: typeof first.scope) =>
+    prepareCitations(api, { ...scope, actorId: actor.id }, undefined);
+  await scan(first.scope);
+  expect(await scanned(first.scope.projectId)).toBe(0);
+  await scan(second.scope);
+  expect(await scanned(second.scope.projectId)).toBe(2);
+  expect(await scanned(first.scope.projectId)).toBe(0);
+  await owner.db.execute(
+    sql`update analysis_versions set status='ready' where id=${queued.id}`,
+  );
+  await scan(first.scope);
+  expect(await scanned(first.scope.projectId)).toBe(2);
+});
 
 test("verified publication records each approved question once and never moves the boundary on recheck or rollback", async () => {
   const { scope, scoped, date, measured, data, release } = await setup();
