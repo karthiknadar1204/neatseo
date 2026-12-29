@@ -1,3 +1,4 @@
+import { hasTable as table, templateIssues } from "./editorial-template";
 import type { EditorialIssue } from "@repo/contracts";
 import type { EditorialContext } from "./editorial-context";
 import { words } from "./article-evidence-sources";
@@ -326,15 +327,6 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
       `The search phrase appears ${repeats} times. Reduce repetition.`,
       input.keyword,
     );
-  const table = (text: string) =>
-    text.split("\n").some((line, index, all) => {
-      if (!line.includes("|") || !all[index - 1]?.includes("|")) return false;
-      const cells = line
-        .trim()
-        .replace(/^\||\|$/g, "")
-        .split("|");
-      return cells.length > 1 && cells.every((c) => /^:?-+:?$/.test(c.trim()));
-    });
   const summary = /^>\s*\*\*TL;DR/i.test(start!.text);
   if (plan.layout.summary && !input.disabledBlocks.includes("tldr") && !summary)
     report(
@@ -347,6 +339,7 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
     plan.archetype,
     plan.faq,
     input.disabledBlocks,
+    input.template,
   );
   if (layout.table && !table(start!.text))
     report(
@@ -430,6 +423,19 @@ export function editorialChecks(ctx: EditorialContext) {
   structuralChecks(updated, report);
   checkOriginality(updated, issues);
   const draft = checkLinks(updated, issues, fixes);
-  issues.push(...guidelineIssues(plan, draft.markdown));
+  const template = ctx.input.template;
+  if (template?.version) issues.push(...templateIssues(template, draft));
+  const rules = template?.version
+    ? {
+        ...plan,
+        avoidTerms: [
+          ...new Set([
+            ...(plan.avoidTerms ?? []),
+            ...template.forbiddenPhrases,
+          ]),
+        ],
+      }
+    : plan;
+  issues.push(...guidelineIssues(rules, draft.markdown));
   return { issues, fixes, draft, plan, score: editorialScore(issues) };
 }

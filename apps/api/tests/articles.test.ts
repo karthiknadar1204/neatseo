@@ -2,6 +2,11 @@ import { afterAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import {
   acceptInput,
+  canLockTemplate,
+  pageFormats,
+  starterTemplate,
+  type ArticleDetail,
+  type PageTemplates,
   type KeywordInput,
   type KeywordResponse,
   type ModelAttempt,
@@ -11,10 +16,13 @@ import {
   articleService,
   openDatabase,
   siteService,
+  setupService,
   workspaceService,
 } from "@repo/db";
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
+import { resolvePageTemplate } from "../../../packages/db/src/page-templates";
+import { inventory } from "../../../packages/db/tests/inventory-fixture";
 import { fingerprint } from "../../../packages/db/src/keyword-rules";
 import { requestId } from "../../../packages/db/src/research-provider";
 import { createApp } from "../src/app";
@@ -678,4 +686,291 @@ test("owner stores, retains and revokes encrypted picture access independently o
   expect(await (await owner.request(path)).json()).toMatchObject({
     pictureCovers: false,
   });
+}, 30000);
+
+test("template approval is scoped, preserves site edits, and detects concurrent versions", async () => {
+  const team = await project();
+  const { owner, verify, scope, base, workspace } = team;
+  const { workspaceId, projectId } = scope;
+  const path = base + "/projects/" + projectId + "/content/templates";
+  const read = async (): Promise<PageTemplates> => {
+    const response = await owner.request(path);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    return response.json();
+  };
+  expect((await app.request(path)).status).toBe(401);
+  expect((await owner.request(path)).status).toBe(409);
+  const site = await verify(projectId);
+  const starts = await read();
+  expect(starts.templates.map((t) => t.template.format)).toEqual([
+    ...pageFormats,
+  ]);
+  expect(
+    starts.templates.every((t) => t.template.version === 0 && !t.articles),
+  ).toBe(true);
+  expect(starts.examples).toEqual([]);
+  const guide = starterTemplate("guide", "en");
+  const approve = { action: "approve", template: guide };
+  const viewer = await assignedViewer(team);
+  expect((await viewer.request(path)).status).toBe(403);
+  expect((await viewer.request(path, approve)).status).toBe(403);
+  expect((await (await session()).request(path, approve)).status).toBe(404);
+  expect((await owner.request(path, { ...approve, projectId })).status).toBe(
+    400,
+  );
+  const setup = setupService(db, owner.user, scope);
+  await setup.edit({
+    houseRules: "Cite primary sources.",
+    disabledBlocks: ["faq"],
+  });
+  const snapshot = inventory();
+  const article = site + "guide";
+  snapshot.url = site;
+  snapshot.pages = [
+    { ...snapshot.pages[0]!, url: site },
+    {
+      ...snapshot.pages[0]!,
+      url: article,
+      purpose: "article",
+      language: "en-US",
+      h1: "Booking",
+      headings: ["Dates"],
+      text: "Navigation Booking Dates Choose a class that fits your schedule. Check the start date.",
+    },
+    {
+      ...snapshot.pages[0]!,
+      url: site + "autre",
+      purpose: "article",
+      language: "fr",
+    },
+    {
+      ...snapshot.pages[0]!,
+      url: "https://unrelated.example.org/guide",
+      purpose: "article",
+    },
+  ];
+  await sql`insert into site_inventories(workspace_id,project_id,url,exclusions,snapshot,status,next_at)
+  values(${workspaceId},${projectId},${site},'[]',${JSON.stringify(snapshot)}::text::jsonb,'completed',null)
+  on conflict(workspace_id,project_id) do update set snapshot=excluded.snapshot,status='completed',next_at=null`;
+  const options = await read();
+  expect(options.examples.map((e) => e.url)).toEqual([article, site + "autre"]);
+  expect(options.examples[0]?.excerpt).toBe(
+    "Choose a class that fits your schedule.",
+  );
+  expect(options.examples[1]?.excerpt).toBeUndefined();
+  for (const url of [
+    site,
+    site + "autre",
+    "https://unrelated.example.org/guide",
+    site + "missing",
+  ]) {
+    const result = await owner.request(path, {
+      ...approve,
+      template: { ...guide, examples: [url] },
+    });
+    expect(await result.json()).toEqual({ code: "TEMPLATE_EXAMPLE" });
+  }
+  const conflict = await owner.request(path, {
+    ...approve,
+    template: {
+      ...guide,
+      requiredBlocks: ["cta", "faq"],
+      optionalBlocks: guide.optionalBlocks.filter((b) => b !== "faq"),
+    },
+  });
+  expect(await conflict.json()).toEqual({ code: "TEMPLATE_CONFLICT" });
+  const first = { ...guide, examples: [article] };
+  const concurrent = await Promise.all(
+    ["First", "Second"].map((reader) =>
+      owner.request(path, { ...approve, template: { ...first, reader } }),
+    ),
+  );
+  expect(concurrent.map((response) => response.status).sort()).toEqual([
+    200, 409,
+  ]);
+  expect(await concurrent.find((r) => r.status === 409)!.json()).toEqual({
+    code: "TEMPLATE_CHANGED",
+  });
+  const current = (await read()).templates[0]!.template;
+  expect(current).toMatchObject({ version: 1, examples: [article] });
+  expect(current.approvedAt).not.toBeNull();
+  expect(await setup.preferences()).toMatchObject({
+    houseRules: "Cite primary sources.",
+    disabledBlocks: ["faq"],
+  });
+  await setup.edit({ disabledBlocks: ["cover", "faq"] });
+  const pinned = resolvePageTemplate(
+    (await setup.current()).setup,
+    "guide",
+    "en-US",
+    ["cover", "faq"],
+    false,
+  )!;
+  expect(pinned.prohibitedBlocks).toEqual(["cover", "faq"]);
+  expect(pinned.requiredBlocks).toEqual(["cta"]);
+  expect(
+    resolvePageTemplate(
+      (await setup.current()).setup,
+      "guide",
+      "fr",
+      [],
+      false,
+    ),
+  ).toBeUndefined();
+  const comparison = starterTemplate("comparison", "en");
+  const saves = await Promise.all(
+    [{ ...current, voice: "Explain one step at a time." }, comparison].map(
+      (template) => owner.request(path, { ...approve, template }),
+    ),
+  );
+  expect(saves.map((r) => r.status)).toEqual([200, 200]);
+  expect((await read()).templates.map((t) => t.template.version)).toEqual([
+    2, 1, 0, 0,
+  ]);
+  expect(pinned.version).toBe(1);
+  expect(pinned.voice).toBe(guide.voice);
+  await setup.edit({ disabledBlocks: ["comparison_table"] });
+  const resolved = resolvePageTemplate(
+    (await setup.current()).setup,
+    "comparison",
+    "en",
+    ["comparison_table"],
+    false,
+  )!;
+  expect(resolved.requiredBlocks).toEqual(["cta"]);
+  expect(resolved.prohibitedBlocks).toContain("comparison_table");
+  expect(resolved.conflicts[0]).toContain("comparison_table");
+  const sibling = await workspace.createProject(workspaceId, "Other site");
+  await verify(sibling.id);
+  const other = await owner.request(
+    base + "/projects/" + sibling.id + "/content/templates",
+  );
+  expect(
+    ((await other.json()) as PageTemplates).templates.every(
+      (t) => t.template.version === 0,
+    ),
+  ).toBe(true);
+}, 30000);
+
+test("locking requires the current approved article revision and keeps the original brief intact", async () => {
+  const team = await project();
+  const { owner, verify, scope, base, workspace } = team;
+  const { projectId, workspaceId } = scope;
+  const site = await verify(projectId);
+  const path = base + "/projects/" + projectId + "/content/templates";
+  const articleId = randomUUID();
+  const ideaId = randomUUID();
+  const command = { action: "lock", articleId, version: 0, revision: 1 };
+  const template = resolvePageTemplate(null, "guide", "en", [], true);
+  const input = {
+    profile: { url: site },
+    market: { language: "en" },
+    format: "guide",
+    ownerFacts: [],
+    instructions: "Private house rule",
+    keyword: "visits",
+    template,
+  };
+  const plan = {
+    title: "A first visit",
+    slug: "first-visit",
+    avoidTerms: ["Private phrase"],
+    description: "How to prepare",
+    reader: "First-time visitors",
+    introduction: "Start with the timetable.",
+  };
+  const markdown =
+    "# A first visit\n\nStart with the timetable.\n\n## Find a date\nCheck.\n\n## Reserve a seat\nBook.\n\n## Visit\nAttend.\n\n## Questions\n\n**What time?**\n\nNoon.";
+  const draft = {
+    markdown,
+    faqHeading: "Questions",
+    faq: [{ question: "What time?", answer: "Noon." }],
+  };
+  const revision = {
+    revision: 1,
+    title: plan.title,
+    description: plan.description,
+    markdown,
+    report: { issues: [], claims: [], scores: {} },
+  };
+  const evidence = {
+    site: { url: site, name: "Studio" },
+    facts: [],
+    sources: [],
+  };
+  const editorial = { state: "ready", revisions: [revision], decisions: [] };
+  await sql`insert into content_ideas(id,workspace_id,project_id,site,keyword,title,source,status)
+  values(${ideaId},${workspaceId},${projectId},${site},'visits',${plan.title},'owner','review')`;
+  await sql`insert into article_runs(id,workspace_id,project_id,idea_id,requester_id,context,input,memo,status,stage,step,next_at,editorial,plan,draft,evidence)
+  values(${articleId},${workspaceId},${projectId},${ideaId},${owner.user.id},'{}',${JSON.stringify(input)}::text::jsonb,'{}','completed','verify','Review',null,${JSON.stringify(editorial)}::text::jsonb,${JSON.stringify(plan)}::text::jsonb,${JSON.stringify(draft)}::text::jsonb,${JSON.stringify(evidence)}::text::jsonb)`;
+  expect(await (await owner.request(path, command)).json()).toEqual({
+    code: "TEMPLATE_OUTLINE",
+  });
+  const history = {
+    ...editorial,
+    state: "approved",
+    decisions: [
+      { revision: 1, action: "approve", at: new Date().toISOString() },
+    ],
+  };
+  await sql`update article_runs set editorial=${JSON.stringify(history)}::text::jsonb where id=${articleId}`;
+  const other = await workspace.createProject(workspaceId, "Sibling");
+  await verify(other.id);
+  expect(
+    (
+      await owner.request(
+        base + "/projects/" + other.id + "/content/templates",
+        command,
+      )
+    ).status,
+  ).toBe(404);
+  expect((await owner.request(path, { ...command, revision: 2 })).status).toBe(
+    409,
+  );
+  const detail = team.path + "/" + articleId;
+  const viewer = await assignedViewer(team);
+  const redacted = (await (
+    await viewer.request(detail)
+  ).json()) as ArticleDetail;
+  expect(redacted).toMatchObject({ template: null, writing: null });
+  expect(redacted.plan?.avoidTerms).toBeUndefined();
+  expect(redacted.currentTemplateVersion).toBeUndefined();
+  const article = (await (await owner.request(detail)).json()) as ArticleDetail;
+  expect(article).toMatchObject({ template, currentTemplateVersion: 0 });
+  expect(canLockTemplate(article)).toBe(true);
+  const result = await owner.request(path, command);
+  expect(result.status).toBe(200);
+  const saved = ((await result.json()) as PageTemplates).templates[0]!;
+  expect(saved).toMatchObject({
+    articles: 1,
+    template: {
+      format: "guide",
+      version: 1,
+      locked: true,
+      sections: ["Find a date", "Reserve a seat", "Visit"],
+    },
+  });
+  expect((await owner.request(path, command)).status).toBe(409);
+  const edited = {
+    ...saved.template,
+    sections: ["Choose a date", "Reserve a seat", "Visit"],
+  };
+  expect(
+    (await owner.request(path, { action: "approve", template: edited })).status,
+  ).toBe(409);
+  expect(
+    (
+      await owner.request(path, {
+        action: "approve",
+        template: { ...edited, locked: false },
+      })
+    ).status,
+  ).toBe(200);
+  const after = (await (await owner.request(detail)).json()) as ArticleDetail;
+  expect(after).toMatchObject({ template, currentTemplateVersion: 2 });
+  expect(canLockTemplate(after)).toBe(false);
+  const [original] =
+    await sql`select input from article_runs where id=${articleId}`;
+  expect(original!.input).toEqual(input);
 }, 30000);

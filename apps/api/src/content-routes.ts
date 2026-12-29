@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import {
   articleCommand,
   contentCommand,
+  pageTemplateCommand,
   queueImprovement,
   resourceId,
   type CurrentUser,
@@ -11,6 +12,7 @@ import {
 import {
   articleService,
   contentService,
+  pageTemplateService,
   WorkspaceError,
   type Database,
 } from "@repo/db";
@@ -120,30 +122,17 @@ export function contentRoutes(
       workspaceId: string;
       projectId: string;
       articles: ReturnType<typeof articleService>;
+      templates: ReturnType<typeof pageTemplateService>;
       content: ReturnType<typeof contentService>;
     };
   }>();
   api.use("*", async (c, next) => {
     const projectId = id(c.req.param("projectId") ?? "", resourceId);
     c.set("projectId", projectId);
-    c.set(
-      "content",
-      contentService(
-        database,
-        c.var.actor,
-        { workspaceId: c.var.workspaceId, projectId },
-        vault,
-      ),
-    );
-    c.set(
-      "articles",
-      articleService(
-        database,
-        c.var.actor,
-        { workspaceId: c.var.workspaceId, projectId },
-        vault,
-      ),
-    );
+    const scope = { workspaceId: c.var.workspaceId, projectId };
+    c.set("templates", pageTemplateService(database, c.var.actor, scope));
+    c.set("content", contentService(database, c.var.actor, scope, vault));
+    c.set("articles", articleService(database, c.var.actor, scope, vault));
     return next();
   });
   api.get("/topics/:id", async (c) =>
@@ -164,6 +153,10 @@ export function contentRoutes(
   });
   api.get("/overview", async (c) =>
     c.json(await contentOverview(c.var.content, control, githubConfigured)),
+  );
+  api.get("/templates", async (c) => c.json(await c.var.templates.list()));
+  api.post("/templates", json(pageTemplateCommand), async (c) =>
+    c.json(await c.var.templates.change(c.req.valid("json"))),
   );
   api.get("/articles", async (c) => {
     const { articles } = c.var;

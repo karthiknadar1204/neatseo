@@ -3,13 +3,20 @@ import {
   articleOutline,
   articleSubmission,
   modelTask,
+  starterTemplate,
+  templateHeadings,
   type ArticlePlan,
   type ArticleReview,
   type EvidenceSheet,
+  type PinnedTemplate,
 } from "@repo/contracts";
 import { checkSubmission, submittedBody } from "../src/article-writer-intake";
-import { draftOutline } from "../src/article-input";
-import { selectWriting } from "../src/article-style";
+import { articleFormat, draftOutline } from "../src/article-input";
+import {
+  pageConstraints,
+  profileVoice,
+  selectWriting,
+} from "../src/article-style";
 import { type ArticleInput, ArticlePark } from "../src/article-runtime";
 import {
   articleLayout,
@@ -22,6 +29,7 @@ import {
   reviewScores,
   selectQuestions,
   sharedTopics,
+  templateOutlineIssues,
 } from "../src/article-writer-plan";
 import { articleRequest, formatArticle } from "../src/article-writer-text";
 import {
@@ -448,7 +456,12 @@ test("writing uses a complete related article, respects language and excludes th
   };
   const { writing } = selectWriting(settings);
   expect(writing.examples).toEqual([
-    { url: post.url, title: post.h1, text: post.text },
+    {
+      url: post.url,
+      title: post.h1,
+      text: post.text,
+      reason: expect.stringContaining("topic relevance"),
+    },
   ]);
   const request = articleRequest(
     { ...input, writing, instructions: "Keep UK spelling." },
@@ -467,10 +480,21 @@ test("writing uses a complete related article, respects language and excludes th
     selectWriting({ ...settings, target: post.url + "/?ref=x" }).writing
       .examples[0]?.url,
   ).toBe(other.url);
-  expect(selectWriting({ ...settings, pages: [home] }).writing).toMatchObject({
-    examples: [],
-    siteCopy: home.text,
-  });
+  const starter = selectWriting({ ...settings, pages: [home] }).writing;
+  expect(starter.examples).toBeEmpty();
+  expect(starter).not.toHaveProperty("siteCopy");
+  const claim = {
+    kind: "writingStyle" as const,
+    url: home.url,
+    quote: home.text,
+    value: "Use promotional copy.",
+  };
+  expect(
+    profileVoice({ writingStyle: claim.value, claims: [claim] }, home.url),
+  ).toBe("");
+  expect(
+    profileVoice({ writingStyle: "Plain English", claims: [claim] }, home.url),
+  ).toBe("Plain English");
   const short = {
     ...post,
     headings: [],
@@ -482,6 +506,125 @@ test("writing uses a complete related article, respects language and excludes th
       (e) => e.url,
     ),
   ).toEqual([post.url, other.url]);
+});
+
+test("approved templates select matching examples and keep their structure and calls to action across runs", () => {
+  const home = input.pages[0]!;
+  const pages = ["guide", "comparison", "other", "fr"].map((name) => ({
+    ...home,
+    url: url + name,
+    purpose: "article" as const,
+    language: name === "fr" ? "fr" : "en-GB",
+    text: "Approved article " + name,
+    fingerprint: name,
+    headings,
+  }));
+  const styles = (["guide", "comparison"] as const).map((format, i) => {
+    const template: PinnedTemplate = {
+      ...starterTemplate(format, "en"),
+      approvedAt: input.now,
+      version: 2,
+      locked: true,
+      conflicts: [],
+      examples: [pages[i]!.url, pages[3]!.url, home.url],
+    };
+    const settings = {
+      pages: [home, ...pages],
+      site: url,
+      language: input.market.language,
+      template,
+      keyword: phrase,
+      namedAuthor: false,
+      target: null,
+    };
+    const { writing } = selectWriting(settings);
+    expect(writing.examples.map((e) => e.url)).toEqual([pages[i]!.url]);
+    expect(writing.examples[0]?.reason).toContain(format);
+    expect(
+      selectWriting({ ...settings, target: pages[i]!.url }).writing.examples,
+    ).toBeEmpty();
+    const archetype = format === "comparison" ? "comparison" : "tutorial";
+    const layout = articleLayout("spring", archetype, [faq], [], template);
+    for (const id of ["summer", "autumn", "winter"]) {
+      expect(articleLayout(id, archetype, [faq], [], template)).toEqual(layout);
+    }
+    expect(layout.table).toBe(format === "comparison");
+    const brief = { ...input, writing, template, format };
+    const selected: ArticlePlan = {
+      ...plan,
+      archetype,
+      layout,
+      gain: { ...plan.gain, where: template.sections[0]! },
+      sections: plan.sections.map((section, index) => ({
+        ...section,
+        heading: template.sections[index]!,
+      })),
+    };
+    const request = articleRequest(brief, sheet, selected);
+    expect(modelTask.safeParse(request).success).toBeTrue();
+    expect(request.state.facts).toEqual(sheet.facts);
+    const skill = request.state.writing.pageSkill!;
+    expect(skill.metadata).toMatchObject({ format, version: "2" });
+    expect(skill.content).toContain(template.cta);
+    for (const heading of template.sections)
+      expect(skill.content).toContain(heading);
+    const body = headings.reduce(
+      (markdown, heading, index) =>
+        markdown.replace("## " + heading, "## " + template.sections[index]),
+      text.replace("## Frequently", template.cta + "\n\n## Frequently"),
+    );
+    const draft = formatArticle(body, brief, sheet, selected);
+    expect(draft.markdown).toContain(template.cta);
+    expect(draft.markdown).not.toContain("[**Studio**]");
+    const actual = templateHeadings(draft.markdown, draft.faqHeading);
+    expect(actual).toEqual(template.sections);
+    expect(templateOutlineIssues(actual, template)).toBeEmpty();
+    expect(
+      templateOutlineIssues([...template.sections].reverse(), template),
+    ).not.toBeEmpty();
+    expect(
+      templateOutlineIssues([...template.sections, "Extra"], template),
+    ).not.toBeEmpty();
+    return skill.content;
+  });
+  expect(styles[0]).not.toBe(styles[1]);
+});
+
+test("published anchors and mandatory exclusions take precedence without changing the approved template", () => {
+  const original: PinnedTemplate = {
+    ...starterTemplate("guide", "en"),
+    version: 1,
+    approvedAt: input.now,
+    conflicts: [],
+    sections: headings,
+    requiredLinks: [url + "calendar", sources[0]!.url],
+    requiredBlocks: ["faq", "tldr", "cta"],
+    optionalBlocks: ["cover", "visuals"],
+    prohibitedBlocks: ["comparison_table"],
+  };
+  const linkedSections = ["Published instructions", headings[1]!];
+  const resolved = pageConstraints(original, { linkedSections }, false, url)!;
+  expect(resolved.sections).toEqual([
+    ...linkedSections,
+    headings[0]!,
+    headings[2]!,
+  ]);
+  expect(resolved.requiredLinks).toEqual([sources[0]!.url]);
+  expect(resolved.conflicts).toHaveLength(2);
+  expect(original.sections).toEqual(headings);
+  expect(original.conflicts).toBeEmpty();
+  expect(
+    articleLayout("spring", "comparison", [faq], ["faq"], resolved),
+  ).toEqual({
+    summary: true,
+    table: false,
+    faq: false,
+  });
+  expect(templateOutlineIssues(headings, resolved)).not.toBeEmpty();
+  const prior = [{ title: plan.title, headings, slug: plan.slug }];
+  expect(
+    outlineIssues(plan, { ...input, prior, template: original }),
+  ).toBeEmpty();
 });
 
 test("body and FAQ link citations belong to the right section with no duplicate links or stale markers", () => {
@@ -641,6 +784,7 @@ test("whole-article preflight reports structure, source, FAQ and safety correcti
   const body =
     "Evaluate the lesson length. Account for transit and personal commitments. ";
   const article = articleSubmission.parse({
+    format: "comparison",
     title: plan.title,
     slug: plan.slug,
     primary_keyword: phrase,
@@ -673,6 +817,31 @@ test("whole-article preflight reports structure, source, FAQ and safety correcti
     disabledBlocks: [],
   };
   expect(checkSubmission(article, site)).toEqual([]);
+  const format = articleFormat({
+    keyword: article.primary_keyword,
+    selected: article.format,
+  });
+  expect(format).toBe("comparison");
+  expect(articleFormat({ keyword: "evening vs morning" })).toBe("comparison");
+  expect(
+    articleFormat({ keyword: phrase, original: { purpose: "landing" } }),
+  ).toBe("landing");
+  const template: PinnedTemplate = {
+    ...starterTemplate(format, "en"),
+    conflicts: [],
+    version: 1,
+    approvedAt: input.now,
+    forbiddenPhrases: ["transit and personal commitments"],
+  };
+  expect(
+    checkSubmission(article, { ...site, template }).map((issue) => issue.id),
+  ).toEqual(["template-outline", "template-phrases"]);
+  expect(
+    checkSubmission(article, {
+      ...site,
+      template: { ...template, sections: headings, forbiddenPhrases: [] },
+    }),
+  ).toEqual([]);
   const invalid = checkSubmission(
     {
       ...article,

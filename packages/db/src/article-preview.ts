@@ -52,7 +52,14 @@ export function articleWordCount(lines: string[], language: string) {
 export function articlePreview(
   data: Pick<
     ArticleDetail,
-    "plan" | "draft" | "evidence" | "target" | "editorial" | "createdAt"
+    | "plan"
+    | "draft"
+    | "evidence"
+    | "target"
+    | "editorial"
+    | "createdAt"
+    | "focus"
+    | "template"
   >,
   prefs: Pick<SetupPreferences, "author" | "language">,
 ): ArticleDetail["preview"] {
@@ -69,8 +76,10 @@ export function articlePreview(
     [...revisions].reverse().find((r) => r.origin !== "verify")?.at ??
     published;
   const { lines } = proseLines(draft.markdown);
-  const description = excerpt(lines, plan.description, prefs.language);
-  const count = articleWordCount(lines, prefs.language);
+  const language =
+    data.focus?.language || data.template?.language || prefs.language;
+  const description = excerpt(lines, plan.description, language);
+  const count = articleWordCount(lines, language);
   const publisher = { "@type": "Organization", name: site.name, url: site.url };
   const author = prefs.author
     ? { "@type": "Person", ...prefs.author }

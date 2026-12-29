@@ -229,12 +229,14 @@ export function articleService(
     const preview = library
       ? sql<{
           markdown: string;
+          language: string | null;
           svg: string | null;
           readyAt: string;
         } | null>`case
         when ${runs.status}='completed' and ${projection.review}='ready' and ${runs.draft}->>'markdown' is not null and ${latestManuscript}
         then jsonb_build_object(
           'markdown', ${runs.draft}->>'markdown',
+          'language', ${runs.input}#>>'{market,language}',
           'readyAt', coalesce(${runs.editorial}#>>'{revisions,-1,report,at}', ${runs.editorial}#>>'{revisions,-1,at}'),
           'svg', case when octet_length(${runs.draft}#>>'{cover,svg}') <= ${64 * 1024}
             then ${runs.draft}#>>'{cover,svg}' end
@@ -272,7 +274,7 @@ export function articleService(
                 reviewPreview: {
                   words: articleWordCount(
                     proseLines(preview.markdown).lines,
-                    prefs.language,
+                    preview.language || prefs.language,
                   ),
                   svg: preview.svg,
                   readyAt: preview.readyAt ?? row.updatedAt.toISOString(),
@@ -381,6 +383,8 @@ export function articleService(
         .select({
           ...currentSummary(required(site)),
           recoverable: recoverableReview,
+          format: sql<ArticleDetail["format"] | null>`${runs.input}->>'format'`,
+          template: sql<ArticleDetail["template"]>`${runs.input}->'template'`,
           writing:
             role === "owner"
               ? sql<
@@ -415,6 +419,7 @@ export function articleService(
         .where(and(forSite(required(site).url), eq(runs.id, id)));
       const data = required(row);
       const {
+        format,
         requester,
         job,
         publicationJob,
@@ -482,11 +487,20 @@ export function articleService(
         role === "owner" && requester === actor.id
           ? await tracePreviews(tx, scope, requester, keys)
           : null;
-      if (role !== "owner" && rowData.editorial)
-        for (const revision of rowData.editorial.revisions)
+      if (role !== "owner") {
+        rowData.template = null;
+        if (rowData.plan) delete rowData.plan.avoidTerms;
+        for (const revision of rowData.editorial?.revisions ?? [])
           delete revision.support;
+      }
       const article = dates({
         ...rowData,
+        ...(format && { format }),
+        ...(role === "owner" &&
+          format && {
+            currentTemplateVersion:
+              site?.setup?.pageTemplates?.[format]?.version ?? 0,
+          }),
         receipts: data.receipts.map(({ receipt }, i) => ({
           ...receipt,
           ...summaries?.get(keys[i]!),
@@ -764,7 +778,7 @@ export function articleService(
           (idea.status === "approved" && !state.timing.canStart)
         )
           unavailable();
-        await enqueueArticle(tx, state, idea, command.target);
+        await enqueueArticle(tx, state, idea, command.target, command.format);
         if (idea.status !== "scheduled")
           await changeIdea(tx, state, idea, {
             status: "scheduled",

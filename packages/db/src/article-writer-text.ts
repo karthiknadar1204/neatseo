@@ -54,7 +54,7 @@ export function articleRequest(
           ]
         : []),
       modes[archetype],
-      "Use writing.houseRules to resolve any conflict with these format suggestions. Keep a requested short checklist to one line per item under its heading. For compactItems give exactly that many single-line Markdown list items and nothing else in that section. Give it once, without a second list, repeated heading or commentary. Keep each item actionable. Avoid every excluded term throughout the copy.",
+      "Apply writing.houseRules and the approved writing.pageSkill.content before these format suggestions. Keep a requested short checklist to one line per item under its heading. For compactItems give exactly that many single-line Markdown list items and nothing else in that section. Give it once, without a second list, repeated heading or commentary. Keep each item actionable. Avoid every excluded term throughout the copy.",
       ...(input.requireSources
         ? [
             "Use specific external facts from the supplied research to support the reader's decision. Give each such fact its own [f…] marker with the actual ID. First-party [S…] references alone do not meet this requirement. If the plan uses only site pages, add a relevant supported example from the evidence, never an unrelated citation.",
@@ -70,7 +70,9 @@ export function articleRequest(
       "Use each passage to check the facts, then explain them in your own words. Rebuild examples, lists and table cells from the decisions the reader needs to make. Keep proper names and verified values, but avoid repeating source wording, including strings of eight words. Keep the evidence marker with the supported statement.",
       layout.table
         ? "Follow the opening with the planned Markdown table before any H2. Use short cells, headers, a separator row, and a final decision row when appropriate."
-        : "Do not put a table in the opening.",
+        : input.disabledBlocks.includes("comparison_table")
+          ? "Do not include a table anywhere in the article."
+          : "Do not put a table in the opening.",
       "Use only supplied fact IDs, in square brackets such as [f2]. Within a paragraph, put the marker for each source on the most specific statement once. Use at most one marker per table row. Keep recommendations separate from factual statements. Avoid grouping IDs inside one pair of brackets.",
       input.internalLinks
         ? "For product claims cite an actual site ID such as [S1]. Link each relevant guide or tool once, in the one section where the reader needs it, using the exact supplied URL and page title. Keep product details in this section. Skip indexes and the homepage for this link."
@@ -126,6 +128,7 @@ type WritingInput = Pick<
   | "pages"
   | "history"
   | "target"
+  | "template"
   | "internalLinks"
   | "disabledBlocks"
   | "requireSources"
@@ -356,6 +359,7 @@ export function formatArticle(
   }
   const home = URL.parse("/", sheet.site.url)?.href;
   const mayLink =
+    !input.template &&
     input.internalLinks &&
     !input.disabledBlocks.includes("cta") &&
     home &&

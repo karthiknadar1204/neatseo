@@ -4,7 +4,8 @@ import type { Database } from "./index";
 import { matches, type ProviderScope } from "./provider-targets";
 import { spendingAccess } from "./provider-access";
 import { articleRuns as runs } from "./article-schema";
-import { enqueueArticle } from "./article-input";
+import { articleFormat, enqueueArticle } from "./article-input";
+import { resolvePageTemplate } from "./page-templates";
 import { contentState } from "./content-view";
 import {
   changeIdea,
@@ -90,8 +91,20 @@ export async function submitArticle(
       ...current.snapshot.pages.map((p) => p.url),
       ...(state.research.input?.history.pages ?? []).map((p) => p.url),
     ];
+    const format = articleFormat({
+      selected: article.format,
+      keyword: idea.keyword,
+    });
+    const template = resolvePageTemplate(
+      site.setup,
+      format,
+      market.language,
+      prefs.disabledBlocks,
+      !!article.format,
+    );
     const blocking = checkSubmission(article, {
       ...settings,
+      template,
       language: market.language,
       domain: new URL(site.url).hostname,
       intent: idea.intent ?? "",

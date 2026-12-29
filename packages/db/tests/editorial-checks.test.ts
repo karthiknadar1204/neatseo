@@ -1,3 +1,9 @@
+import { starterTemplate, type JudgmentAnswers } from "@repo/contracts";
+import {
+  styleTask,
+  styleResult,
+  passedTemplateReview,
+} from "../src/editorial-template";
 import { expect, test } from "bun:test";
 import {
   modelTask,
@@ -1191,4 +1197,118 @@ test("optional layout choices cannot suppress a published question section", () 
   expect(
     hasMissingSection({ ...ctx, draft: { ...ctx.draft, ...article } }),
   ).toBe(false);
+});
+
+function templatedArticle() {
+  const ctx = context();
+  ctx.input.template = {
+    ...starterTemplate("guide", "en"),
+    approvedAt: ctx.input.now,
+    version: 1,
+    locked: true,
+    sections: ctx.plan.sections.map((s) => s.heading),
+    cta: "Choose your evening lesson.",
+    requiredLinks: [ctx.evidence.sources[0]!.url],
+    forbiddenPhrases: ["instant success"],
+    conflicts: [],
+  };
+  ctx.draft.markdown += "\n\n" + ctx.input.template.cta;
+  return ctx;
+}
+
+test("an approved outline, destination, call to action and excluded terms are checked on the final copy", () => {
+  const ctx = templatedArticle();
+  expect(codes(ctx)).toEqual([]);
+  const original = ctx.draft.markdown;
+  for (const change of [
+    original.replace("## Lesson schedule", "### Lesson schedule"),
+    original.replace("## Lesson schedule", "## Extra section"),
+    original + "\n\n## An unapproved section\n\n" + practice,
+  ]) {
+    ctx.draft.markdown = change;
+    expect(codes(ctx)).toContain("template_outline");
+  }
+  ctx.draft.markdown = original.replace(ctx.input.template!.cta, "");
+  expect(codes(ctx)).toContain("template_cta");
+  ctx.draft.markdown = original.replaceAll(
+    ctx.evidence.sources[0]!.url,
+    "https://unapproved.example/",
+  );
+  expect(codes(ctx)).toContain("template_link");
+  ctx.draft.markdown = original + "\n\nINSTANT **success**.";
+  expect(codes(ctx)).toContain("site_voice");
+  ctx.draft.markdown = original;
+  ctx.input.template!.requiredBlocks.push("faq");
+  expect(codes(ctx)).toContain("template_faq");
+});
+
+test("the pinned Eve skill reaches a separate review and every style decision must pass", () => {
+  const ctx = templatedArticle();
+  const task = styleTask(ctx);
+  expect(modelTask.safeParse(task).success).toBe(true);
+  expect(task.state).toMatchObject({
+    writing: {
+      pageSkill: {
+        content: expect.stringContaining(ctx.input.template!.cta),
+        metadata: { format: "guide", language: "en", version: "1" },
+      },
+    },
+  });
+  const answers: JudgmentAnswers = Object.fromEntries(
+    Object.keys(task.questions).map((key) => [
+      key,
+      { type: "noul" as const, noul: 0.96 },
+    ]),
+  );
+  const { issues, scores } = styleResult(answers);
+  expect(issues).toHaveLength(0);
+  expect(passedTemplateReview(ctx.input.template, scores, ctx.draft)).toBe(
+    true,
+  );
+  for (const key of Object.keys(answers)) {
+    const missing = { ...answers };
+    delete missing[key];
+    const incomplete = styleResult(missing);
+    expect(incomplete.issues[0]).toMatchObject({
+      code: "unjudged",
+      severity: "block",
+    });
+    expect(
+      passedTemplateReview(ctx.input.template, incomplete.scores, ctx.draft),
+    ).toBe(false);
+    const unsure = styleResult({
+      ...answers,
+      [key]: { type: "noul", noul: 0.5 },
+    });
+    expect(unsure.issues[0]?.code).toBe("unjudged");
+    expect(
+      passedTemplateReview(ctx.input.template, unsure.scores, ctx.draft),
+    ).toBe(false);
+    const failed = styleResult({
+      ...answers,
+      [key]: { type: "noul", noul: 0.1 },
+    });
+    expect(failed.issues[0]).toMatchObject({ code: key, severity: "block" });
+  }
+  ctx.draft.markdown = ctx.draft.markdown.replace(
+    "## Study practice",
+    "## Replaced",
+  );
+  expect(passedTemplateReview(ctx.input.template, scores, ctx.draft)).toBe(
+    false,
+  );
+});
+
+test("required headings may repeat while copied prose remains blocked", () => {
+  const ctx = templatedArticle();
+  ctx.corpus = [
+    {
+      title: "Study before work",
+      slug: "morning",
+      keyword: "morning study",
+      markdown: ctx.draft.markdown,
+    },
+  ];
+  expect(codes(ctx)).not.toContain("heading_overlap");
+  expect(codes(ctx)).toContain("opening_overlap");
 });

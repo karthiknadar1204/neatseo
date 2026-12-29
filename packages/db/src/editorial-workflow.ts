@@ -46,6 +46,12 @@ export function repairMode(
 ) {
   if (preflight) return "numeric";
   if (patches < patchLimit) return "patch";
+  if (
+    patches <= patchLimit + 1 &&
+    blocking.length &&
+    blocking.every((i) => i.code === "word_count")
+  )
+    return "patch";
   const needsRewrite = blocking.some((issue) =>
     ["source_overlap", "style_overlap", "site_voice"].includes(issue.code),
   );

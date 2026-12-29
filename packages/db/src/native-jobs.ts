@@ -273,6 +273,9 @@ export async function runNativeJob(
         internalLinks: sql<boolean>`(${runs.input}->>'internalLinks')::boolean`,
         plan: runs.plan,
         draft: runs.draft,
+        template: sql<
+          import("@repo/contracts").PinnedTemplate | null
+        >`${runs.input}->'template'`,
         editorial: runs.editorial,
         requester: runs.requesterId,
         status: runs.status,

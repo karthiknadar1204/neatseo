@@ -192,6 +192,7 @@ export { researchService } from "./research-service";
 export { researchNoteService } from "./research-notes";
 export { runResearchJob, dueResearchProjects } from "./research-jobs";
 export { contentService } from "./content-service";
+export { pageTemplateService } from "./page-templates";
 export {
   dueContentProjects,
   runContentJob,

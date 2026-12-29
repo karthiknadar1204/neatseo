@@ -341,6 +341,10 @@ export async function runContentJob(
     };
     const row = state.first;
     if (!row) return finish("No approved topics are available.");
+    if (check.page && check.page.ideaId !== state.next?.id)
+      return finish(
+        "The next idea changed. Select a page format for the new topic.",
+      );
     state.config.check = check;
     await saveContent(tx, state, state.config, lease);
     return { state, row, kind: "pick", request: check.id };
@@ -442,7 +446,11 @@ export async function runContentJob(
           reason,
         });
         message = reason;
-        if (config.check && ++config.check.refused >= 4) config.check = null;
+        if (
+          config.check &&
+          (config.check.page?.ideaId === row.id || ++config.check.refused >= 4)
+        )
+          config.check = null;
       } else {
         await enqueueArticle(
           tx,

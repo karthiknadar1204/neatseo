@@ -2,13 +2,22 @@ import {
   safeUrl,
   type ArticleSubmission,
   type EvidenceSheet,
+  type PinnedTemplate,
+  templateHeadings,
+  templateLimits,
 } from "@repo/contracts";
 import { ArticlePark } from "./article-runtime";
-import { articleSlug, duplicateTitle } from "./article-writer-plan";
+import {
+  articleSlug,
+  duplicateTitle,
+  templateOutlineIssues,
+} from "./article-writer-plan";
+import { introducedTerms } from "./article-guidelines";
 import { eligibleHost, pageKey } from "./article-evidence-sources";
 import { normalizeKeyword } from "./research-choices-math";
 
 type SubmissionSite = {
+  template?: PinnedTemplate;
   language: string;
   domain: string;
   intent: string;
@@ -71,14 +80,37 @@ export function checkSubmission(
     issue("heading-hierarchy", "Use each heading level in order.");
   const sections = headings.filter((m) => m[1] === "##");
   if (
-    sections.length < 3 ||
-    sections.length > 9 ||
+    sections.length < templateLimits.minSections ||
+    sections.length > templateLimits.maxSections ||
     new Set(sections.map((s) => s[2])).size !== sections.length
   )
     issue(
       "sections",
       "Provide three to nine distinct H2 sections. Supply any FAQ separately.",
     );
+  const { template } = site;
+  if (template?.version) {
+    for (const reason of templateOutlineIssues(
+      templateHeadings(markdown, null),
+      template,
+    ))
+      issue("template-outline", reason);
+    const terms = introducedTerms(
+      "",
+      [article.title, article.meta_description, all].join("\n"),
+      { avoidTerms: template.forbiddenPhrases },
+    );
+    if (terms.length)
+      issue(
+        "template-phrases",
+        "Remove wording excluded by the approved template: " + terms.join(", "),
+      );
+    if (template.requiredBlocks.includes("faq") && !faq.length)
+      issue(
+        "faq-required",
+        "Supply the FAQ required by the approved template.",
+      );
+  }
   const tokenizer = new Intl.Segmenter(site.language, { granularity: "word" });
   const words = (s: string) =>
     [...tokenizer.segment(s.toLowerCase().replace(/\]\([^)]*\)/g, "]"))]
@@ -142,7 +174,11 @@ export function checkSubmission(
       "title-not-near-duplicate",
       "Choose a title distinct from existing pages and articles.",
     );
-  if (faq.length && site.disabledBlocks.includes("faq"))
+  if (
+    faq.length &&
+    (site.disabledBlocks.includes("faq") ||
+      template?.prohibitedBlocks.includes("faq"))
+  )
     issue(
       "faq-disabled",
       "Remove the FAQ to respect this site's content preferences.",

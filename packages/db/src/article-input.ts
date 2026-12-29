@@ -9,17 +9,24 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
-import type { ArticleSubmission, WriterSettings } from "@repo/contracts";
+import type {
+  ArticleSubmission,
+  CrawlPage,
+  PageFormat,
+  WriterSettings,
+} from "@repo/contracts";
 import { selectContext, taskRoutes } from "./context-selection";
 import { executionPlan } from "./automation";
 import { sourceFor } from "./native-plan";
 import { bindScheduledMerge } from "./publication-policy";
-import { selectWriting } from "./article-style";
+import { selectWriting, pageConstraints, profileVoice } from "./article-style";
+import { resolvePageTemplate } from "./page-templates";
+import { pageKey } from "./article-evidence-sources";
 import { urlSegment } from "./article-writer-plan";
 import type { ArticleInput } from "./article-runtime";
 import type { ContentState } from "./content-view";
 import type { Idea } from "./content-schema";
-import { matchesBlockedTopic } from "./research-choices-math";
+import { matchesBlockedTopic, pageTypeOf } from "./research-choices-math";
 import { researchSite } from "./research-site";
 import { matches, type ProviderScope } from "./provider-targets";
 import { articleRuns as runs } from "./article-schema";
@@ -95,11 +102,30 @@ export function draftOutline(markdown: string) {
   };
 }
 
+export function articleFormat({
+  selected,
+  known,
+  original,
+  keyword,
+}: {
+  selected?: PageFormat;
+  known?: { format: PageFormat | null; archetype: string };
+  original?: Pick<CrawlPage, "purpose">;
+  keyword: string;
+}): PageFormat {
+  if (selected) return selected;
+  if (known?.format) return known.format;
+  if (known?.archetype === "comparison") return "comparison";
+  if (original?.purpose === "landing") return "landing";
+  return pageTypeOf(keyword) === "versus" ? "comparison" : "guide";
+}
+
 export async function enqueueArticle(
   tx: Tx,
   state: ContentState,
   idea: Idea,
   destination: string | null | ArticleSubmission,
+  requestedFormat?: PageFormat,
 ) {
   const submission =
     typeof destination === "object" && destination !== null
@@ -158,6 +184,10 @@ export async function enqueueArticle(
       title: sql<string>`${runs.plan}->>'title'`,
       slug: sql<string>`${runs.plan}->>'slug'`,
       archetype: sql<string>`${runs.plan}->>'archetype'`,
+      format: sql<PageFormat | null>`${runs.input}->>'format'`,
+      live: sql<
+        string | null
+      >`case when ${runs.context}#>>'{publication,live,status}'='live' then ${runs.context}#>>'{publication,live,url}' end`,
       keyword: sql<string>`${runs.input}->>'keyword'`,
       markdown: sql<
         string | null
@@ -176,7 +206,36 @@ export async function enqueueArticle(
     .limit(1000);
   const source = site && sourceFor(site, actor);
   const inspection = site?.setup?.repositoryReview?.inspection;
+  const settings = config.writer ?? defaultWriter;
+  const original = pages.find((page) => page.url === target);
+  const priorPage = target
+    ? recent.find((row) => row.live && pageKey(row.live) === pageKey(target))
+    : undefined;
+  const checked = config.check?.page;
+  const chosen =
+    requestedFormat ??
+    submission?.format ??
+    (checked?.ideaId === idea.id ? checked.format : undefined);
+  const format = articleFormat({
+    selected: chosen,
+    known: priorPage,
+    original,
+    keyword: idea.keyword,
+  });
+  const template = pageConstraints(
+    resolvePageTemplate(
+      site?.setup,
+      format,
+      input.market.language,
+      prefs.disabledBlocks,
+      !!chosen && !target,
+    ),
+    original,
+    settings.internalLinks,
+    idea.site,
+  );
   const { writing, recent: published } = selectWriting({
+    template,
     site: idea.site,
     pages,
     keyword: idea.keyword,
@@ -192,6 +251,7 @@ export async function enqueueArticle(
           }
         : undefined,
   });
+  const voice = profileVoice(profile, current.snapshot.home?.url ?? idea.site);
   const prior: ArticleInput["prior"] = recent.map(
     ({ title, slug, keyword, archetype, markdown, hue }) => ({
       title,
@@ -240,7 +300,6 @@ export async function enqueueArticle(
     state.first?.id === idea.id
   )
     await bindScheduledMerge(tx, scope, site, idea.id, id);
-  const settings = config.writer ?? defaultWriter;
   const authorization = await articleAuthorization(
     tx,
     scope,
@@ -293,9 +352,11 @@ export async function enqueueArticle(
       minFacts: strictMinimumFacts(),
       target,
       instructions: prefs.houseRules,
+      format,
+      ...(template && { template }),
       writing,
-      style: profile.writingStyle,
-      tone: profile.writingStyle,
+      style: voice,
+      tone: voice,
       ownerFacts: [
         ...new Set([...prefs.ownerFacts, ...business.facts.map((f) => f.text)]),
       ],
@@ -303,7 +364,12 @@ export async function enqueueArticle(
       colors: current.snapshot.design.colors,
       prior,
       crossSite: rows.map((r) => r.signature),
-      disabledBlocks: prefs.disabledBlocks,
+      disabledBlocks: [
+        ...new Set([
+          ...prefs.disabledBlocks,
+          ...(template?.prohibitedBlocks ?? []),
+        ]),
+      ],
       disabledArchetypes: prefs.disabledTypes,
       latinSlugs: settings.latinSlugs,
       cachedSheet:

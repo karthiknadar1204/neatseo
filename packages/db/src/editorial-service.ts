@@ -1,3 +1,4 @@
+import { passedTemplateReview } from "./editorial-template";
 import { invalidSupport, proofChanged } from "./context-dependencies";
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import {
@@ -191,6 +192,12 @@ export async function changeEditorial(
       approve &&
       (history.state !== "ready" ||
         !current.report ||
+        !run.draft ||
+        !passedTemplateReview(
+          run.input.template,
+          current.report.scores,
+          run.draft,
+        ) ||
         current.report.issues.some((i) => i.severity === "block") ||
         current.report.claims.some((c) => c.verdict === "unjudged") ||
         (await proofChanged(

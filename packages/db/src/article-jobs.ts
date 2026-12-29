@@ -117,7 +117,10 @@ export function applyEditorialDecision(
     state: "approved" as const,
     decisions: [...history.decisions, decision],
   };
-  if (approved({ plan, draft, editorial: accepted }) !== revision.revision)
+  if (
+    approved({ input: row.input, plan, draft, editorial: accepted }) !==
+    revision.revision
+  )
     return;
   patch.editorial = accepted;
   patch.step = "Approved for implementation";

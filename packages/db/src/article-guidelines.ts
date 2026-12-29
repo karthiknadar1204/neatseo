@@ -1,17 +1,12 @@
-import type { ArticlePlan, EditorialIssue } from "@repo/contracts";
+import {
+  guidelineTokens as tokens,
+  type ArticlePlan,
+  type EditorialIssue,
+} from "@repo/contracts";
 import { inlineCode, inlineLink, proseLines } from "./editorial-check-numbers";
 import { sectionBlocks } from "./editorial-judge-sections";
 
 export const minimumArticleWords = 700;
-
-const segments = new Intl.Segmenter("und", { granularity: "word" });
-
-function tokens(text: string) {
-  return [...segments.segment(text.normalize("NFKC").toLowerCase())]
-    .filter((word) => word.isWordLike)
-    .map((word) => word.segment)
-    .join(" ");
-}
 
 function prose(markdown: string) {
   return proseLines(markdown)

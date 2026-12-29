@@ -69,14 +69,37 @@ function checkCorpus(
   { draft, input, plan, corpus }: EditorialContext,
   issues: EditorialIssue[],
 ) {
-  const here = features(plan.title, draft.markdown, input.keyword);
+  const template = input.template;
+  const variableText = (markdown: string) => {
+    if (!template?.version) return markdown;
+    const body = markdown
+      .split("\n")
+      .filter(
+        (line) =>
+          !line.startsWith("## ") ||
+          !template.sections.includes(line.slice(3).trim()),
+      )
+      .join("\n");
+    return template.requiredBlocks.includes("cta")
+      ? body.replace(template.cta, "")
+      : body;
+  };
+  const here = features(
+    plan.title,
+    variableText(draft.markdown),
+    input.keyword,
+  );
   const recent = corpus
     .filter((p) => !input.target || p.slug !== urlSegment(input.target))
     .slice(0, 20);
   const frequency = new Map<string, number>();
   const own = new Set(here.phrases);
   for (const entry of recent) {
-    const other = features(entry.title, entry.markdown, entry.keyword);
+    const other = features(
+      entry.title,
+      variableText(entry.markdown),
+      entry.keyword,
+    );
     const match = here.opening.find((s) => other.opening.includes(s));
     if (match)
       issues.push({

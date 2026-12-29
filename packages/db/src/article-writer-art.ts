@@ -710,7 +710,7 @@ export function visualContext(
     keyword: input.keyword,
     angle: plan.angle,
     language: input.market.language,
-    style: input.style,
+    style: input.template?.voice || input.style,
   };
 }
 
@@ -808,7 +808,9 @@ export async function illustrateFigures(
           "\n"
         : "") +
       [
-        " Respond NONE if a visual would add nothing. Otherwise send up to " +
+        (input.template?.requiredBlocks.includes("visuals")
+          ? " Supply at least one evidence-backed visual. If the verified evidence cannot support one, respond NONE. Send up to "
+          : " Respond NONE if a visual would add nothing. Otherwise send up to ") +
           max +
           " blocks, each tied to a different planned section. Keep factual labels short and in the article language. Select a process, timeline, comparison or decision from the article.",
         "Return each diagram in this format, with a single line of JSON for ROWS. No Markdown fences, SVG or additional fields.",

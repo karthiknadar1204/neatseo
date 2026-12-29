@@ -2,6 +2,7 @@ import type {
   WriterSettings,
   ContentItem,
   ContentStatus,
+  PageFormat,
 } from "@repo/contracts";
 import { sql } from "drizzle-orm";
 import {
@@ -37,7 +38,12 @@ export type ContentSettings = {
   alerts: Record<string, string>;
   earliest: string | null;
   message: string | null;
-  check: { id: string; manual: boolean; refused: number } | null;
+  check: {
+    id: string;
+    manual: boolean;
+    refused: number;
+    page?: { ideaId: string; format: PageFormat };
+  } | null;
 };
 export type Verification = {
   visibilityChecks?: string[];

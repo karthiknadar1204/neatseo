@@ -286,6 +286,9 @@ test("the brief is judged independently of general style and late repairs stay b
     repairMode(2, false, [{ ...blockers[0]!, code: "unsupported_claim" }]),
   ).toBe("fallback");
   expect(repairMode(2, true, blockers)).toBe("numeric");
+  const short = [{ ...blockers[0]!, code: "word_count" }];
+  expect(repairMode(3, false, short)).toBe("patch");
+  expect(repairMode(4, false, short)).toBe("fallback");
 });
 const issue: EditorialIssue = {
   code: "unsupported_number",

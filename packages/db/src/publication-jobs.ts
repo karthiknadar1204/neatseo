@@ -273,6 +273,9 @@ export async function acquirePublication(
         initial: sql<string[]>`${runs.input}->'ownerFacts'`,
         plan: runs.plan,
         draft: runs.draft,
+        template: sql<
+          import("@repo/contracts").PinnedTemplate | null
+        >`${runs.input}->'template'`,
         editorial: runs.editorial,
         previewId: sql<string>`${runs.context}#>>'{native,view,id}'`,
         previewStatus: sql<string>`${runs.context}#>>'{native,view,status}'`,

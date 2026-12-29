@@ -1,4 +1,4 @@
-import { evidencePassages } from "@repo/contracts";
+import { evidencePassages, proseLines } from "@repo/contracts";
 import { belongsTo } from "./article-evidence-sources";
 import type { EditorialIssue } from "@repo/contracts";
 import type { EditorialContext } from "./editorial-context";
@@ -6,18 +6,7 @@ import type { EditorialContext } from "./editorial-context";
 export const inlineLink = /\[([^[\]\n]*)\]\(([^()\n]*)\)/gu;
 export const inlineCode = /`+[^`\n]*`+/g;
 
-export function proseLines(markdown: string) {
-  let fence = "";
-  const lines = markdown.split("\n").map((line) => {
-    const delimiter = line.match(/^ {0,3}(`{3,}|~{3,})(.*)$/);
-    if (!delimiter) return fence ? "" : line;
-    if (!fence) fence = delimiter[1]!;
-    else if (delimiter[1]!.startsWith(fence) && !delimiter[2]!.trim())
-      fence = "";
-    return "";
-  });
-  return { lines, unclosed: !!fence };
-}
+export { proseLines };
 
 function cells(line: string) {
   const visible = line

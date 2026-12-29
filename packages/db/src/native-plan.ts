@@ -1,3 +1,4 @@
+import { passedTemplateReview } from "./editorial-template";
 import { invalidSupport, proofChanged } from "./context-dependencies";
 import { randomUUID, createHash } from "node:crypto";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
@@ -236,7 +237,11 @@ export function nativeDestination(
   };
 }
 export function approved(
-  run: Pick<ArticleRun, "plan" | "editorial" | "draft">,
+  run: Pick<ArticleRun, "plan" | "editorial" | "draft"> &
+    (
+      | { input: Pick<ArticleRun["input"], "template"> }
+      | { template: ArticleRun["input"]["template"] | null }
+    ),
 ) {
   const { plan, editorial, draft } = run;
   const last = editorial?.revisions.at(-1);
@@ -244,6 +249,11 @@ export function approved(
     draft &&
     editorial?.state === "approved" &&
     last?.report &&
+    passedTemplateReview(
+      "input" in run ? run.input.template : (run.template ?? undefined),
+      last.report.scores,
+      draft,
+    ) &&
     !last.report.issues.some((i) => i.severity === "block") &&
     last.revision === editorial.decisions.at(-1)?.revision &&
     last.title === plan.title &&

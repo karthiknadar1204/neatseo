@@ -8,6 +8,8 @@ import type {
   KeywordResponse,
   ModelAttempt,
   ModelTask,
+  PageFormat,
+  PinnedTemplate,
   WriterSettings,
   WriterTask,
 } from "@repo/contracts";
@@ -18,6 +20,8 @@ import type {
 import type { Market } from "./keyword-rules";
 
 export type ArticleInput = {
+  format?: PageFormat;
+  template?: PinnedTemplate;
   business?: import("./context-selection").Selection;
   improvement?: import("@repo/contracts").Improvement;
   runId: string;
@@ -40,9 +44,8 @@ export type ArticleInput = {
   instructions: string;
   writing?: {
     skills: { path: string; text: string }[];
-    examples: { url: string; title: string; text: string }[];
+    examples: { url: string; title: string; text: string; reason?: string }[];
     namedAuthor?: boolean;
-    siteCopy?: string;
     repositorySha?: string;
   };
   style: string;

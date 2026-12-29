@@ -367,8 +367,17 @@ export function contentService(
           return save("Resumed content automation");
         case "check":
           if (config.pause || config.check || state.active) changed();
+          if ("ideaId" in command && command.ideaId !== state.next?.id)
+            changed();
           run();
-          config.check = { id: randomUUID(), manual: true, refused: 0 };
+          config.check = {
+            id: randomUUID(),
+            manual: true,
+            refused: 0,
+            ...("format" in command && {
+              page: { ideaId: command.ideaId, format: command.format },
+            }),
+          };
           config.message = null;
           return save("Requested a schedule check");
         case "order":
