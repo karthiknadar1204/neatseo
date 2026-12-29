@@ -1,4 +1,4 @@
-import type { BusinessContext } from "@repo/contracts";
+import { Activity } from "./activity";
 import Link from "next/link";
 import {
   ArrowRight,
@@ -14,20 +14,12 @@ import { Button } from "@/components/ui/button";
 import { Badge } from "@/components/ui/badge";
 import { Card } from "@/components/ui/card";
 import { articleHref, projectHref } from "@/app/routes";
-import {
-  Empty,
-  type ContextView,
-  navigate,
-  needsReview,
-  openProof,
-  showTab,
-  stamp,
-} from "./shared";
+import { Empty, type ContextView, needsReview, showTab } from "./shared";
 
 export function Overview({ data, base }: ContextView) {
   const decisions = data.facts.filter(needsReview);
   const active = data.facts.filter(
-    (f) => f.status !== "withdrawn" && f.status !== "rejected",
+    (f) => !["withdrawn", "superseded", "rejected"].includes(f.status),
   );
   const articles = new Map(
     data.facts.flatMap((f) =>
@@ -175,89 +167,6 @@ export function Overview({ data, base }: ContextView) {
           )}
         </section>
       </div>
-    </div>
-  );
-}
-
-export function Activity({
-  data,
-  compact,
-}: {
-  data: BusinessContext;
-  compact?: boolean;
-}) {
-  const entries = compact ? data.activity.slice(0, 4) : data.activity;
-  const ids = new Set(
-    data.facts.flatMap((f) => [f.id, ...f.history.map((v) => v.id)]),
-  );
-  const sources = new Map(data.sources.map((s) => [s.id, s]));
-  if (!entries.length)
-    return (
-      <Empty title="No activity yet">
-        <p>Imports and review decisions will appear here.</p>
-        <Button size="sm" variant="outline" onClick={() => showTab("sources")}>
-          View sources
-        </Button>
-      </Empty>
-    );
-  return (
-    <div>
-      {!compact && (
-        <header className="mb-4">
-          <h2>Context history</h2>
-          <p className="mt-1 text-muted-foreground">
-            Follow imports and review decisions. These steps use no AI model
-            credits.
-          </p>
-        </header>
-      )}
-      <ol className="divide-y border-y">
-        {entries.map(({ at, title, detail, sourceId, factId }, i) => {
-          const source = sourceId ? sources.get(sourceId) : undefined;
-          return (
-            <li
-              key={[at, title, sourceId, factId, i].join("-")}
-              className="flex flex-wrap items-center gap-2 py-3"
-            >
-              <div className="min-w-0 flex-1 basis-60">
-                <p className="font-medium">{title}</p>
-                {detail && (
-                  <p className="mt-0.5 leading-relaxed text-muted-foreground">
-                    {detail}
-                  </p>
-                )}
-                <time
-                  className="mt-1 block text-xs text-muted-foreground"
-                  dateTime={at}
-                >
-                  {stamp(at)}
-                </time>
-              </div>
-              {factId && ids.has(factId) ? (
-                <Button
-                  size="sm"
-                  variant="ghost"
-                  onClick={() => openProof(factId)}
-                >
-                  Evidence <ChevronRight />
-                </Button>
-              ) : (
-                source && (
-                  <Button
-                    size="sm"
-                    variant="ghost"
-                    onClick={() =>
-                      navigate({ tab: "sources", location: source.id }, "push")
-                    }
-                  >
-                    Source <ChevronRight />
-                  </Button>
-                )
-              )}
-            </li>
-          );
-        })}
-      </ol>
     </div>
   );
 }

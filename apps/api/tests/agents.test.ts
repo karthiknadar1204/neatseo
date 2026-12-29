@@ -11,6 +11,10 @@ import {
 } from "@repo/contracts";
 import {
   agentStore,
+  businessContext,
+  claimContext,
+  dueContext,
+  finishContext,
   articleService,
   deliveryConfig,
   dispatchNotifications,
@@ -179,6 +183,9 @@ test("discover both resources, require an audience-bound bearer and reject off-d
       "discovery",
       "notifications",
       "search",
+      "context",
+      "sources",
+      "proposals",
     ],
   });
   expect((await register("http://example.org:42715/callback")).status).toBe(
@@ -206,6 +213,9 @@ async function authorize(workspaceId: string, projectId: string) {
       "discovery",
       "notifications",
       "search",
+      "context",
+      "sources",
+      "proposals",
     ].includes(requested)
       ? ["read", requested]
       : ["read"];
@@ -2356,3 +2366,212 @@ test("44M · search settings require a distinct grant and confirmation across AP
     await session.close();
   }
 });
+
+test("59B · grants isolate private evidence, exact versions and review requests across REST, CLI and MCP", async () => {
+  const session = await agentProject("editorial");
+  const other = await agentProject("editorial");
+  try {
+    const { workspaceId, projectId, connect, post, tools, run, headers } =
+      session;
+    const reader = await connect(rest, "context");
+    const proposals = await connect(rest, "proposals");
+    const noAccess = await connect(rest, "prompts");
+    const { call, client } = await tools("context");
+    const writer = await tools("proposals");
+    const text = "Le forfait annuel comprend trois formations en français.";
+    const reason = "Limite du forfait confirmée par le responsable.";
+    const submit = "propose_context_statement";
+    expect(
+      (await client.listTools()).tools.some((tool) => tool.name === submit),
+    ).toBe(false);
+    await post(noAccess, "get_context_facts", {}, 403);
+    await post(proposals, "get_context_facts", {}, 403);
+    await call(submit, { text, reason }, 403);
+    await writer.call(submit, { text, reason, decision: "approve" }, 400);
+    await post(proposals, submit, { text, reason }, 200);
+    const search = { query: "trois formations" };
+    const direct = await post(reader, "get_context_facts", search, 200);
+    expect(direct.total).toBe(1);
+    expect(direct.rows[0]).toMatchObject({ text, status: "suggested" });
+    const id = direct.rows[0].id;
+    expect(await run(reader, "get_context_facts", search)).toEqual(direct);
+    expect((await call("get_context_facts", search, 200)).result).toEqual(
+      direct,
+    );
+    const dashboard =
+      rest +
+      "/workspaces/" +
+      workspaceId +
+      "/projects/" +
+      projectId +
+      "/business-context";
+    const response = await app.request(dashboard, { headers });
+    expect(response.status).toBe(200);
+    const data = await response.json();
+    expect(data.facts).toContainEqual(
+      expect.objectContaining({ text, id, status: "suggested" }),
+    );
+    expect(await post(reader, "get_context_fact", { id }, 200)).toMatchObject({
+      id,
+      selectedVersion: id,
+      text,
+    });
+    const review = await app.request(dashboard, {
+      method: "POST",
+      headers,
+      body: JSON.stringify({
+        action: "review",
+        decision: "correct",
+        id,
+        detail: {
+          proposal: "Le forfait annuel inclut quatre formations.",
+          reason,
+        },
+      }),
+    });
+    expect(review.status).toBe(200);
+    const updated = await post(reader, "get_context_fact", { id }, 200);
+    expect(updated).toMatchObject({
+      selectedVersion: id,
+      status: "approved",
+      history: expect.arrayContaining([expect.objectContaining({ id, text })]),
+    });
+    expect(updated.id).not.toBe(id);
+    const day = updated.at.slice(0, 10);
+    const filter = {
+      from: day,
+      to: day,
+      status: "approved",
+      factId: updated.id,
+    };
+    const activity = await post(reader, "get_context_activity", filter, 200);
+    expect(activity.total).toBe(1);
+    expect(await run(reader, "get_context_activity", filter)).toEqual(activity);
+    expect((await call("get_context_activity", filter, 200)).result).toEqual(
+      activity,
+    );
+    const event = { id: activity.rows[0].id };
+    const trace = await post(reader, "get_context_trace", event, 200);
+    expect(trace).toMatchObject({
+      version: { id: updated.id },
+      previous: { id },
+      articles: updated.articles,
+    });
+    expect((await call("get_context_trace", event, 200)).result).toEqual(trace);
+    expect(await run(reader, "get_context_trace", event)).toEqual(trace);
+    const isolated = await other.connect(rest, "context");
+    await other.post(isolated, "get_context_trace", event, 404);
+    await other.post(isolated, "get_context_fact", { id }, 404);
+    await writer.call("request_context_review", { id, reason }, 409);
+    await writer.call(
+      "request_context_review",
+      { id: updated.id, reason },
+      409,
+    );
+    const revision = "Le forfait annuel inclut cinq formations, hors taxes.";
+    await writer.call(submit, { id: updated.id, text: revision, reason }, 200);
+    const { rows } = await post(
+      reader,
+      "get_context_facts",
+      { query: revision },
+      200,
+    );
+    expect(rows[0]).toMatchObject({
+      detail: { relatedId: updated.id },
+      status: "suggested",
+    });
+    await writer.call(
+      "request_context_review",
+      { id: rows[0].id, reason },
+      200,
+    );
+    expect(
+      (await call("get_context_fact", { id: rows[0].id }, 200)).result,
+    ).toMatchObject({ status: "requested", detail: { relatedId: updated.id } });
+    expect((await call("get_context_fact", { id }, 200)).result).toMatchObject({
+      status: "approved",
+    });
+    await agentStore(database).revokeToken(reader.access_token);
+    await post(reader, "get_context_fact", { id }, 401);
+  } finally {
+    await other.close();
+    await session.close();
+  }
+}, 30000);
+
+test("59B · one source operation survives a cross-client replay after completion", async () => {
+  const session = await agentProject("editorial");
+  const { workspaceId, projectId, connect, run, post, tools } = session;
+  const service = businessContext(
+    database,
+    owner,
+    { workspaceId, projectId },
+    vault,
+  );
+  try {
+    const grant = { accountId: randomUUID(), userId: randomUUID() };
+    const document = (title: string) => {
+      const externalId = randomUUID();
+      return {
+        status: "ok" as const,
+        account: owner.email,
+        accountId: grant.accountId,
+        externalId,
+        url: "https://docs.google.com/document/d/" + externalId,
+        title,
+        author: owner.name,
+        modifiedAt: new Date().toISOString(),
+        cursor: null,
+        passages: [
+          { location: title, text: "The annual plan includes coaching." },
+        ],
+      };
+    };
+    const initial = document("Annual plan");
+    await service.connect("google-docs", grant, [
+      initial,
+      document("Training"),
+    ]);
+    const source = (await service.get()).sources.find(
+      (s) => s.title === initial.title,
+    );
+    if (!source) throw new Error("Expected a connected document");
+    const reader = await connect(rest, "context");
+    const controller = await connect(rest, "sources");
+    const { call } = await tools("sources");
+    const id = source.id;
+    const change = "change_context_source";
+    const req = { action: "sync", id, operationId: randomUUID() };
+    await post(reader, change, req, 403);
+    await post(controller, change, { id, action: "processing" }, 400);
+    await post(controller, change, { id, action: "sync" }, 400);
+    expect(await run(controller, change, req)).toMatchObject({
+      id,
+      status: "syncing",
+      operationId: req.operationId,
+    });
+    const [job] = await dueContext(database, id);
+    if (!job) throw new Error("Expected one pending sync");
+    const lease = await claimContext(database, job, vault);
+    if (!lease) throw new Error("Expected an active lease");
+    await finishContext(database, lease, initial, vault);
+    const completed = await post(reader, "get_context_source", { id }, 200);
+    expect(completed).toMatchObject({
+      source: { id, status: "current" },
+      mayIncurCharges: false,
+    });
+    await call(change, req, 200);
+    expect(await dueContext(database, id)).toEqual([]);
+    expect(await run(reader, "get_context_source", { id })).toEqual(completed);
+    await call(change, { id, action: "pause" }, 200);
+    expect(
+      (await post(reader, "get_context_source", { id }, 200)).source.status,
+    ).toBe("paused");
+    await post(controller, change, { id, action: "resume" }, 200);
+    await call("disconnect_context_source", { id }, 400);
+    await call("disconnect_context_source", { id, confirm: true }, 200);
+    await post(reader, "get_context_source", { id }, 404);
+  } finally {
+    await session.close();
+  }
+}, 30000);

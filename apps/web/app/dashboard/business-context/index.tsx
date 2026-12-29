@@ -16,7 +16,9 @@ import { Button } from "@/components/ui/button";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useMutation } from "../mutation";
-import { Activity, Overview } from "./overview";
+import { Overview } from "./overview";
+import { Activity, Trace } from "./activity";
+import { Statement } from "./decision";
 import { EvidenceDrawer, Knowledge, Review } from "./knowledge";
 import { Sources } from "./sources";
 import { navigate, needsReview, showTab, providerNames } from "./shared";
@@ -30,6 +32,8 @@ const sections = [
 ] as const;
 
 const notices = {
+  statement: "Statement submitted for review.",
+  processing: "AI permission updated.",
   refresh: "Updated from the latest saved website data.",
   review: "Review decision saved.",
   cancel: "Connection cancelled.",
@@ -76,7 +80,12 @@ export function BusinessContextPage({
   const [partialImport, setPartialImport] = useState("");
   const [operation, setOperation] = useState<ContextCommand["action"]>();
   const { run, error, pending, clearError } = useMutation();
-  const syncing = data?.sources.some((s) => s.status === "syncing");
+  const syncing = data?.sources.some(
+    (s) =>
+      s.status === "syncing" ||
+      s.analysis?.status === "running" ||
+      s.analysis?.status === "waiting",
+  );
   useEffect(() => {
     if (!notice) return;
     const timeout = window.setTimeout(() => setNotice(""), 5000);
@@ -120,7 +129,7 @@ export function BusinessContextPage({
         if (!signal.aborted) retry(false);
       }
     }
-    if (reload) void load();
+    if (reload || error) void load();
     const timer = syncing ? window.setInterval(load, 5000) : undefined;
     window.addEventListener("focus", load);
     return () => {
@@ -128,7 +137,7 @@ export function BusinessContextPage({
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [path, pending, syncing, reload]);
+  }, [path, pending, syncing, reload, error]);
 
   function submit(command: ContextCommand, done?: () => void) {
     setOperation(command.action);
@@ -136,7 +145,9 @@ export function BusinessContextPage({
     run(async (send) => {
       const response = await send(path, "POST", command, {
         CONTEXT_CHANGED:
-          "This selection changed. Reload the context and review the latest version.",
+          "This selection changed. Review the latest version before saving again.",
+        CONTEXT_CONSENT_REQUIRED:
+          "Review the latest AI permissions for this source.",
         CONTEXT_PREVIEW_EXPIRED:
           "This connection expired. Cancel and connect again.",
         CONTEXT_UNAVAILABLE:
@@ -287,6 +298,7 @@ export function BusinessContextPage({
               />
             </TabsContent>
             <TabsContent value="knowledge">
+              {data.canManage && <Statement actions={actions} />}
               <Knowledge data={data} />
             </TabsContent>
             <TabsContent value="review">
@@ -296,6 +308,14 @@ export function BusinessContextPage({
               <Activity data={data} />
             </TabsContent>
           </Tabs>
+          {params.has("trace") && !params.has("fact") && (
+            <Trace
+              data={data}
+              base={base}
+              id={params.get("trace") ?? ""}
+              actions={actions}
+            />
+          )}
           {params.has("fact") && (
             <EvidenceDrawer
               data={data}

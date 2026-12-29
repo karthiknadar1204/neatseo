@@ -17,6 +17,21 @@ test.use({ trace: "off" });
 for (const permission of [
   null,
   {
+    scope: "context",
+    access: "Read private business context",
+    operation: "get_context_facts",
+  },
+  {
+    scope: "proposals",
+    access: "Propose business information",
+    operation: "propose_context_statement",
+  },
+  {
+    scope: "sources",
+    access: "Manage business sources",
+    operation: "change_context_source",
+  },
+  {
     scope: "prompts",
     access: "Create draft buyer questions",
     operation: "create_prompt",
@@ -272,7 +287,7 @@ for (const permission of [
           expect(archive.operations).toContainEqual(
             expect.objectContaining({
               name: permission.operation,
-              write: true,
+              write: permission.scope !== "context",
             }),
           );
           expect(archive.operations).not.toContainEqual(
@@ -284,7 +299,7 @@ for (const permission of [
           expect(operations).toContainEqual(
             expect.objectContaining({
               name: permission.operation,
-              write: true,
+              write: permission.scope !== "context",
             }),
           );
         else expect(operations.every((op) => !op.write)).toBe(true);
@@ -306,6 +321,20 @@ for (const permission of [
             },
           ],
         });
+        if (permission?.scope === "context") {
+          const visible = await page.request.get(api + "/business-context");
+          await expect(visible).toBeOK();
+          const { facts }: { facts: { id: string }[] } = await visible.json();
+          const result = JSON.parse(
+            cli("get_context_facts", "--limit", "100").stdout,
+          );
+          expect(result.rows.map((row: { id: string }) => row.id)).toEqual(
+            facts.slice(0, 100).map((f) => f.id),
+          );
+          expect(cli("change_context_source", "--action", "pause").status).toBe(
+            1,
+          );
+        }
         if (!permission) {
           const tools = cli("tools");
           expect(tools.stdout).toContain("get_overview");

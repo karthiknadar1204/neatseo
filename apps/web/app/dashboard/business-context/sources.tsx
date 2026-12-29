@@ -1,5 +1,8 @@
 import {
   contextProvider,
+  contextSourceScope,
+  supplierLabels,
+  type ModelRoute,
   type BusinessContext,
   type ContextProvider,
   type ContextSource,
@@ -192,31 +195,140 @@ function SourceControls({
   );
 }
 
-function scopeLabel(source: ContextSource) {
-  switch (source.provider) {
-    case "google-docs":
-      return source.drive ? "Drive change tracking" : "Hourly document check";
-    case "notion":
-      return source.descendants
-        ? "Includes child pages and database entries"
-        : "Selected page only";
-    case "slack":
-      if (!source.url) return null;
-      return /\/p\d+/.test(source.url)
-        ? "Thread and replies"
-        : "Public channel history";
-    default:
-      return null;
+function Processing({
+  source,
+  route,
+  actions,
+}: {
+  source: ContextSource;
+  route?: ModelRoute;
+  actions: ContextActions;
+}) {
+  const [confirm, setConfirm] = useState(false);
+  const active = source.ai;
+  const selected =
+    route &&
+    active?.supplier === route.supplier &&
+    active.model === route.model;
+  const latest = source.analysis;
+  const blocked =
+    source.status === "paused" ||
+    source.status === "reconnect" ||
+    source.status === "syncing";
+  function dismiss() {
+    actions.clear();
+    setConfirm(false);
   }
+  return (
+    <div className="flex min-w-0 flex-wrap items-center justify-between gap-2 border-t pt-3 text-xs @lg:ml-7">
+      <p className="min-w-0 flex-1 basis-44 text-muted-foreground">
+        {active ? (
+          <>
+            <span className="text-foreground">AI fact extraction</span> ·{" "}
+            {supplierLabels[active.supplier]} · {active.model}
+            {!selected && (
+              <span className="block text-chart-4">
+                The project model changed. Check access before continuing.
+              </span>
+            )}
+            {latest && (
+              <span className="block">
+                {latest.status === "unresolved"
+                  ? "Provider response unknown. Automatic retries are on hold."
+                  : "Analysis · " + latest.status}
+                {latest.pending > 0 && " · " + latest.pending + " remaining"}
+              </span>
+            )}
+          </>
+        ) : route ? (
+          "AI fact extraction is off. Sync still works."
+        ) : (
+          "AI fact extraction is off. Connect a model to enable it."
+        )}
+      </p>
+      {active && (
+        <Button
+          variant="ghost"
+          size="sm"
+          disabled={actions.pending}
+          onClick={() =>
+            actions.submit({ action: "processing", id: source.id, route: null })
+          }
+        >
+          Turn off AI
+        </Button>
+      )}
+      {route && !selected && (
+        <Button
+          size="sm"
+          variant="outline"
+          disabled={actions.pending || blocked}
+          onClick={() => {
+            actions.clear();
+            setConfirm(true);
+          }}
+        >
+          {active ? "Review model" : "Set up AI"}
+        </Button>
+      )}
+      {confirm && route && (
+        <Modal
+          confirmation
+          pending={actions.pending}
+          close={dismiss}
+          title="Allow AI fact extraction?"
+        >
+          <div className="grid gap-3 text-sm leading-relaxed">
+            <p className="font-medium wrap-anywhere">{source.title}</p>
+            <p>
+              Neatseo can send selected passages from this source to{" "}
+              <strong>
+                {supplierLabels[route.supplier]} · {route.model}
+              </strong>{" "}
+              to find and compare claims. This applies to future changes while
+              access stays on.
+            </p>
+            <p>
+              Your provider may charge your project key. Public wording requires
+              a separate decision in Review.
+            </p>
+            {actions.error && <p role="alert">{actions.error}</p>}
+            <div className="flex flex-wrap justify-end gap-2">
+              <Button
+                variant="outline"
+                disabled={actions.pending}
+                onClick={dismiss}
+              >
+                Cancel
+              </Button>
+              <Button
+                disabled={actions.pending || blocked}
+                onClick={() =>
+                  actions.submit(
+                    { action: "processing", id: source.id, route },
+                    dismiss,
+                  )
+                }
+              >
+                Allow extraction
+              </Button>
+            </div>
+          </div>
+        </Modal>
+      )}
+    </div>
+  );
 }
 
 function Source({
+  route,
   source,
   actions,
   authorize,
 }: {
   source: ContextSource;
   actions: ContextActions;
+  route?: ModelRoute;
   authorize?: (provider: ContextProvider) => void;
 }) {
   const provider = contextProvider.safeParse(source.provider).data;
@@ -238,7 +350,7 @@ function Source({
             {[
               providerNames[source.provider],
               source.account,
-              scopeLabel(source),
+              contextSourceScope(source),
             ]
               .filter(Boolean)
               .join(" · ")}
@@ -297,6 +409,14 @@ function Source({
           />
         )}
       </div>
+      {provider && (
+        <Processing
+          key={[source.id, route?.supplier, route?.model].join("-")}
+          source={source}
+          route={route}
+          actions={actions}
+        />
+      )}
       {(source.error || !!source.issues?.length) && (
         <div className="flex items-start gap-2 text-[13px] text-chart-4 @lg:pl-7">
           <CircleAlert className="mt-0.5 size-4 shrink-0" />
@@ -550,6 +670,7 @@ export function Sources({
             {external.map((s) => (
               <Source
                 source={s}
+                route={data.route}
                 key={s.id}
                 actions={actions}
                 authorize={

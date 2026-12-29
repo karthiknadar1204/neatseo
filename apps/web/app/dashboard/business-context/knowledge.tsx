@@ -1,3 +1,6 @@
+import { contextVersions } from "@repo/contracts";
+import { Decision } from "./decision";
+import { diffWordsWithSpace } from "diff";
 import type {
   BusinessContext,
   ContextEvidence,
@@ -7,7 +10,6 @@ import type {
 import {
   ArrowLeft,
   ArrowRight,
-  Check,
   ChevronRight,
   FileText,
   History,
@@ -16,7 +18,7 @@ import {
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import { articleHref } from "@/app/routes";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
@@ -67,12 +69,17 @@ const filters = {
   q: "",
 };
 
-function Filter({
+export function Filter({
   name,
   label,
   items,
 }: {
-  name: keyof typeof filters;
+  name:
+    | keyof typeof filters
+    | "eventSource"
+    | "eventStatus"
+    | "eventFact"
+    | "eventDocument";
   label: string;
   items: { value: string; label: string }[];
 }) {
@@ -88,7 +95,7 @@ function Filter({
       onValueChange={(value) => navigate({ [name]: value ?? "" }, "replace")}
     >
       <SelectTrigger
-        aria-label={"Filter by " + name}
+        aria-label={"Filter by " + name.replace(/^event/, "").toLowerCase()}
         className="max-w-full @md:max-w-48"
       >
         <SelectValue />
@@ -156,7 +163,11 @@ function FactRows({
                 <FactBadge status={f.status} />
                 {[
                   f.kind !== "feedback" && kindNames[f.kind],
+                  f.detail?.relationship &&
+                    f.detail.relationship !== "new" &&
+                    f.detail.relationship,
                   f.product,
+                  f.detail?.plan,
                   f.market,
                   f.language,
                   ...stages,
@@ -204,6 +215,9 @@ export function Knowledge({ data }: { data: BusinessContext }) {
         f.product,
         f.market,
         f.language,
+        f.detail?.plan,
+        f.detail?.audience,
+        f.detail?.publicText,
         kindNames[f.kind],
         stateNames[f.status],
         ...f.evidence.flatMap((e) => [
@@ -319,7 +333,7 @@ export function Knowledge({ data }: { data: BusinessContext }) {
   );
 }
 
-function Evidence({ items }: { items: ContextEvidence[] }) {
+export function Evidence({ items }: { items: ContextEvidence[] }) {
   if (!items.length)
     return (
       <p className="text-muted-foreground">
@@ -336,7 +350,8 @@ function Evidence({ items }: { items: ContextEvidence[] }) {
           <div className="min-w-0">
             <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
               <span title={e.location}>
-                {providerNames[e.provider]} · {sourceDetail(e)}
+                {providerNames[e.provider]} · {sourceDetail(e)}{" "}
+                {e.language && " · " + e.language}
               </span>
               {e.stage && (
                 <Badge variant="outline">{stageNames[e.stage]}</Badge>
@@ -354,6 +369,14 @@ function Evidence({ items }: { items: ContextEvidence[] }) {
           <blockquote className="border-l-2 border-primary/60 pl-3 leading-relaxed whitespace-pre-wrap">
             {e.text}
           </blockquote>
+          {e.surrounding && e.surrounding !== e.text && (
+            <p className="text-xs leading-relaxed text-muted-foreground">
+              In context · {e.surrounding}
+            </p>
+          )}
+          <p className="text-xs text-muted-foreground">
+            {e.location} · Version {e.documentId.slice(0, 8)}
+          </p>
           {!!e.links?.length && (
             <ul
               className="grid gap-1 text-xs text-primary"
@@ -383,12 +406,18 @@ function Evidence({ items }: { items: ContextEvidence[] }) {
   );
 }
 
-function Impact({ fact, base }: { fact: ContextFact; base: string }) {
+export function Impact({
+  articles,
+  base,
+}: {
+  articles: ContextFact["articles"];
+  base: string;
+}) {
   return (
     <section className="grid gap-2.5">
       <h3>Affected articles</h3>
-      {fact.articles.length ? (
-        fact.articles.map((article, i) => (
+      {articles.length ? (
+        articles.map((article, i) => (
           <div
             className="rounded-lg border p-3"
             key={[article.articleId, article.revision, i].join("-")}
@@ -416,7 +445,31 @@ function Impact({ fact, base }: { fact: ContextFact; base: string }) {
   );
 }
 
-function Version({ version }: { version: ContextVersion }) {
+const relationshipLabels = {
+  new: "New evidence",
+  complementary: "The two statements cover different details or scopes.",
+  conflicting:
+    "The claims disagree for the same scope. Check which wording applies.",
+  updated: "This proposal could replace an earlier statement.",
+  unrelated: "This evidence covers a separate topic.",
+  duplicate: "Multiple passages support the same statement.",
+};
+
+export function Version({
+  version,
+  children,
+}: {
+  version: ContextVersion;
+  children?: ReactNode;
+}) {
+  const detail = version.detail;
+  const scope = [
+    detail?.product,
+    detail?.plan,
+    detail?.audience,
+    detail?.market,
+    detail?.language,
+  ].filter(Boolean);
   return (
     <div className="grid gap-2">
       <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
@@ -424,7 +477,41 @@ function Version({ version }: { version: ContextVersion }) {
         {stamp(version.at)}
         {version.reviewer && <span>· {version.reviewer}</span>}
       </div>
-      <p className="leading-relaxed whitespace-pre-wrap">{version.text}</p>
+      <p className="leading-relaxed whitespace-pre-wrap">
+        {children ?? version.text}
+      </p>
+      {scope.length > 0 && (
+        <p className="text-xs text-muted-foreground">
+          Applies to {scope.join(" · ")}
+        </p>
+      )}
+      {(detail?.effectiveFrom || detail?.effectiveUntil) && (
+        <p className="text-xs text-muted-foreground">
+          {[
+            detail.effectiveFrom && "From " + stamp(detail.effectiveFrom),
+            detail.effectiveUntil && "Until " + stamp(detail.effectiveUntil),
+            detail.timeZone && "Set in " + detail.timeZone,
+          ]
+            .filter(Boolean)
+            .join(" · ")}
+        </p>
+      )}
+      {detail?.relationship && detail.relationship !== "new" && (
+        <p className="text-xs text-muted-foreground">
+          {relationshipLabels[detail.relationship]}
+        </p>
+      )}
+      {detail?.reason && (
+        <p className="text-sm text-muted-foreground">{detail.reason}</p>
+      )}
+      {detail?.publicText && (
+        <div className="rounded-lg border p-3">
+          <span className="text-xs text-primary">
+            Public wording · {detail.route?.model}
+          </span>
+          <p className="mt-1">{detail.publicText}</p>
+        </div>
+      )}
     </div>
   );
 }
@@ -432,9 +519,7 @@ function Version({ version }: { version: ContextVersion }) {
 function reviewable(f: ContextFact) {
   return (
     !isFeedback(f) &&
-    (f.status === "suggested" ||
-      f.status === "approved" ||
-      f.status === "rejected")
+    !["withdrawn", "superseded", "provided"].includes(f.status)
   );
 }
 
@@ -515,7 +600,7 @@ export function EvidenceDrawer({
                 </h3>
                 <Evidence items={f.evidence} />
               </section>
-              {!isFeedback(f) && <Impact fact={f} base={base} />}
+              {!isFeedback(f) && <Impact articles={f.articles} base={base} />}
               <section className="grid gap-3 border-t pt-5">
                 <h3 className="flex items-center gap-2">
                   <History className="size-4" />
@@ -549,102 +634,125 @@ export function EvidenceDrawer({
   );
 }
 
+export function ComparisonCards({
+  previous,
+  current,
+}: {
+  previous?: ContextVersion;
+  current: ContextVersion;
+}) {
+  const changes = previous
+    ? diffWordsWithSpace(previous.text, current.text, { maxEditLength: 512 })
+    : undefined;
+  const display = (old: boolean) =>
+    changes?.map(({ value, removed, added }, i) => {
+      if (old ? added : removed) return null;
+      if (!added && !removed) return value;
+      return old ? (
+        <del key={i} className="rounded bg-rose-500/20">
+          {value}
+        </del>
+      ) : (
+        <ins key={i} className="rounded bg-emerald-500/20">
+          {value}
+        </ins>
+      );
+    });
+  return (
+    <div
+      className={
+        previous ? "grid min-w-0 gap-4 @2xl:grid-cols-2" : "grid min-w-0 gap-4"
+      }
+    >
+      {previous && (
+        <Card className="min-w-0 gap-4 p-4">
+          <h3>
+            {previous.status === "approved"
+              ? "Approved version"
+              : "Previous version"}
+          </h3>
+          <Version version={previous}>{display(true)}</Version>
+          <Evidence items={previous.evidence} />
+        </Card>
+      )}
+      <Card className="min-w-0 gap-4 p-4 ring-primary/35">
+        <h3>
+          {current.status === "suggested" || current.status === "disputed"
+            ? "Suggested version"
+            : "Current version"}
+        </h3>
+        <Version version={current}>{display(false)}</Version>
+        <Evidence items={current.evidence} />
+      </Card>
+    </div>
+  );
+}
+
 function Comparison({
   fact,
+  data,
   base,
   actions,
-}: {
-  fact: ContextFact;
-  base: string;
-  actions: ContextActions;
-}) {
+}: ContextView & { fact: ContextFact; actions: ContextActions }) {
   const heading = useRef<HTMLHeadingElement>(null);
-  const previous = fact.history[0];
+  const related = fact.detail?.relatedId
+    ? contextVersions(data).versions.get(fact.detail.relatedId)
+    : undefined;
+  const previous =
+    related?.version ??
+    fact.history.find((v) => v.status === "approved") ??
+    fact.history[0];
+  const articles =
+    related && related.fact.id !== fact.id
+      ? [...fact.articles, ...related.fact.articles]
+      : fact.articles;
   useEffect(() => {
     heading.current?.focus();
     window.scrollTo({ top: 0 });
   }, [fact.id]);
-  function decide(decision: "approve" | "reject") {
-    actions.submit({ action: "review", decision, id: fact.id });
-  }
   return (
-    <div className="grid gap-5">
+    <div className="grid min-w-0 grid-cols-1 gap-5">
       <Button
         variant="ghost"
         className="justify-self-start"
         onClick={() => showTab("review")}
       >
-        <ArrowLeft />
-        All suggestions
+        <ArrowLeft /> All suggestions
       </Button>
-      <div>
+      <header>
         <h2 ref={heading} tabIndex={-1}>
           Review {kindNames[fact.kind].toLowerCase()}
         </h2>
         <p className="mt-1 text-muted-foreground">
-          Review the source and article references before deciding.
+          {fact.detail?.relationship && (
+            <Badge className="mr-2 capitalize" variant="outline">
+              {fact.detail.relationship}
+            </Badge>
+          )}
+          {fact.detail?.uncertain
+            ? "Check missing details before approving."
+            : "Compare the wording, dates and audience before deciding."}
         </p>
-      </div>
-      <div className="grid gap-4 @2xl:grid-cols-2">
-        <Card className="p-4">
-          <h3>Previous version</h3>
-          {previous ? (
-            <>
-              <Version version={previous} />
-              <Evidence items={previous.evidence} />
-            </>
-          ) : (
-            <p className="text-muted-foreground">
-              New entry. No previous version to compare.
-            </p>
-          )}
-        </Card>
-        <Card className="p-4 ring-primary/35">
-          <h3>
-            {fact.status === "suggested"
-              ? "Suggested version"
-              : "Current version"}
-          </h3>
-          <Version version={fact} />
-          <Evidence items={fact.evidence} />
-        </Card>
-      </div>
-      <Impact fact={fact} base={base} />
-      <div className="grid gap-3 border-t pt-4">
-        <p className="max-w-prose leading-relaxed text-muted-foreground">
-          This decision only updates business context. Drafts, published pages
-          and writing settings stay unchanged. You can revisit it in Knowledge.
-        </p>
-        <div className="flex flex-wrap items-center gap-2" aria-live="polite">
-          {fact.status !== "suggested" && (
-            <span className="mr-2">
-              {stateNames[fact.status]} · {stamp(fact.at)}
-            </span>
-          )}
-          {fact.status !== "approved" && (
-            <Button
-              disabled={actions.pending}
-              onClick={() => decide("approve")}
-            >
-              <Check />
-              Approve
-            </Button>
-          )}
-          {fact.status !== "rejected" && (
-            <Button
-              variant="outline"
-              disabled={actions.pending}
-              onClick={() => decide("reject")}
-            >
-              <X />
-              Reject
-            </Button>
-          )}
-          <Button variant="ghost" onClick={() => openProof(fact.id)}>
-            View history
-          </Button>
-        </div>
-      </div>
+      </header>
+      <ComparisonCards current={fact} previous={previous} />
+      <Impact articles={articles} base={base} />
+      {fact.detail?.relatedId && !related ? (
+        <Empty title="Comparison unavailable">
+          Refresh and check the source permissions before you decide.
+        </Empty>
+      ) : (
+        <Decision
+          key={[
+            fact.id,
+            related?.version.id,
+            data.route?.supplier,
+            data.route?.model,
+          ].join("-")}
+          fact={fact}
+          actions={actions}
+          route={data.route}
+        />
+      )}
     </div>
   );
 }
@@ -657,6 +765,42 @@ export function Review({
   const compare = useSearchParams().get("compare");
   if (compare) {
     const fact = data.facts.find((f) => f.id === compare);
+    const latest =
+      !fact && data.facts.find((f) => f.history.some((v) => v.id === compare));
+    if (latest && data.canManage)
+      return (
+        <Empty title="This version has changed">
+          <p>
+            Check the latest decision and supporting evidence before making
+            another change.
+          </p>
+          <Button
+            onClick={() =>
+              reviewable(latest)
+                ? showComparison(latest.id)
+                : openProof(latest.id)
+            }
+          >
+            View latest version
+          </Button>
+        </Empty>
+      );
+    if (
+      fact &&
+      data.canManage &&
+      (fact.status === "withdrawn" || fact.status === "superseded")
+    )
+      return (
+        <Empty title={stateNames[fact.status]}>
+          <p>This statement is no longer eligible for article work.</p>
+          <Button variant="outline" onClick={() => openProof(fact.id)}>
+            View history
+          </Button>
+          <Button variant="ghost" onClick={() => showTab("review")}>
+            All suggestions
+          </Button>
+        </Empty>
+      );
     if (!fact || !reviewable(fact) || !data.canManage)
       return (
         <Empty title="Review unavailable">
@@ -666,7 +810,7 @@ export function Review({
           </Button>
         </Empty>
       );
-    return <Comparison fact={fact} base={base} actions={actions} />;
+    return <Comparison data={data} fact={fact} base={base} actions={actions} />;
   }
   const proposed = data.facts.filter(needsReview);
   if (!proposed.length)

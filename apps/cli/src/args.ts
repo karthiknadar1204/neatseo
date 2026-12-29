@@ -3,6 +3,9 @@ import { CliError } from "./session";
 
 const scopes = {
   read: "project, website, queue, research history, rankings and reports",
+  context: "private sources, facts, excerpts, versions and activity",
+  sources: "sync, pause, resume and disconnect selected sources",
+  proposals: "propose statements, corrections and review requests",
   keywords: "keyword research and rank tracking",
   research: "website rescans and paid research",
   suggestions: "topic proposals",
@@ -42,6 +45,19 @@ Inspect your website and SEO workflow
   neatseo get_search_performance
   neatseo get_content_report --out report.json
   neatseo get_notifications
+
+Inspect business context
+  neatseo login --scopes context
+  neatseo get_context_sources
+  neatseo get_context_facts --status disputed
+  neatseo get_context_fact --id <version-id>
+  neatseo get_context_activity --sourceId <source-id>
+  neatseo get_context_trace --id <event-id>
+  Add sources or proposals only for these actions
+  neatseo describe change_context_source
+  neatseo describe propose_context_statement
+  neatseo describe request_context_review
+  Approve business facts and AI access in the dashboard.
 
 Write, review and publish
   neatseo get_articles

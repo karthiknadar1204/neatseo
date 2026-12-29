@@ -39,6 +39,10 @@ export const kindNames = {
 
 export const stateNames = {
   suggested: "Suggested",
+  scheduled: "Scheduled",
+  disputed: "Disputed",
+  requested: "Review requested",
+  superseded: "Superseded",
   approved: "Approved",
   rejected: "Rejected",
   withdrawn: "Withdrawn",
@@ -50,9 +54,7 @@ export function isFeedback(entry: ContextFact) {
   return entry.kind === "feedback" || entry.status === "feedback";
 }
 
-export function needsReview(entry: ContextFact) {
-  return entry.status === "suggested" && !isFeedback(entry);
-}
+export { needsContextReview as needsReview } from "@repo/contracts";
 
 export function FactBadge({ status }: { status: ContextFactState }) {
   if (status === "feedback") {
@@ -69,7 +71,9 @@ export function FactBadge({ status }: { status: ContextFactState }) {
       className={
         status === "approved"
           ? "bg-primary/10 text-primary"
-          : status === "suggested"
+          : status === "suggested" ||
+              status === "disputed" ||
+              status === "requested"
             ? "bg-chart-4/10 text-chart-4"
             : "text-muted-foreground"
       }
@@ -162,6 +166,13 @@ type ViewKey =
   | "market"
   | "kind"
   | "fact"
+  | "trace"
+  | "from"
+  | "to"
+  | "eventSource"
+  | "eventStatus"
+  | "eventFact"
+  | "eventDocument"
   | "compare"
   | "connect"
   | "cancelled"
@@ -179,14 +190,18 @@ export function navigate(
   if (mode === "replace") window.history.replaceState(null, "", url);
   else
     window.history.pushState(
-      params.fact ? { proof: params.fact } : null,
+      params.fact
+        ? { proof: params.fact }
+        : params.trace
+          ? { trace: params.trace }
+          : null,
       "",
       url,
     );
 }
 
 export function openProof(id: string) {
-  navigate({ fact: id }, "push");
+  navigate({ fact: id, trace: "" }, "push");
 }
 
 export function showTab(tab: string) {
@@ -195,6 +210,7 @@ export function showTab(tab: string) {
       tab,
       fact: "",
       compare: "",
+      trace: "",
       location: "",
       connect: "",
       cancelled: "",
@@ -206,7 +222,7 @@ export function showTab(tab: string) {
 
 export function showComparison(id: string) {
   navigate(
-    { tab: "review", compare: id, fact: "" },
+    { tab: "review", compare: id, fact: "", trace: "" },
     new URL(location.href).searchParams.has("fact") ? "replace" : "push",
   );
 }

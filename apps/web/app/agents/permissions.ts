@@ -13,6 +13,21 @@ type Permission = {
 
 export const optionalAccess: Permission[] = [
   {
+    scope: "context",
+    title: "Read private business context",
+    detail: "Read selected sources, private excerpts, facts, feedback, decision history, linked articles and model receipts.",
+  },
+  {
+    scope: "sources",
+    title: "Manage business sources",
+    detail: "Sync, pause, resume or disconnect existing sources. Sync and resume can incur charges for previously authorized models. Connecting accounts and granting AI access require the dashboard.",
+  },
+  {
+    scope: "proposals",
+    title: "Propose business information",
+    detail: "Submit statements, corrections and requests for owner review. Only the owner can decide in the dashboard.",
+  },
+  {
     scope: "research",
     title: "Analyze the website and research topics",
     detail:

@@ -49,6 +49,7 @@ import {
 } from "./agent-definition";
 import { reportOperations } from "./agent-reports";
 import { contentOperations } from "./agent-content";
+import { contextOperations } from "./agent-context";
 import { searchOperations } from "./agent-search";
 function checks(c: AgentContext) {
   return checkService(...scope(c), c.vaultKey);
@@ -90,6 +91,7 @@ function publicQuote(quote: SpendQuote) {
 
 export const operations = [
   ...searchOperations,
+  ...contextOperations,
   operation(
     "list_projects",
     "List the project this connection can access.",

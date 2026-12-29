@@ -19,6 +19,9 @@ export const agentScopes = [
   "discovery",
   "notifications",
   "search",
+  "context",
+  "sources",
+  "proposals",
 ] as const;
 const grants = ["authorization_code", "refresh_token"];
 type Store = ReturnType<typeof agentStore>;
@@ -61,7 +64,7 @@ const authorization = z.object({
   response_type: z.literal("code"),
   state: z.string().max(1024).default(""),
   resource: z.string().optional(),
-  scope: z.string().max(128).optional(),
+  scope: z.string().max(agentScopes.join(" ").length).optional(),
   code_challenge: z.string().regex(/^[A-Za-z0-9_-]{43}$/),
   code_challenge_method: z.literal("S256"),
 });
