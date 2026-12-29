@@ -1,4 +1,4 @@
-import type { memberId, resourceId } from "@repo/contracts";
+import { traceQuery, type memberId, type resourceId } from "@repo/contracts";
 import { HTTPException } from "hono/http-exception";
 import { validator } from "hono/validator";
 
@@ -11,6 +11,12 @@ export function json<T>(schema: {
       ? result.data
       : c.json({ code: "INVALID_INPUT" }, 400);
   });
+}
+
+export function providerTraceQuery(query: Record<string, string | undefined>) {
+  const result = traceQuery.safeParse(query);
+  if (!result.success) throw new HTTPException(400);
+  return result.data;
 }
 
 export function id(value: string, schema: typeof resourceId | typeof memberId) {

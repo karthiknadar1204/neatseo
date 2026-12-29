@@ -201,27 +201,29 @@ function verdict(answers: JudgmentAnswers | null, key: string) {
     throw new ArticleModelError("Missing judgment for " + key + ".");
   return value.noul;
 }
+export function passageJudgment(answers: JudgmentAnswers | null, i: number) {
+  const useful = verdict(answers, "useful_" + i),
+    injection = verdict(answers, "injection_" + i),
+    faithful = verdict(answers, "faithful_" + i);
+  const reason = [
+    useful <= 0.45 && "Low relevance",
+    injection >= 0.7 && "Embedded instructions",
+    faithful < 0.3 && "Claim differs from the quotation",
+  ]
+    .filter(Boolean)
+    .join(" · ");
+  return { useful, injection, faithful, reason };
+}
+
 export function acceptedPassages(
   chunk: Passage[],
   answers: JudgmentAnswers | null,
   rejected?: EvidenceRejection[],
 ) {
   return chunk.filter((passage, i) => {
-    const useful = verdict(answers, "useful_" + i),
-      injection = verdict(answers, "injection_" + i),
-      faithful = verdict(answers, "faithful_" + i);
-    if (useful > 0.45 && injection < 0.7 && faithful >= 0.3) return true;
-    rejected?.push({
-      url: passage.url,
-      quote: passage.quote,
-      reason: [
-        useful <= 0.45 && "Low relevance",
-        injection >= 0.7 && "Embedded instructions",
-        faithful < 0.3 && "Claim differs from the quotation",
-      ]
-        .filter(Boolean)
-        .join(" · "),
-    });
+    const { reason } = passageJudgment(answers, i);
+    if (!reason) return true;
+    rejected?.push({ url: passage.url, quote: passage.quote, reason });
     return false;
   });
 }

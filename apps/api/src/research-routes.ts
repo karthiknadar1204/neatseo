@@ -8,7 +8,7 @@ import {
   type ResearchSchedule,
 } from "@repo/contracts";
 import { researchService, WorkspaceError, type Database } from "@repo/db";
-import { id, json } from "./validation";
+import { id, json, providerTraceQuery } from "./validation";
 import type { WorkflowControl } from "./workflows";
 
 type Research = ReturnType<typeof researchService>;
@@ -62,6 +62,15 @@ export function researchRoutes(
       ),
     );
     return next();
+  });
+  api.get("/:id/trace", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json(
+      await c.var.research.trace(
+        id(c.req.param("id"), resourceId),
+        providerTraceQuery(c.req.query()),
+      ),
+    );
   });
   api.get("/", async (c) => {
     const selected = c.req.query("run");

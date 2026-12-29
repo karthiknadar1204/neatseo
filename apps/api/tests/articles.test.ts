@@ -1,6 +1,12 @@
 import { afterAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
-import { acceptInput } from "@repo/contracts";
+import {
+  acceptInput,
+  type KeywordInput,
+  type KeywordResponse,
+  type ModelAttempt,
+  type ProviderTrace,
+} from "@repo/contracts";
 import {
   articleService,
   openDatabase,
@@ -9,9 +15,12 @@ import {
 } from "@repo/db";
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
+import { fingerprint } from "../../../packages/db/src/keyword-rules";
+import { requestId } from "../../../packages/db/src/research-provider";
 import { createApp } from "../src/app";
 import { createAuth } from "../src/auth";
 import { authRoutes } from "../src/auth-routes";
+import { projectCredential } from "./byok-fixture";
 import { localDatabase } from "./workflow-recovery/local";
 
 const { config, sql } = localDatabase();
@@ -157,20 +166,9 @@ test("Article routes require a verified session, a verified site, valid settings
   expect(await (await owner.request(path)).json()).toMatchObject({ settings });
 }, 30_000);
 
-test("Assigned viewers can inspect writing settings only in their granted projects", async () => {
-  const {
-    owner,
-    base,
-    path,
-    verify,
-    workspace,
-    scope: { workspaceId, projectId },
-  } = await project();
-  await verify(projectId);
-  const viewer = await session(),
-    outsider = await session();
-  const { id: other } = await workspace.createProject(workspaceId, "Separate");
-  const otherPath = base + "/projects/" + other + "/content/articles";
+type Project = Awaited<ReturnType<typeof project>>;
+async function assignedViewer({ owner, base, scope: { projectId } }: Project) {
+  const viewer = await session();
   const invite = await owner.request(base + "/invitations", {
     email: viewer.user.email,
     role: "viewer",
@@ -181,6 +179,24 @@ test("Assigned viewers can inspect writing settings only in their granted projec
     (await viewer.request(origin + "/api/v1/invitations/accept", ticket))
       .status,
   ).toBe(200);
+  return viewer;
+}
+
+test("Assigned viewers can inspect writing settings only in their granted projects", async () => {
+  const team = await project();
+  const {
+    owner,
+    base,
+    path,
+    verify,
+    workspace,
+    scope: { workspaceId, projectId },
+  } = team;
+  await verify(projectId);
+  const viewer = await assignedViewer(team),
+    outsider = await session();
+  const { id: other } = await workspace.createProject(workspaceId, "Separate");
+  const otherPath = base + "/projects/" + other + "/content/articles";
   expect((await outsider.request(path)).status).toBe(404);
   expect((await viewer.request(otherPath)).status).toBe(404);
   expect(await (await viewer.request(path)).json()).toMatchObject({
@@ -196,6 +212,300 @@ test("Assigned viewers can inspect writing settings only in their granted projec
     articles: [],
     settings: { mode: "immediate" },
   });
+}, 30_000);
+
+const course = {
+  keyword: "evening language courses",
+  title: "Class timetable",
+  url: "https://school.example.org/classes",
+};
+
+async function recordedSearch(
+  { owner, scope: { workspaceId, projectId } }: Project,
+  site: string,
+) {
+  const { keyword, title, url } = course;
+  const connectionId = await projectCredential(
+    db,
+    owner.user,
+    workspaceId,
+    projectId,
+    vault,
+    undefined,
+    "dataforseo",
+  );
+  const researchId = randomUUID();
+  const searchId = randomUUID();
+  const input: KeywordInput = {
+    operation: "snapshot",
+    keywords: [keyword],
+    country: "US",
+    language: "en",
+    domain: new URL(site).hostname,
+    depth: 10,
+    limit: 10,
+    tag: searchId,
+    sweep: false,
+  };
+  const search: KeywordResponse = {
+    id: randomUUID(),
+    code: 20000,
+    costMicros: 6000,
+    status: "complete",
+    results: [
+      {
+        position: 1,
+        domain: new URL(url).hostname,
+        url,
+        title,
+        publishedAt: null,
+      },
+      {
+        position: 2,
+        domain: new URL(url).hostname,
+        url: url + "?token=Private#session",
+        title: "Registration",
+        publishedAt: null,
+      },
+    ],
+    relatedSearches: ["night classes for beginners"],
+  };
+  const ranking = {
+    key: "Comparing ranking pages",
+    id: searchId,
+    provider: "DataForSEO",
+    status: search.status,
+    costMicros: search.costMicros,
+    cached: false,
+  };
+  const checkpoints = {
+    "snapshot-1": { ids: [searchId], reused: [], receipts: [ranking] },
+    "snapshot-2": {
+      ids: [searchId],
+      reused: [searchId],
+      receipts: [{ ...ranking, cached: true, costMicros: 0 }],
+    },
+  };
+  await sql`insert into keyword_tasks(workspace_id,project_id,id,requester_id,connection_id,version,fingerprint,input,source,status,response,settled_at)
+    values (${workspaceId},${projectId},${searchId},${owner.user.id},${connectionId},1,${fingerprint(input)},${JSON.stringify(input)}::text::jsonb,'manual','complete',${JSON.stringify(search)}::text::jsonb,now())`;
+  await sql`insert into research_runs(id,workspace_id,project_id,requester_id,request,input,status,checkpoints,next_at)
+    values (${researchId},${workspaceId},${projectId},${owner.user.id},'{}','{}','running',${JSON.stringify(checkpoints)}::text::jsonb,now())`;
+
+  return {
+    path: "/research/",
+    run: researchId,
+    step: ranking.key,
+    receipt: ranking,
+    results: [title, "night classes for beginners"],
+    connectionId,
+  };
+}
+
+async function recordedExtraction(
+  { owner, scope: { workspaceId, projectId } }: Project,
+  site: string,
+) {
+  const { keyword, title, url } = course;
+  const articleId = randomUUID();
+  const ideaId = randomUUID();
+  const step = "evidence-0-0-extract";
+  const weekday = {
+    kind: "spec",
+    claim: "Classes take place on weekdays.",
+    quote: "Classes are held Monday through Friday.",
+  };
+  const unrelated = {
+    kind: "spec",
+    claim: "The school has a garden.",
+    quote: "There is a garden behind the school.",
+  };
+  const facts = [weekday, unrelated];
+  const receipt = {
+    step,
+    id: "resp_" + randomUUID(),
+    provider: "gpt-5.4-mini",
+    status: "complete",
+    costMicros: 400,
+  };
+  const review = {
+    ...receipt,
+    step: "evidence-0-0-review-0",
+    id: "resp_" + randomUUID(),
+  };
+  const memo = {
+    [step]: { receipts: [receipt] },
+    [review.step]: { receipts: [review] },
+  };
+  const task = {
+    kind: "generate",
+    format: "json",
+    search: false,
+    maxOutputTokens: 5200,
+    instructions: "Private extraction instructions",
+    state: {
+      keyword,
+      title,
+      url,
+      text: facts.map((f) => f.quote).join(" ") + " Private unquoted page body",
+    },
+  };
+  const attempt: ModelAttempt = {
+    route: {
+      supplier: "openai",
+      model: receipt.provider,
+      connectionId: randomUUID(),
+      version: 1,
+    },
+    actualModel: receipt.provider,
+    responseId: receipt.id,
+    durationMs: 300,
+    usage: {
+      inputTokens: 240,
+      outputTokens: 40,
+      cachedTokens: 0,
+      searchCalls: 0,
+      costMicros: receipt.costMicros,
+    },
+    status: 200,
+    text: JSON.stringify({ facts, internal: "Private response field" }),
+    answers: null,
+    question: null,
+    failure: null,
+    sources: [],
+  };
+  const answers = {
+    useful_0: { type: "noul", noul: 0.9 },
+    useful_1: { type: "noul", noul: 0.1 },
+    faithful_0: { type: "noul", noul: 1 },
+    faithful_1: { type: "noul", noul: 1 },
+    injection_0: { type: "noul", noul: 0 },
+    injection_1: { type: "noul", noul: 0 },
+  } satisfies ModelAttempt["answers"];
+  const judge = {
+    kind: "judge",
+    questions: Object.fromEntries(
+      Object.keys(answers).map((key) => [
+        key,
+        { type: "noul", instructions: "Private review instructions" },
+      ]),
+    ),
+    state: { keyword, facts: facts.map((fact, i) => ({ ...fact, i })) },
+  };
+  const judgment = { ...attempt, responseId: review.id, text: null, answers };
+  await sql`insert into content_ideas(id,workspace_id,project_id,site,keyword,title,source,status,started_at)
+    values (${ideaId},${workspaceId},${projectId},${site},${keyword},'Classes','owner','scheduled',now())`;
+  await sql`insert into article_runs(id,workspace_id,project_id,idea_id,requester_id,context,input,memo,status,stage,step,next_at)
+    values (${articleId},${workspaceId},${projectId},${ideaId},${owner.user.id},'{}',${JSON.stringify({ keyword, profile: { url: site } })}::text::jsonb,${JSON.stringify(memo)}::text::jsonb,'running','research',${step},now())`;
+  await sql`insert into model_executions(workspace_id,project_id,request_key,requester_id,role,plan,task,attempts,status)
+    values (${workspaceId},${projectId},${requestId(articleId, step)},${owner.user.id},'extractor','{}',${JSON.stringify(task)}::text::jsonb,${JSON.stringify([attempt])}::text::jsonb,'completed'),
+           (${workspaceId},${projectId},${requestId(articleId, review.step)},${owner.user.id},'judge','{}',${JSON.stringify(judge)}::text::jsonb,${JSON.stringify([judgment])}::text::jsonb,'completed')`;
+
+  const extraction = {
+    path: "/content/articles/",
+    run: articleId,
+    step,
+    receipt,
+    results: [weekday.claim, weekday.quote],
+    connectionId: attempt.route.connectionId,
+  };
+  return {
+    extraction,
+    review: {
+      ...extraction,
+      step: review.step,
+      receipt: review,
+      results: [weekday.claim, unrelated.claim],
+    },
+  };
+}
+
+test("Research and article traces expose selected results only to their project owner", async () => {
+  const team = await project();
+  const {
+    owner,
+    base,
+    workspace,
+    verify,
+    scope: { workspaceId, projectId },
+  } = team;
+  const site = await verify(projectId);
+  const viewer = await assignedViewer(team);
+  const other = await workspace.createProject(workspaceId, "Other school");
+  await verify(other.id);
+  const search = await recordedSearch(team, site);
+  const { extraction, review } = await recordedExtraction(team, site);
+  for (const trace of [search, extraction, review]) {
+    const root = base + "/projects/" + projectId + trace.path;
+    const query = new URLSearchParams({
+      step: trace.step,
+      receipt: trace.receipt.id,
+    });
+    const route = root + trace.run + "/trace";
+    const link = route + "?" + query;
+    const response = await owner.request(link);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("cache-control")).toContain("no-store");
+    const body: ProviderTrace = await response.json();
+    expect(body).toMatchObject({
+      step: trace.step,
+      receipt: trace.receipt.id,
+      provider: trace.receipt.provider,
+      costMicros: trace.receipt.costMicros,
+      status: "complete",
+      unavailable: null,
+    });
+    const sections = (kind: string) =>
+      JSON.stringify(body.sections.filter((s) => s.kind === kind));
+    expect(sections("input")).toContain(course.keyword);
+    for (const value of trace.results)
+      expect(sections("output")).toContain(value);
+    expect(
+      body.sections.flatMap((s) => s.items.map((item) => item.url)),
+    ).toContain(course.url);
+    if (trace === review) {
+      expect(
+        body.sections.find((s) => s.kind === "output")?.items,
+      ).toMatchObject([
+        { label: review.results[0], status: "accepted" },
+        {
+          label: review.results[1],
+          status: "rejected",
+          value: "Low relevance",
+        },
+      ]);
+    } else if (trace === extraction) {
+      expect(body).toMatchObject({
+        durationMs: 300,
+        inputTokens: 240,
+        outputTokens: 40,
+        searchCalls: 0,
+      });
+    } else {
+      const reused = await owner.request(link + "&attempt=1");
+      expect(await reused.json()).toMatchObject({
+        cached: true,
+        costMicros: 0,
+        durationMs: null,
+      });
+    }
+    expect(JSON.stringify(body)).not.toContain("Private");
+    expect(JSON.stringify(body)).not.toContain(trace.connectionId);
+    expect((await app.request(link)).status).toBe(401);
+    expect((await viewer.request(link)).status).toBe(403);
+    expect(
+      (await owner.request(link.replace(projectId, other.id))).status,
+    ).toBe(404);
+    expect(
+      (await owner.request(link.replace(trace.run, "bad-id"))).status,
+    ).toBe(404);
+    expect((await owner.request(route)).status).toBe(400);
+    expect((await owner.request(link + "&attempt=-1")).status).toBe(400);
+    expect((await owner.request(link + "&attempt=9")).status).toBe(404);
+    expect(
+      (await owner.request(link.replace(trace.receipt.id, randomUUID())))
+        .status,
+    ).toBe(404);
+  }
 }, 30_000);
 
 test("Expired writer work cannot be submitted, and cancellation restores the queue exactly once", async () => {

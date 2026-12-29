@@ -15,7 +15,7 @@ import {
   type Database,
 } from "@repo/db";
 import { liveScreenshot } from "./live-screenshot";
-import { id, json } from "./validation";
+import { id, json, providerTraceQuery } from "./validation";
 import type { WorkflowControl } from "./workflows";
 
 export async function requestImprovement(
@@ -176,6 +176,15 @@ export function contentRoutes(
   api.get("/articles/:id", async (c) =>
     c.json(await c.var.articles.detail(id(c.req.param("id"), resourceId))),
   );
+  api.get("/articles/:id/trace", async (c) => {
+    c.header("Cache-Control", "private, no-store");
+    return c.json(
+      await c.var.articles.trace(
+        id(c.req.param("id"), resourceId),
+        providerTraceQuery(c.req.query()),
+      ),
+    );
+  });
   api.get("/articles/:id/live-screenshot", async (c) => {
     const target = await c.var.articles.livePreview(
       id(c.req.param("id"), resourceId),

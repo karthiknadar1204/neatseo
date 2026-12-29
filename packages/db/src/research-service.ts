@@ -1,3 +1,4 @@
+import { researchTrace } from "./provider-trace";
 import { contentState } from "./content-view";
 import { contentIdeas, type Idea } from "./content-schema";
 import { inventoryFor } from "./content-store";
@@ -10,10 +11,11 @@ import type {
   ResearchReport,
   ResearchRequest,
   ResearchSchedule,
+  TraceQuery,
 } from "@repo/contracts";
-import { and, eq, isNotNull, desc, sql, lte } from "drizzle-orm";
+import { and, eq, inArray, isNotNull, desc, sql, lte } from "drizzle-orm";
 import type { Database } from "./index";
-import { keywordMarkets as markets } from "./keyword-schema";
+import { keywordMarkets as markets, keywordTasks } from "./keyword-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { spendingAccess } from "./provider-access";
 import { WorkspaceError, type Tx } from "./tenant";
@@ -29,6 +31,7 @@ import { researchRuns as runs, type ResearchRun } from "./research-schema";
 type ReportRow = Pick<
   ResearchRun,
   | "request"
+  | "requesterId"
   | "status"
   | "step"
   | "reason"
@@ -42,7 +45,10 @@ type ReportRow = Pick<
   report: Omit<NonNullable<ResearchRun["result"]>, "engine"> | null;
 };
 
-function researchReport(row: ReportRow): ResearchReport {
+function researchReport(
+  row: ReportRow,
+  previews: Map<string, string> | undefined,
+): ResearchReport {
   const {
     request,
     status,
@@ -80,7 +86,12 @@ function researchReport(row: ReportRow): ResearchReport {
         priority?: unknown;
       }) => candidate,
     ),
-    receipts: Object.values(checkpoints).flatMap((c) => c.receipts),
+    receipts: Object.values(checkpoints).flatMap((c) =>
+      c.receipts.map((receipt) => {
+        const preview = previews?.get(receipt.id);
+        return preview ? { ...receipt, preview } : receipt;
+      }),
+    ),
   };
 }
 
@@ -88,6 +99,7 @@ function reports(tx: Tx, scope: ProviderScope, runId: string | undefined) {
   return tx
     .select({
       request: runs.request,
+      requesterId: runs.requesterId,
       status: runs.status,
       createdAt: runs.createdAt,
       finishedAt: runs.finishedAt,
@@ -111,10 +123,40 @@ function reports(tx: Tx, scope: ProviderScope, runId: string | undefined) {
     .where(and(matches(scope, runs), runId ? eq(runs.id, runId) : undefined));
 }
 
+async function searchPreviews(tx: Tx, scope: ProviderScope, run: ReportRow) {
+  const ids = Object.values(run.checkpoints).flatMap(({ ids, receipts }) =>
+    receipts.flatMap(({ id, provider }) =>
+      provider === "DataForSEO" && ids.includes(id) ? [id] : [],
+    ),
+  );
+  if (!ids.length) return;
+  const rows = await tx
+    .select({
+      id: keywordTasks.id,
+      first: sql<
+        string | null
+      >`coalesce(${keywordTasks.input}#>>'{keywords,0}',${keywordTasks.input}->>'domain')`,
+      count: sql<number>`jsonb_array_length(${keywordTasks.input}->'keywords')`,
+    })
+    .from(keywordTasks)
+    .where(
+      and(
+        matches(scope, keywordTasks),
+        eq(keywordTasks.requesterId, run.requesterId),
+        inArray(keywordTasks.id, ids),
+      ),
+    );
+  const previews = new Map<string, string>();
+  for (const { id, first, count } of rows)
+    if (first) previews.set(id, count > 1 ? first + " +" + (count - 1) : first);
+  return previews;
+}
+
 async function history(
   tx: Tx,
   scope: ProviderScope,
   selected: string | undefined,
+  requester: string | null,
   ideas: Pick<Idea, "runId" | "status">[],
 ) {
   const rows = await reports(tx, scope, undefined)
@@ -122,6 +164,13 @@ async function history(
     .limit(10);
   if (selected && !rows.some((row) => row.request.id === selected))
     rows.push(...(await reports(tx, scope, selected)));
+  const active = selected
+    ? rows.find((row) => row.request.id === selected)
+    : rows[0];
+  const previews =
+    active && active.requesterId === requester
+      ? await searchPreviews(tx, scope, active)
+      : undefined;
   const current = new Map<string, { approved: number; pending: number }>();
   for (const { runId, status } of ideas) {
     if (!runId || (status !== "approved" && status !== "pending")) continue;
@@ -130,7 +179,7 @@ async function history(
     current.set(runId, totals);
   }
   return rows.map((row) => ({
-    ...researchReport(row),
+    ...researchReport(row, row === active ? previews : undefined),
     queue: row.request.shadow
       ? null
       : (current.get(row.request.id) ?? { approved: 0, pending: 0 }),
@@ -214,7 +263,13 @@ export function researchService(
           nextAt: stored?.researchAt?.toISOString() ?? null,
           ...(canManage && { blockedTopics: settings.blockedTopics ?? [] }),
         },
-        runs: await history(tx, scope, selected, ideas),
+        runs: await history(
+          tx,
+          scope,
+          selected,
+          canManage ? actor.id : null,
+          ideas,
+        ),
       };
     });
   }
@@ -428,6 +483,10 @@ export function researchService(
     scheduleIn,
     schedule: (settings: ResearchSchedule) =>
       access("spend.write", (tx) => scheduleIn(tx, settings)),
+    trace: (id: string, query: TraceQuery) =>
+      access("spend.read", (tx) =>
+        researchTrace({ tx, scope, requester: actor.id }, id, query),
+      ),
     requireOwner: () => access("spend.read", async () => undefined),
     run: (request: ResearchRequest) => run(request, false, null),
     firstRun: (id: string, guard: (tx: Tx) => Promise<boolean>) =>

@@ -1,3 +1,4 @@
+import { articleTrace } from "./provider-trace";
 import { currentReview } from "./article-review-state";
 import { articleState } from "@repo/contracts";
 import { retryArticle } from "./article-recovery";
@@ -14,6 +15,7 @@ import type {
   ArticleSummary,
   CurrentUser,
   WriterAnswer,
+  TraceQuery,
   WriterTask,
 } from "@repo/contracts";
 import {
@@ -839,6 +841,16 @@ export function articleService(
     library,
     history,
     detail,
+    trace: (id: string, query: TraceQuery) =>
+      access("spend.read", async (tx) => {
+        const { site } = await researchSite(tx, scope);
+        return articleTrace(
+          { tx, scope, requester: actor.id },
+          id,
+          query,
+          required(site).url,
+        );
+      }),
     livePreview,
     performance,
     change,
