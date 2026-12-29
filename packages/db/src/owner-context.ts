@@ -4,8 +4,12 @@ import type {
   JudgmentQuestions,
 } from "@repo/contracts";
 import { judgmentDecision } from "@repo/contracts";
+import { articleFormat, defaultWriter } from "./article-input";
+import { pageKey } from "./article-evidence-sources";
+import { pageConstraints } from "./article-style";
+import { resolvePageTemplate } from "./page-templates";
 import {
-  liveSupport,
+  livePageContext,
   missingSections,
   refreshSupport,
   ruleVersion,
@@ -26,7 +30,7 @@ export async function ownerContext(
   edit: EditText,
   feedback: string,
 ) {
-  const { market } = await researchSite(tx, scope);
+  const { market, current, site, prefs } = await researchSite(tx, scope);
   const routes = await taskRoutes(tx, scope, ["judge", "patcher"]);
   const selection = await selectContext(
     tx,
@@ -38,7 +42,30 @@ export async function ownerContext(
     },
     routes,
   );
-  return { selection, prior: await liveSupport(tx, scope, page.url) };
+  const known = await livePageContext(tx, scope, page.url);
+  const prior = known?.support;
+  if (!site?.setup?.pageTemplates || !prefs) return { selection, prior };
+  const original = current?.snapshot?.pages.find(
+    (p) => pageKey(p.url) === pageKey(page.url),
+  );
+  const format = articleFormat({
+    known,
+    original,
+    keyword: known?.keyword ?? original?.h1 ?? page.title ?? edit.title,
+  });
+  const template = pageConstraints(
+    resolvePageTemplate(
+      site.setup,
+      format,
+      original?.language || known?.language || market.language,
+      prefs.disabledBlocks,
+      false,
+    ),
+    original,
+    (site.content?.writer ?? defaultWriter).internalLinks,
+    site.url,
+  );
+  return { selection, prior, template };
 }
 
 export async function staleOwnerReviews(

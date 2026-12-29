@@ -117,7 +117,7 @@ export function selectWriting(input: Selection) {
     )
     .slice(0, 20);
   const approved = new Set(template?.examples);
-  const matching = template
+  const matching = template?.version
     ? available.filter(
         (page) =>
           approved.has(page.url) && templateExample(page, site, input.language),
@@ -150,7 +150,7 @@ export function selectWriting(input: Selection) {
       url: p.url,
       title: p.h1 || p.title || "",
       text: p.text,
-      reason: template
+      reason: template?.version
         ? `Approved for the ${template.format} format in ${template.language}.`
         : hints.has(slug(new URL(p.url).pathname))
           ? "Recommended by this site's repository."

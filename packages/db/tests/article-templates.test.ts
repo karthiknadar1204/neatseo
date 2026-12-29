@@ -1,6 +1,6 @@
 import { expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
-import { eq } from "drizzle-orm";
+import { eq, sql } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   contentCommand,
@@ -19,6 +19,8 @@ import {
 } from "../src";
 import { articleFormat, enqueueArticle } from "../src/article-input";
 import { contentState } from "../src/content-view";
+import { ownerContext } from "../src/owner-context";
+import { ownerRewriteTask } from "../src/owner-rewrite";
 import {
   articleRuns,
   challenges,
@@ -132,6 +134,34 @@ test("the queue preserves verified page formats, pinned template versions and re
     const content = contentService(api, owner, scope, vault);
     const service = articleService(api, owner, scope, vault);
     expect((await content.dashboard()).nextId).toBe(ideaId);
+    const rollback = new Error("Discard the trial enqueue");
+    await expect(
+      tenant(api, owner).scoped(workspaceId, projectId, "write", async (tx) => {
+        const state = await contentState(
+          tx,
+          scope,
+          owner.id,
+          vault,
+          new Date(),
+          null,
+        );
+        const trial = await enqueueArticle(
+          tx,
+          state,
+          { ...state.first!, status: "scheduled" },
+          null,
+        );
+        const [run] = await tx
+          .select({ input: articleRuns.input })
+          .from(articleRuns)
+          .where(eq(articleRuns.id, trial));
+        expect(run?.input).toMatchObject({
+          format: "guide",
+          template: { format: "guide", version: 0, language: "en" },
+        });
+        throw rollback;
+      }),
+    ).rejects.toBe(rollback);
     for (const format of ["comparison", "audience"] as const) {
       await admin.db
         .update(contentIdeas)
@@ -248,6 +278,49 @@ test("the queue preserves verified page formats, pinned template versions and re
     expect((await service.detail(id)).destinationProposal).toContain(
       "current address",
     );
+    const live = new URL("/courses/" + slug, url).href;
+    await admin.db
+      .update(articleRuns)
+      .set({
+        context: sql`jsonb_set(context, '{publication}', ${JSON.stringify({ live: { status: "live", url: live } })}::jsonb)`,
+      })
+      .where(eq(articleRuns.id, id));
+    const original = {
+      title: "Practice between lessons",
+      description: "Learn on the go.",
+      body: "Study in short intervals.",
+    };
+    const feedback = "Shorten the first paragraph.";
+    const latest = await tenant(api, owner).scoped(
+      workspaceId,
+      projectId,
+      "read",
+      (tx) =>
+        ownerContext(
+          tx,
+          scope,
+          { url: live, path: "content/" + slug + ".md" },
+          original,
+          feedback,
+        ),
+    );
+    expect(latest.template).toMatchObject({ format: "audience", version: 2 });
+    expect(
+      ownerRewriteTask(original, feedback, undefined, latest.template),
+    ).toMatchObject({
+      state: {
+        writing: {
+          pageSkill: {
+            metadata: { format: "audience", version: "2" },
+            content: expect.stringContaining("Use a formal tone."),
+          },
+        },
+      },
+    });
+    await admin.db
+      .update(articleRuns)
+      .set({ context: sql`context - 'publication'` })
+      .where(eq(articleRuns.id, id));
     const inspection = setup.repositoryReview.inspection!;
     inspection.implementation!.articles.pattern = "/courses/{slug}";
     await admin.db

@@ -514,6 +514,18 @@ test("writing uses a complete related article, respects language and excludes th
     repository: { sha: "123", routes: [], writing: { rules, examples: [] } },
   };
   const { writing } = selectWriting(settings);
+  const template = { ...starterTemplate("guide", "en"), conflicts: [] };
+  const starterWriting = selectWriting({ ...settings, template }).writing;
+  expect(starterWriting.examples).toEqual(writing.examples);
+  const guided = articleRequest(
+    { ...input, writing: starterWriting, template },
+    sheet,
+    plan,
+  );
+  expect(guided.state.writing.pageSkill?.content).toContain(
+    "Suggested outline",
+  );
+  expect(guided.state.writing.examples).toEqual(writing.examples);
   expect(writing.examples).toEqual([
     {
       url: post.url,

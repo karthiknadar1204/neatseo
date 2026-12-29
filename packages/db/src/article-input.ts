@@ -292,7 +292,7 @@ export async function enqueueArticle(
           format,
           input.market.language,
           prefs.disabledBlocks,
-          !!(explicit || verified) && !target,
+          target === null,
         ),
         original,
         settings.internalLinks,

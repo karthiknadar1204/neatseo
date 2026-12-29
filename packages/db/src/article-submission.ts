@@ -105,7 +105,7 @@ export async function submitArticle(
       format,
       market.language,
       prefs.disabledBlocks,
-      !!(article.format || verified),
+      true,
     );
     const blocking = checkSubmission(article, {
       ...settings,

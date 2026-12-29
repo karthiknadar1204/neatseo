@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type {
   ContextReference,
+  PageFormat,
   EditorialRevision,
   EditorialSupport,
   EditorialHistory,
@@ -223,15 +224,31 @@ async function articles(tx: Tx, scope: ProviderScope) {
   return rows;
 }
 
-export async function liveSupport(tx: Tx, scope: ProviderScope, url: string) {
-  const { rows } = await tx.execute<{ support: EditorialSupport | null }>(sql`
-    select coalesce(context->'editedSupport',editorial#>'{revisions,-1,support}') support
+export async function livePageContext(
+  tx: Tx,
+  scope: ProviderScope,
+  url: string,
+) {
+  const { rows } = await tx.execute<{
+    support: EditorialSupport | null;
+    format: PageFormat | null;
+    language: string | null;
+    archetype: string;
+    keyword: string;
+  }>(sql`
+    select coalesce(context->'editedSupport',editorial#>'{revisions,-1,support}') support,
+      coalesce(input->>'format', input#>>'{template,format}') format,
+      input#>>'{market,language}' language, plan->>'archetype' archetype, input->>'keyword' keyword
       from article_runs where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
       and context#>>'{publication,live,status}'='live'
       and rtrim(context#>>'{publication,live,url}','/')=rtrim(${url},'/')
       order by created_at desc,id limit 1
   `);
-  return rows[0]?.support;
+  return rows[0];
+}
+
+export async function liveSupport(tx: Tx, scope: ProviderScope, url: string) {
+  return (await livePageContext(tx, scope, url))?.support;
 }
 
 export async function contextArticleReferences(tx: Tx, scope: ProviderScope) {
