@@ -445,7 +445,7 @@ export async function runArticleJob(
           : "failed";
     const failure = databaseFailure(error);
     const reason = failure
-      ? "The database connection was interrupted. Saved results will be reused when work resumes."
+      ? "The database was temporarily unavailable. Saved results will be reused when work resumes."
       : error instanceof WorkspaceError
         ? error.code
         : error instanceof ArticleWait ||
@@ -466,12 +466,13 @@ export async function runArticleJob(
       );
     if (
       status === "failed" &&
-      (failure || (run.context.check && !run.context.verification?.manual))
+      (failure ||
+        (run.context.check && !run.context.verification?.manual) ||
+        (run.context.verification?.parked && providerFailure(run, error)))
     ) {
       const attempts = failureAttempt(run);
       if (
         attempts >= 5 &&
-        failure &&
         (!run.context.check || run.context.verification?.manual)
       )
         return access("spend.write", (tx) =>

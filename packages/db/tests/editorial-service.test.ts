@@ -1,5 +1,6 @@
 import { saveReceipt } from "../src/checkpoint";
 import { reviewContext } from "../src/editorial-workflow";
+import { sourceReadKey } from "../src/editorial-live";
 import {
   claimEvidence,
   claimQuestions,
@@ -4326,6 +4327,8 @@ test("scheduled editorial recovery reconciles an uncertain supplemental search w
   });
   const search = randomUUID();
   const key = "review-1-recovery-serp";
+  const url = "https://college.edu/timetable";
+  const unread = { url, reason: "timeout" as const, why: "Timeout" };
   await admin.db
     .update(articleRuns)
     .set({
@@ -4333,6 +4336,12 @@ test("scheduled editorial recovery reconciles an uncertain supplemental search w
       stage: "verify",
       nextAt: new Date(),
       editorial,
+      evidence: {
+        ...row.evidence!,
+        organic: [
+          { url, title: "Classes", domain: "college.edu", position: 1 },
+        ],
+      },
       context: {
         ...row.context,
         authorization,
@@ -4347,7 +4356,10 @@ test("scheduled editorial recovery reconciles an uncertain supplemental search w
           evidenceRepair: { phase: "research", revision: 1 },
         },
       },
-      memo: { [key]: { search } },
+      memo: {
+        [key]: { search },
+        [sourceReadKey("review-1", url)]: { read: { ok: false, unread } },
+      },
     })
     .where(eq(articleRuns.id, row.id));
   await advance(scope);
@@ -4359,11 +4371,23 @@ test("scheduled editorial recovery reconciles an uncertain supplemental search w
     .set({ nextAt: new Date() })
     .where(eq(articleRuns.id, row.id));
   await advance(scope);
+  const [selected] = await admin.db
+    .select()
+    .from(articleRuns)
+    .where(eq(articleRuns.id, row.id));
+  expect(selected!.context.verification?.evidenceRepair).toEqual({
+    phase: "read",
+    revision: 1,
+    urls: [url],
+  });
+  expect(retryArticle(selected!, false)[key]?.search).toBe(search);
+  await advance(scope);
   const [saved] = await admin.db
     .select()
     .from(articleRuns)
     .where(eq(articleRuns.id, row.id));
   expect(saved!.context.verification?.evidenceRepair?.phase).toBe("rewrite");
+  expect(saved!.evidence?.unread).toContainEqual(unread);
   expect(saved!.status).toBe("queued");
   expect(saved!.editorial!.state).toBe("checking");
   expect(saved!.context.publication).toBeUndefined();
@@ -4374,4 +4398,62 @@ test("scheduled editorial recovery reconciles an uncertain supplemental search w
       .from(keywordTasks)
       .where(eq(keywordTasks.projectId, scope.projectId)),
   ).toEqual([]);
+  const step = "review-1-2-replan";
+  const id = requestId(row.id, step);
+  const primary = {
+    ...defaultAutomationModel,
+    version: 1,
+    connectionId: randomUUID(),
+  };
+  await admin.db.insert(modelExecutions).values({
+    ...scope,
+    requestKey: id,
+    requesterId: owner.id,
+    role: "patcher",
+    task: {
+      kind: "generate",
+      instructions: "Rewrite the disputed section.",
+      state: {},
+      format: "text",
+      search: false,
+      maxOutputTokens: 100,
+    },
+    plan: { primary, fallback: null, effort: "low" },
+    status: "failed",
+    attempts: [{ ...unconfirmed(primary, 200, null), failure: "unavailable" }],
+  });
+  const receipt = {
+    id,
+    step,
+    provider: primary.model,
+    costMicros: null,
+    status: "unavailable",
+  };
+  await admin.db
+    .update(articleRuns)
+    .set({
+      context: {
+        ...saved!.context,
+        check: null,
+        previous: "review",
+        verification: {
+          ...saved!.context.verification!,
+          parked: true,
+          manual: true,
+        },
+      },
+      memo: { ...saved!.memo, [step]: { receipts: [receipt] } },
+    })
+    .where(eq(articleRuns.id, row.id));
+  await advance(scope);
+  const [retry] = await admin.db
+    .select()
+    .from(articleRuns)
+    .where(eq(articleRuns.id, row.id));
+  expect(retry!.status).toBe("queued");
+  expect(retry!.context.recovery?.attempts).toBe(1);
+  expect(retry!.memo[step]?.retry).toBe(1);
+  expect(retry!.memo[key]).toEqual(saved!.memo[key]!);
+  expect(retry!.context.publication).toBeUndefined();
+  expect(retry!.editorial?.state).toBe("checking");
 });

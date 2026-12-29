@@ -18,7 +18,11 @@ import {
   rebuildDisputedSections,
   rewriteTask,
 } from "./editorial-judge-repair";
-import { disputedClaims, researchDisputes } from "./editorial-evidence";
+import {
+  disputeSources,
+  disputedClaims,
+  researchDisputes,
+} from "./editorial-evidence";
 import { hasMissingSection, restoreLinkedSections } from "./editorial-sections";
 import { snapshot } from "./editorial-service";
 import type { EditorialContext } from "./editorial-context";
@@ -117,8 +121,30 @@ export async function reviewPass(
       history.revisions.find((r) => r.revision === recovery.revision)?.report,
     );
     if (recovery.phase === "research") {
-      const evidence = await researchDisputes(ctx, report.issues, runtime);
-      progress.evidenceRepair = { ...recovery, phase: "rewrite" };
+      const urls = await disputeSources(ctx, report.issues, runtime);
+      progress.evidenceRepair = urls.length
+        ? { phase: "read", revision: recovery.revision, urls }
+        : { phase: "rewrite", revision: recovery.revision };
+      return {
+        editorial: history,
+        context: { ...run.context, verification: progress },
+        step: urls.length
+          ? "Reading supporting sources"
+          : "Rechecking existing evidence",
+        reason: null,
+      };
+    }
+    if (recovery.phase === "read") {
+      const evidence = await researchDisputes(
+        ctx,
+        report.issues,
+        recovery.urls,
+        runtime,
+      );
+      progress.evidenceRepair = {
+        revision: recovery.revision,
+        phase: "rewrite",
+      };
       return {
         evidence,
         editorial: history,

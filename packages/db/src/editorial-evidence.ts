@@ -21,6 +21,7 @@ import {
   words,
 } from "./article-evidence-sources";
 import {
+  ArticleModelError,
   ArticleUncertain,
   articleSteps,
   type ArticleRuntime,
@@ -101,7 +102,7 @@ export function supplement(
   return { ...sheet, facts, sources };
 }
 
-export async function researchDisputes(
+export async function disputeSources(
   ctx: EditorialContext,
   issues: EditorialIssue[],
   runtime: ArticleRuntime,
@@ -110,12 +111,16 @@ export async function researchDisputes(
   const { language } = input.market;
   const key = ctx.cacheKey + "-recovery";
   const keyword = researchQuestion(evidence, issues, language);
-  if (!keyword) return evidence;
+  if (!keyword) return [];
   const result = await runtime
     .search(key + "-serp", keyword)
     .catch((error: unknown) => {
-      if (!(error instanceof ArticleUncertain)) throw error;
-      return null;
+      if (
+        error instanceof ArticleUncertain ||
+        error instanceof ArticleModelError
+      )
+        return null;
+      throw error;
     });
   const { urls } = rankSources(
     [
@@ -130,9 +135,22 @@ export async function researchDisputes(
     input.intent,
   );
   const seen = new Set(evidence.sources.map((s) => pageKey(s.url)));
-  const candidates = urls
+  return urls
     .filter((url) => safeUrl(url) && !seen.has(pageKey(url)))
     .slice(0, 4);
+}
+
+export async function researchDisputes(
+  ctx: EditorialContext,
+  issues: EditorialIssue[],
+  candidates: string[],
+  runtime: ArticleRuntime,
+) {
+  const { input, evidence } = ctx;
+  const { language } = input.market;
+  const key = ctx.cacheKey + "-recovery";
+  const keyword = researchQuestion(evidence, issues, language);
+  const seen = new Set(evidence.sources.map((s) => pageKey(s.url)));
   const reads = await articleSteps(
     candidates.map((url) =>
       runtime.read(sourceReadKey(ctx.cacheKey, url), url, language),

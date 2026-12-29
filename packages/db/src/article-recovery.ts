@@ -65,6 +65,7 @@ export function retryArticle(row: ArticleRun, manual: boolean) {
   for (const [key, step] of Object.entries(memo)) {
     if (
       key.startsWith("previous-") ||
+      (row.stage === "verify" && step.search) ||
       step.batch ||
       step.answer ||
       memo[key + "-shorter"]

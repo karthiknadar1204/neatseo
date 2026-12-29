@@ -49,10 +49,9 @@ type Context = {
     start: number;
     parked?: boolean;
     restored?: boolean;
-    evidenceRepair?: {
-      phase: "research" | "rewrite" | "done";
-      revision: number;
-    };
+    evidenceRepair?:
+      | { phase: "research" | "rewrite" | "done"; revision: number }
+      | { phase: "read"; revision: number; urls: string[] };
     rewrite?: { feedback: string; requestedBy: string; request: string };
     manual: boolean;
     passes: number;
