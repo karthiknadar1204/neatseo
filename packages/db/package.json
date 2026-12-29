@@ -1,0 +1,31 @@
+{
+  "name": "@repo/db",
+  "private": true,
+  "type": "module",
+  "exports": "./src/index.ts",
+  "scripts": {
+    "db:generate": "drizzle-kit generate",
+    "db:check": "drizzle-kit check",
+    "db:migrate": "bun src/migrate.ts",
+    "lint": "eslint --max-warnings 0",
+    "check-types": "tsc --noEmit",
+    "db:provision": "bun src/provision.ts",
+    "test:publication-trace": "bun --no-env-file test tests/stage44.test.ts",
+    "test:migrations": "bun test tests/migrations.test.ts && bun test tests/isolation.test.ts && bun test tests/tasks.test.ts && bun test tests/sites.test.ts && bun test tests/library.test.ts && bun test tests/providers.test.ts && bun test tests/model-settings.test.ts tests/model-provider.test.ts && bun test tests/keyword-jobs.test.ts && bun test tests/discovery.test.ts && bun test tests/research-*.test.ts && bun test tests/content-*.test.ts && bun test tests/improvement*.test.ts && bun test tests/article-*.test.ts tests/editorial-*.test.ts && bun test tests/workflow-provider.test.ts && bun test tests/workflows.test.ts && bun test tests/checks.test.ts && bun test tests/google.test.ts && bun test tests/search-report.test.ts tests/search-intelligence.test.ts tests/search-inspections.test.ts && bun test tests/site-events.test.ts && bun test tests/insight-rules.test.ts && bun test tests/insight-signals.test.ts && bun test tests/insights.test.ts && bun test tests/verify-delivery.test.ts && bun test tests/outcome-metrics.test.ts && bun test tests/actions.test.ts && bun test tests/slack.test.ts && bun test tests/report-editions.test.ts && bun test tests/alert-analysis.test.ts && bun test tests/notification-alerts.test.ts && bun test tests/notification-delivery.test.ts && bun test tests/website-profile.test.ts && bun test tests/inventory-profile.test.ts && bun test tests/inventory.test.ts && bun test tests/setup.test.ts && bun test tests/content-reinspection.test.ts"
+  },
+  "dependencies": {
+    "@repo/config": "workspace:*",
+    "@repo/contracts": "workspace:*",
+    "drizzle-orm": "0.45.4",
+    "pg": "8.23.1"
+  },
+  "devDependencies": {
+    "@repo/eslint-config": "workspace:*",
+    "@repo/typescript-config": "workspace:*",
+    "@types/bun": "1.3.3",
+    "@types/pg": "8.23.1",
+    "drizzle-kit": "0.31.11",
+    "eslint": "10.9.1",
+    "typescript": "7.0.2"
+  }
+}

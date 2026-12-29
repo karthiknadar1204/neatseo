@@ -1,0 +1,2 @@
+DROP INDEX "model_inflight";--> statement-breakpoint
+CREATE UNIQUE INDEX "model_inflight" ON "model_executions" USING btree ("workspace_id","project_id","role") WHERE status='running' and role not in ('judge','extractor');

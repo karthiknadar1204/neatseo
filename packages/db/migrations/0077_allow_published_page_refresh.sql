@@ -1,0 +1,2 @@
+DROP INDEX "content_topic";--> statement-breakpoint
+CREATE UNIQUE INDEX "content_topic" ON "content_ideas" USING btree ("workspace_id","project_id","site","keyword") WHERE status not in ('rejected','failed','published');
