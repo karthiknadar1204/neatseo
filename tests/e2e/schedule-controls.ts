@@ -91,14 +91,14 @@ async function verifyRetirement(page: Page, api: string, plan: object) {
       missed: "skip",
     },
   });
-  expect(denied.status()).toBe(410);
-  expect(await denied.json()).toMatchObject({ code: "MONITORING_RETIRED" });
+  expect(denied.status()).toBe(400);
+  expect(await denied.json()).toMatchObject({ code: "INVALID_INPUT" });
   const resume = await page.request.patch(api + "/schedules/" + randomUUID(), {
     headers: { Origin: baseURL },
     data: { action: "resume" },
   });
-  expect(resume.status()).toBe(410);
-  expect(await resume.json()).toMatchObject({ code: "MONITORING_RETIRED" });
+  expect(resume.status()).toBe(400);
+  expect(await resume.json()).toMatchObject({ code: "INVALID_INPUT" });
   expect(await read(page, api + "/schedules")).toEqual([]);
 }
 

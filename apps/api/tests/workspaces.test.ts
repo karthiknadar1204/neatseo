@@ -112,7 +112,7 @@ test("workspace requests require verified sessions, trusted writes and valid inp
   expect(await second.json()).toEqual(directory);
 });
 
-test("project owners can read old checks but cannot schedule future provider charges", async () => {
+test("schedules require new consent to a spending ceiling and future assessments stay retired", async () => {
   const { request } = await signIn("Owner", true);
   const directory = workspaces.parse(await (await request("GET", root)).json());
   const projectsUrl = root + "/" + directory[0]!.id + "/projects";
@@ -127,17 +127,19 @@ test("project owners can read old checks but cannot schedule future provider cha
     await request("PATCH", path + "/schedules/" + crypto.randomUUID(), {
       action: "resume",
     }),
-    await request("POST", path + "/assessments", {
-      mode: "future",
-      quantity: 1,
-      requestKey: crypto.randomUUID(),
-      selection: null,
-    }),
   ];
   for (const response of attempts) {
-    expect(response.status).toBe(410);
-    expect(await response.json()).toEqual({ code: "MONITORING_RETIRED" });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toEqual({ code: "INVALID_INPUT" });
   }
+  const assessment = await request("POST", path + "/assessments", {
+    mode: "future",
+    quantity: 1,
+    requestKey: crypto.randomUUID(),
+    selection: null,
+  });
+  expect(assessment.status).toBe(410);
+  expect(await assessment.json()).toEqual({ code: "MONITORING_RETIRED" });
 });
 
 test("only the email recipient can redeem a current project grant, exactly once", async () => {

@@ -55,6 +55,13 @@ export const checkSettings = z.object({
   customerReady: z.boolean(),
   onboardingReady: z.boolean(),
   scheduleReady: z.boolean(),
+  scheduleBlocked: z.nullable(
+    z.enum([
+      "SITE_VERIFICATION_REQUIRED",
+      "MONITORING_REQUIRED",
+      "GLOBAL_PAUSE",
+    ]),
+  ),
   timeZone: z.nullable(z.string()),
 });
 export const checkSummary = z.object({

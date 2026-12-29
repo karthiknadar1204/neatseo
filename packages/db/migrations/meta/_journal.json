@@ -477,6 +477,20 @@
       "when": 1798554461861,
       "tag": "0094_discussion_suggestions",
       "breakpoints": true
+    },
+    {
+      "idx": 95,
+      "version": "7",
+      "when": 1798556786086,
+      "tag": "0095_visibility_schedule_consent",
+      "breakpoints": true
+    },
+    {
+      "idx": 96,
+      "version": "7",
+      "when": 1798556835048,
+      "tag": "0096_search_generative_ai",
+      "breakpoints": true
     }
   ]
 }

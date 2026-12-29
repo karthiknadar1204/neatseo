@@ -22,17 +22,19 @@ test("schedules bind a quote to a set version and local time", () => {
     requestKey: crypto.randomUUID(),
     setVersion: 1,
     timing: daily,
-    missed: "fresh" as const,
+    missed: "skip" as const,
+    monthlyLimitMicros: 30_000,
   };
   expect(scheduleInput.parse(input)).toEqual(input);
-  expect(scheduleInput.safeParse({ ...input, missed: "skip" }).success).toBe(
-    true,
-  );
   for (const change of [
     { capMicros: 3_000 },
     { setVersion: null },
     { requestKey: undefined },
+    { missed: "fresh" },
     { missed: "replay" },
+    { monthlyLimitMicros: undefined },
+    { monthlyLimitMicros: 0 },
+    { monthlyLimitMicros: Number.MAX_SAFE_INTEGER + 1 },
     { nextDueAt: "2026-04-01T12:00:00Z" },
   ]) {
     expect(scheduleInput.safeParse({ ...input, ...change }).success).toBe(
@@ -52,9 +54,15 @@ test("schedules bind a quote to a set version and local time", () => {
   ]) {
     expect(timing.safeParse({ ...daily, ...change }).success).toBe(false);
   }
-  for (const action of ["pause", "resume", "cancel"] as const) {
+  for (const action of ["pause", "cancel"] as const) {
     expect(scheduleAction.parse({ action })).toEqual({ action });
   }
+  const resume = {
+    action: "resume" as const,
+    monthlyLimitMicros: input.monthlyLimitMicros,
+  };
+  expect(scheduleAction.parse(resume)).toEqual(resume);
+  expect(scheduleAction.safeParse({ action: "resume" }).success).toBe(false);
   expect(scheduleAction.safeParse({ action: "run" }).success).toBe(false);
 });
 

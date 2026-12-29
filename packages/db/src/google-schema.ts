@@ -193,6 +193,7 @@ export const searchDaily = pgTable(
   "search_daily",
   {
     ...daily(),
+    report: text("report").$type<GoogleReportKind | "generativeAi">().notNull(),
     clicks: count("clicks"),
     impressions: count("impressions"),
     position: doublePrecision("position"),
@@ -207,6 +208,7 @@ export const searchDaily = pgTable(
       "google_search_report",
       sql`clicks>=0 and impressions>=0 and (report='totals')=(key='') and (
         (report in ('totals','pages','queries') and source='' and country='' and device='') or
+        (report='generativeAi' and source='' and country='' and device='' and key='web' and position is null) or
         (report='hours' and source='' and country='' and device='' and key ~ '^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:00:00[+-][0-9]{2}:[0-9]{2}$' and left(key,10)=to_char(date,'YYYY-MM-DD')) or
         (report='pairs' and source<>'' and country ~ '^[a-z]{3}$' and device ~ '^[A-Z]+$')
       )`,

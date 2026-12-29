@@ -188,6 +188,7 @@ test("unsupported plans, stale versions and missing authorization create no hold
     customerReady: false,
     onboardingReady: false,
     scheduleReady: false,
+    scheduleBlocked: "SITE_VERIFICATION_REQUIRED",
     timeZone: "UTC",
   });
   await expect(reader.settings()).rejects.toMatchObject({ status: 403 });
@@ -554,15 +555,15 @@ async function verifyMonitoring(w: string, p: string) {
   await db`update verification_challenges set verified_at=now(),checked_at=now() where id=${challenge.id}`;
 }
 
-async function approveSchedule(missed: "fresh" | "skip") {
-  const { plan } = fixture;
-  const { input, quote } = await request({
+async function approveSchedule({ spending, plan }: typeof fixture) {
+  const quote = await spending.preview({
     ...plan,
     targetIds: ["nano", "mini"],
     repeats: 2,
   });
   return {
-    ...input,
+    quoteId: quote.id,
+    requestKey: crypto.randomUUID(),
     setVersion: quote.setVersion!,
     timing: {
       time: "09:30",
@@ -570,12 +571,13 @@ async function approveSchedule(missed: "fresh" | "skip") {
       weekday: null,
       cadence: "daily" as const,
     },
-    missed,
+    missed: "skip" as const,
+    monthlyLimitMicros: quote.cost.total,
   };
 }
 
 async function due(id: string, minutes: number) {
-  await db`update schedules set next_due_at=date_trunc('second',now())-${minutes}*interval '1 minute',
+  await db`update schedules set next_due_at=date_trunc('millisecond',now())-${minutes}*interval '1 minute',
     timing=jsonb_set(timing,'{time}',to_jsonb(to_char((now()-${minutes}*interval '1 minute') at time zone (timing->>'timeZone'),'HH24:MI')))
     where id=${id}`;
 }
@@ -612,7 +614,8 @@ test("retiring monitoring releases only unsent recurring checks and preserves hi
     requestKey: crypto.randomUUID(),
     setVersion: quote.setVersion!,
     timing: { time: "10:30", timeZone: "UTC", weekday: null, cadence: "daily" },
-    missed: "fresh",
+    missed: "skip",
+    monthlyLimitMicros: quote.cost.total,
   });
   await due(schedule.id, 0);
   expect(await runner.scanSchedules()).toBe(1);
@@ -640,6 +643,12 @@ test("retiring monitoring releases only unsent recurring checks and preserves hi
       },
     ],
   });
+  await expect(
+    checks.updateSchedule(schedule.id, {
+      action: "resume",
+      monthlyLimitMicros: quote.cost.total,
+    }),
+  ).rejects.toMatchObject({ code: "MONITORING_RETIRED" });
   expect((await auto.overview()).approvals[0]).toMatchObject({
     stopped: true,
     pending: 0,
@@ -658,11 +667,159 @@ test("retiring monitoring releases only unsent recurring checks and preserves hi
   expect(await runner.scanSchedules()).toBe(0);
 }, 30000);
 
+test("each recurring approval limits committed costs and cannot revive a legacy schedule", async () => {
+  const project = await setup();
+  const { checks, spending, w, p } = project;
+  await verifyMonitoring(w, p);
+  const input = await approveSchedule(project);
+  const { monthlyLimitMicros } = input;
+  await expect(
+    checks.createSchedule({
+      ...input,
+      monthlyLimitMicros: monthlyLimitMicros - 1,
+    }),
+  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+  const created = await checks.createSchedule(input);
+  expect(created).toMatchObject({
+    quoteId: input.quoteId,
+    monthlyLimitMicros,
+    spentMicros: 0,
+  });
+  await expect(
+    checks.createSchedule({
+      ...input,
+      monthlyLimitMicros: monthlyLimitMicros * 2,
+    }),
+  ).rejects.toMatchObject({ code: "REQUEST_CONFLICT" });
+  await due(created.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  const after = (await checks.schedules())[0]!;
+  expect(after.spentMicros).toBe(monthlyLimitMicros);
+  const first = after.occurrences[0]!.checkId!;
+  const rows = await checks.comparison(first);
+  expect(rows.map((r) => r.repeat)).toEqual([1, 2, 1, 2]);
+  expect(new Set(rows.map((r) => r.id)).size).toBe(4);
+  const holds = (await spending.get()).holds.length;
+  await due(created.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  expect((await checks.schedules())[0]!.occurrences[0]).toMatchObject({
+    status: "blocked",
+    reason: "MONTHLY_LIMIT_REACHED",
+    checkId: null,
+  });
+  expect((await spending.get()).holds).toHaveLength(holds);
+  await checks.updateSchedule(created.id, { action: "pause" });
+  await expect(
+    checks.updateSchedule(created.id, {
+      action: "resume",
+      monthlyLimitMicros: monthlyLimitMicros + 1,
+    }),
+  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+  await checks.updateSchedule(created.id, {
+    action: "resume",
+    monthlyLimitMicros,
+  });
+  expect(await runner.claim(first)).toBeNull();
+  expect(await checks.detail(first)).toMatchObject({
+    outcome: "skipped",
+    error: "SCHEDULE_PAUSED",
+  });
+  await checks.cancel(first, false);
+  expect((await checks.schedules())[0]!.spentMicros).toBe(0);
+  await checks.updateSchedule(created.id, { action: "pause" });
+  await db`update schedules set monthly_limit_micros=null where id=${created.id}`;
+  await expect(
+    checks.updateSchedule(created.id, { action: "resume", monthlyLimitMicros }),
+  ).rejects.toMatchObject({ code: "MONITORING_RETIRED" });
+  expect((await checks.schedules())[0]).toMatchObject({
+    status: "paused",
+    nextDueAt: null,
+  });
+});
+
+test("global pause skips pending and due purchases without blocking an accepted receipt or backfilling", async () => {
+  const project = await setup();
+  const { checks, spending, w, p } = project;
+  await verifyMonitoring(w, p);
+  const input = await approveSchedule(project);
+  const created = await checks.createSchedule(input);
+  await due(created.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  const first = (await checks.schedules())[0]!.occurrences[0]!.checkId!;
+  const rows = await checks.comparison(first);
+  const initial = (await runner.claim(first))!;
+  const receipt = crypto.randomUUID();
+  expect(
+    await runner.record(first, initial.lease, {
+      state: "final",
+      id: receipt,
+      raw: JSON.stringify({ id: receipt }),
+    }),
+  ).toBe(true);
+  const before = (await spending.get()).holds.length;
+  await db`update site_profiles set content=jsonb_build_object('pause',jsonb_build_object('at',now())) where project_id=${p} and workspace_id=${w}`;
+  try {
+    expect(await checks.settings()).toMatchObject({
+      scheduleReady: false,
+      scheduleBlocked: "GLOBAL_PAUSE",
+    });
+    await db`update checks set due_at=now() where id=${first}`;
+    const restarted = checkRunner(worker);
+    const recovered = (await restarted.claim(first))!;
+    expect(recovered.receiptId).toBe(receipt);
+    const completion = {
+      outcome: "answered" as const,
+      costMicros: 225,
+      capture: null,
+      proposals: null,
+      error: null,
+      answer: answerData("Take care with expense records."),
+    };
+    expect(await restarted.complete(first, recovered.lease, completion)).toBe(
+      true,
+    );
+    expect(await restarted.complete(first, recovered.lease, completion)).toBe(
+      false,
+    );
+    await analyzeRetained(1);
+    for (const row of rows.slice(1)) {
+      expect(await restarted.claim(row.id)).toBeNull();
+      expect(await checks.detail(row.id)).toMatchObject({
+        error: "GLOBAL_PAUSE",
+        outcome: "skipped",
+      });
+    }
+    expect((await checks.schedules())[0]!.spentMicros).toBe(225);
+    await due(created.id, 0);
+    expect(await restarted.scanSchedules()).toBe(1);
+    expect((await checks.schedules())[0]!.occurrences[0]).toMatchObject({
+      status: "blocked",
+      reason: "GLOBAL_PAUSE",
+    });
+    await due(created.id, 0);
+    await db`update site_profiles set content=jsonb_build_object('resumedAt',now()) where project_id=${p} and workspace_id=${w}`;
+    expect(await checks.settings()).toMatchObject({
+      scheduleReady: true,
+      scheduleBlocked: null,
+    });
+    expect(await restarted.scanSchedules()).toBe(1);
+    expect((await checks.schedules())[0]!.occurrences[0]).toMatchObject({
+      status: "blocked",
+      reason: "GLOBAL_PAUSE",
+    });
+    expect((await spending.get()).holds).toHaveLength(before);
+    expect(await restarted.scanSchedules()).toBe(0);
+  } finally {
+    await checks.updateSchedule(created.id, { action: "cancel" });
+    await db`update site_profiles set content=null where project_id=${p} and workspace_id=${w}`;
+  }
+});
+
 test("two scanners race for one window, preserve missed dates and resume with fresh work", async () => {
   const { checks, reader, secondary, spending } = fixture;
-  const input = await approveSchedule("fresh");
+  const input = await approveSchedule(fixture);
   await expect(checks.createSchedule(input)).rejects.toMatchObject({
-    code: "MONITORING_REQUIRED",
+    code: "SITE_VERIFICATION_REQUIRED",
   });
   await authorizeMonitoring();
   await expect(reader.createSchedule(input)).rejects.toMatchObject({
@@ -736,30 +893,41 @@ test("two scanners race for one window, preserve missed dates and resume with fr
   const paused = await checks.updateSchedule(created.id, { action: "pause" });
   expect(paused.nextDueAt).toBeNull();
   expect(await runner.scanSchedules()).toBe(0);
-  const resumed = await checks.updateSchedule(created.id, { action: "resume" });
+  const resume = {
+    action: "resume" as const,
+    monthlyLimitMicros: input.monthlyLimitMicros,
+  };
+  const resumed = await checks.updateSchedule(created.id, resume);
   expect(Date.parse(resumed.nextDueAt!)).toBeGreaterThan(Date.now());
   await due(created.id, 3);
   expect(await runner.scanSchedules()).toBe(1);
   const late = (await checks.schedules())[0]!.occurrences.find(
     (o) => o.checkId !== first.checkId,
   )!;
-  expect(late.status).toBe("late");
-  expect(late.startedAt! > late.dueAt).toBe(true);
-  expect(late.checkId).not.toBe(first.checkId);
-  await checks.cancel(late.checkId!, false);
+  expect(late).toMatchObject({
+    status: "missed",
+    reason: "WINDOW_MISSED",
+    checkId: null,
+  });
+  await due(created.id, 0);
+  expect(await runner.scanSchedules()).toBe(1);
+  const next = (await checks.schedules())[0]!.occurrences[0]!;
+  expect(next.status).toBe("started");
+  expect(next.checkId).not.toBe(first.checkId);
+  await checks.cancel(next.checkId!, false);
   const closed = await checks.updateSchedule(created.id, { action: "cancel" });
   expect(closed.status).toBe("canceled");
-  expect(closed.occurrences).toHaveLength(2);
-  await expect(
-    checks.updateSchedule(created.id, { action: "resume" }),
-  ).rejects.toMatchObject({ code: "SCHEDULE_CANCELED" });
+  expect(closed.occurrences).toHaveLength(3);
+  await expect(checks.updateSchedule(created.id, resume)).rejects.toMatchObject(
+    { code: "SCHEDULE_CANCELED" },
+  );
   expect((await reader.comparison(first.checkId!)).length).toBe(4);
 });
 
 test("skipped windows and revoked monitoring create no new hold", async () => {
   const { checks, w, p, spending } = fixture;
   await authorizeMonitoring();
-  const s = await checks.createSchedule(await approveSchedule("skip"));
+  const s = await checks.createSchedule(await approveSchedule(fixture));
   const before = (await spending.get()).holds.length;
   await due(s.id, 5);
   expect(await runner.scanSchedules()).toBe(1);
@@ -776,7 +944,10 @@ test("skipped windows and revoked monitoring create no new hold", async () => {
   });
   expect((await spending.get()).holds.length).toBe(before);
   await expect(
-    checks.updateSchedule(s.id, { action: "resume" }),
+    checks.updateSchedule(s.id, {
+      action: "resume",
+      monthlyLimitMicros: s.monthlyLimitMicros!,
+    }),
   ).rejects.toMatchObject({ code: "MONITORING_REQUIRED" });
   await checks.updateSchedule(s.id, { action: "cancel" });
 });
@@ -830,7 +1001,7 @@ test("market groups keep one reservation after the start deadline and bound rate
 test("a custom schedule advances by local calendar days through a clock change", async () => {
   const { checks } = fixture;
   await authorizeMonitoring();
-  const input = await approveSchedule("skip");
+  const input = await approveSchedule(fixture);
   const schedule = await checks.createSchedule({
     ...input,
     timing: {
@@ -866,7 +1037,8 @@ test("a schedule records actual costs and pauses on lost key access", async () =
     ...input,
     setVersion: quote.setVersion!,
     timing,
-    missed: "fresh",
+    missed: "skip",
+    monthlyLimitMicros: quote.cost.total,
   });
   await db`update schedules set next_due_at='2025-03-03T15:00:00Z' where id=${item.id}`;
   expect(await runner.scanSchedules()).toBe(1);
@@ -874,7 +1046,7 @@ test("a schedule records actual costs and pauses on lost key access", async () =
   expect(history!.nextDueAt).toBe("2025-03-10T14:00:00.000Z");
   expect(history!.occurrences[0]!.status).toBe("missed");
   await checks.updateSchedule(item.id, { action: "cancel" });
-  const scheduled = await checks.createSchedule(await approveSchedule("fresh"));
+  const scheduled = await checks.createSchedule(await approveSchedule(fixture));
   await due(scheduled.id, 0);
   expect(await runner.scanSchedules()).toBe(1);
   const { occurrences } = (await checks.schedules())[0]!;
@@ -888,7 +1060,7 @@ test("a schedule records actual costs and pauses on lost key access", async () =
     reason: null,
   });
   expect((await checks.progress(job)).spentMicros).toBe(amount);
-  await due(scheduled.id, 4);
+  await due(scheduled.id, 0);
   await db`update provider_connections set status='unverified' where id=${plan.connectionId}`;
   try {
     expect(await runner.scanSchedules()).toBe(1);
@@ -1555,7 +1727,8 @@ test("automatic assessments bind the reviewed batch, project credential and futu
     requestKey: crypto.randomUUID(),
     setVersion: quote.setVersion!,
     timing: { time: "10:30", timeZone: "UTC", weekday: null, cadence: "daily" },
-    missed: "fresh",
+    missed: "skip",
+    monthlyLimitMicros: quote.cost.total,
   });
   const approval = await auto.approve({
     ...future,
@@ -2020,13 +2193,14 @@ test("a grouped quote refuses changed keys and scheduled approvals stop on revoc
     targetIds: ["nano", "claude"],
     targetConnections: { claude: key.id },
   });
-  const { id: quoteId, setVersion } = await spending.preview(grouped);
+  const { id: quoteId, setVersion, cost } = await spending.preview(grouped);
   const requestKey = crypto.randomUUID();
   const schedule = await checks.createSchedule({
     quoteId,
     setVersion: setVersion!,
     requestKey,
-    missed: "fresh",
+    missed: "skip",
+    monthlyLimitMicros: cost.total,
     timing: {
       time: "09:30",
       timeZone: "Asia/Kolkata",
@@ -2066,7 +2240,10 @@ test("a grouped quote refuses changed keys and scheduled approvals stop on revoc
     error: "PROVIDER_UNAVAILABLE",
   });
   await expect(
-    checks.updateSchedule(schedule.id, { action: "resume" }),
+    checks.updateSchedule(schedule.id, {
+      action: "resume",
+      monthlyLimitMicros: schedule.monthlyLimitMicros!,
+    }),
   ).rejects.toMatchObject({ code: "CONNECTION_UNAVAILABLE" });
   expect((await spending.get()).holds).toHaveLength(1);
 }, 30000);
@@ -2085,7 +2262,8 @@ test("a hard payment or access failure stops only the failed key in a grouped sc
     quoteId: quote.id,
     setVersion: quote.setVersion!,
     requestKey: crypto.randomUUID(),
-    missed: "fresh",
+    missed: "skip",
+    monthlyLimitMicros: quote.cost.total,
     timing: {
       time: "09:30",
       timeZone: "Asia/Kolkata",

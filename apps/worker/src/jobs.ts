@@ -153,6 +153,7 @@ export function createJobs(
       retries: 3,
     },
     async ({ step }) => {
+      await step.run("claim-scheduled-windows", () => checks.scanSchedules());
       const events = await step.run("pending", async () => {
         const [pending, analyses, detections, imports] = await Promise.all([
           checks.due(),

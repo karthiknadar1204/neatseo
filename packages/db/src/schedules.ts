@@ -22,30 +22,43 @@ export async function scheduleAccess(tx: Tx, scope: ProviderScope) {
       hostname: siteProfiles.hostname,
       timeZone: siteProfiles.timeZone,
       permission: serviceGrants.projectId,
+      paused: sql<boolean>`${siteProfiles.content}->>'pause' is not null`,
       verified: sql<boolean>`neatseo.host_verified(${scope.workspaceId},${scope.projectId},${siteProfiles.hostname})`,
     })
     .from(siteProfiles)
     .leftJoin(serviceGrants, matches(scope, serviceGrants))
     .where(matches(scope, siteProfiles));
-  return site;
+  const blocked = !site?.verified
+    ? "SITE_VERIFICATION_REQUIRED"
+    : site.paused
+      ? "GLOBAL_PAUSE"
+      : !site.permission
+        ? "MONITORING_REQUIRED"
+        : null;
+  return { site, blocked };
 }
 
 async function permission(tx: Tx, scope: ProviderScope) {
-  const site = await scheduleAccess(tx, scope);
-  if (!site?.permission || !site.verified)
-    throw new WorkspaceError(409, "MONITORING_REQUIRED");
-  return { hostname: site.hostname };
+  const { site, blocked } = await scheduleAccess(tx, scope);
+  if (blocked) throw new WorkspaceError(409, blocked);
+  return { hostname: required(site).hostname };
 }
 
 export async function scheduleList(tx: Tx, scope: ProviderScope, id?: string) {
   const items = await tx
     .select({
       id: schedules.id,
+      quoteId: schedules.quoteId,
       timing: schedules.timing,
       status: schedules.status,
       missed: schedules.missed,
       nextDueAt: schedules.nextDueAt,
       capMicros: schedules.capMicros,
+      monthlyLimitMicros: schedules.monthlyLimitMicros,
+      spentMicros:
+        sql<number>`neatseo.schedule_commitment(${schedules.id})`.mapWith(
+          Number,
+        ),
       reason: schedules.reason,
       data: quotes.data,
       occurrences: sql`(select coalesce(jsonb_agg(jsonb_build_object('dueAt',o.due_at,'startedAt',o.started_at,'status',o.status,'reason',o.reason,'checkId',o.check_id,'progress',neatseo.run_progress(c.comparison_id)) order by o.due_at desc),'[]') from
@@ -86,8 +99,14 @@ export async function saveSchedule(
   input: ScheduleInput,
   plan: () => Promise<PlannedQuestion[]>,
 ) {
-  const { requestKey, quoteId, timing, missed } = input;
+  const { requestKey, quoteId, timing, missed, monthlyLimitMicros } = input;
   const capMicros = quote.data.cost.total;
+  if (
+    !Number.isSafeInteger(monthlyLimitMicros) ||
+    monthlyLimitMicros < capMicros ||
+    missed !== "skip"
+  )
+    throw new WorkspaceError(409, "APPROVAL_CHANGED");
   const [prior] = await tx
     .select()
     .from(schedules)
@@ -99,6 +118,7 @@ export async function saveSchedule(
       prior.ownerId !== ownerId ||
       prior.quoteId !== quoteId ||
       capMicros !== prior.capMicros ||
+      monthlyLimitMicros !== prior.monthlyLimitMicros ||
       missed !== prior.missed ||
       !isDeepStrictEqual(prior.timing, timing)
     )
@@ -126,6 +146,7 @@ export async function saveSchedule(
       quoteId,
       timing,
       capMicros,
+      monthlyLimitMicros,
       missed,
       template,
       nextDueAt: nextRun(timing),
@@ -141,7 +162,7 @@ export async function changeSchedule(
   scope: ProviderScope,
   ownerId: string,
   id: string,
-  { action }: ScheduleAction,
+  input: ScheduleAction,
   validate: (quote: Quote) => Promise<void>,
 ) {
   const filter = and(matches(scope, schedules), eq(schedules.id, id));
@@ -154,6 +175,19 @@ export async function changeSchedule(
     )
     .where(filter);
   const { schedule: current, quote } = required(record);
+  const { action } = input;
+  if (action === "resume") {
+    if (
+      current.monthlyLimitMicros === null ||
+      current.reason === "MONITORING_RETIRED"
+    )
+      throw new WorkspaceError(409, "MONITORING_RETIRED");
+    if (
+      ownerId !== current.ownerId ||
+      input.monthlyLimitMicros !== current.monthlyLimitMicros
+    )
+      throw new WorkspaceError(409, "APPROVAL_CHANGED");
+  }
   const status =
     action === "resume" ? "active" : action === "pause" ? "paused" : "canceled";
   if (status === current.status)
@@ -162,7 +196,7 @@ export async function changeSchedule(
     throw new WorkspaceError(409, "SCHEDULE_CANCELED");
   if (status === "active") {
     const site = await permission(tx, scope);
-    if (ownerId !== current.ownerId || site.hostname !== current.hostname)
+    if (site.hostname !== current.hostname)
       throw new WorkspaceError(409, "APPROVAL_CHANGED");
     await validate(quote);
     await tx
@@ -171,7 +205,7 @@ export async function changeSchedule(
         ...site,
         status,
         reason: null,
-        approvedAt: new Date(),
+        approvedAt: sql`clock_timestamp()`,
         nextDueAt: nextRun(current.timing),
       })
       .where(filter);

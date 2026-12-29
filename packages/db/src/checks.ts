@@ -198,9 +198,10 @@ export function checkService(
   );
   function settings() {
     return access("spend.read", async (tx) => {
-      const site = await scheduleAccess(tx, scope);
+      const { site, blocked } = await scheduleAccess(tx, scope);
       return {
-        scheduleReady: false,
+        scheduleReady: blocked === null,
+        scheduleBlocked: blocked,
         timeZone: site?.timeZone || null,
         customerReady: !!vaultKey,
         onboardingReady: !!(await websiteInput(tx, scope)),

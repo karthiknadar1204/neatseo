@@ -54,12 +54,14 @@ export const scheduleInput = z.strictObject({
   requestKey: resourceId,
   setVersion: positive,
   timing,
-  missed,
+  missed: z.literal("skip"),
+  monthlyLimitMicros: positive,
 });
 
-export const scheduleAction = z.strictObject({
-  action: z.enum(["pause", "resume", "cancel"]),
-});
+export const scheduleAction = z.discriminatedUnion("action", [
+  z.strictObject({ action: z.enum(["pause", "cancel"]) }),
+  z.strictObject({ action: z.literal("resume"), monthlyLimitMicros: positive }),
+]);
 
 export const runProgress = z.object({
   planned: count,
@@ -85,11 +87,14 @@ export const occurrence = z.object({
 });
 export const schedule = z.object({
   id: resourceId,
+  quoteId: resourceId,
   status: z.enum(["active", "paused", "canceled"]),
   timing,
   missed,
   nextDueAt: z.nullable(date),
   capMicros: positive,
+  monthlyLimitMicros: z.nullable(positive),
+  spentMicros: count,
   planned: positive,
   setVersion: positive,
   targets: z.array(z.string()),

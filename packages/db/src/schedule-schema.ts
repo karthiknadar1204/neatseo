@@ -43,6 +43,7 @@ export const schedules = pgTable(
     timing: jsonb("timing").$type<Timing>().notNull(),
     missed: text("missed").$type<Schedule["missed"]>().notNull(),
     capMicros: bigint("cap_micros", { mode: "number" }).notNull(),
+    monthlyLimitMicros: bigint("monthly_limit_micros", { mode: "number" }),
     template: jsonb("template").$type<PlannedQuestion[]>().notNull(),
     approvedAt: instant("approved_at").notNull().defaultNow(),
     status: text("status")
@@ -58,6 +59,10 @@ export const schedules = pgTable(
     check(
       "schedule_rules",
       sql`${t.status} in ('active','paused','canceled') and (${t.status}='active')=(${t.nextDueAt} is not null) and ${t.missed} in ('skip','fresh') and ${t.capMicros}>0`,
+    ),
+    check(
+      "schedule_monthly_limit",
+      sql`${t.monthlyLimitMicros} is null or ${t.monthlyLimitMicros} >= ${t.capMicros}`,
     ),
     index("schedule_due")
       .on(t.nextDueAt)

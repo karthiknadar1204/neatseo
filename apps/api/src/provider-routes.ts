@@ -7,6 +7,7 @@ import {
   assessmentApprovalInput,
   reanalysisInput,
   scheduleAction,
+  scheduleInput,
   decision,
   connectionInput,
   marketInput,
@@ -194,11 +195,11 @@ export function providerRoutes(
     c.json(await c.var.checks.settings()),
   );
   api.get("/schedules", async (c) => c.json(await c.var.checks.schedules()));
-  api.post("/schedules", (c) => c.json({ code: "MONITORING_RETIRED" }, 410));
+  api.post("/schedules", json(scheduleInput), async (c) =>
+    c.json(await c.var.checks.createSchedule(c.req.valid("json")), 201),
+  );
   api.patch("/schedules/:id", json(scheduleAction), async (c) => {
     const input = c.req.valid("json");
-    if (input.action === "resume")
-      return c.json({ code: "MONITORING_RETIRED" }, 410);
     return c.json(
       await c.var.checks.updateSchedule(
         id(c.req.param("id"), resourceId),
