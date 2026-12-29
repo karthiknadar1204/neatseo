@@ -12,6 +12,7 @@ export function fixture(
     | "article-performance-data"
     | "articles-data"
     | "improvement-data"
+    | "context-reads-data"
     | "content-data",
   ...args: string[]
 ) {

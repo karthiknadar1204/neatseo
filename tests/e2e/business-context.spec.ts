@@ -73,14 +73,24 @@ test("A project rejects unsolicited callbacks, unauthorized reads and unsupporte
       },
     });
     expect(read.status()).toBe(409);
-    const unsupported = await page.request.post(
-      endpoint + "/authorize/github",
-      {
-        headers,
-        data: {},
+    for (const provider of ["github", "slack"]) {
+      const unsupported = await page.request.post(
+        endpoint + "/authorize/" + provider,
+        {
+          headers,
+          data: {},
+        },
+      );
+      expect(unsupported.status()).toBe(400);
+    }
+    const legacy = await page.request.post(endpoint + "/preview", {
+      headers,
+      data: {
+        provider: "slack",
+        urls: ["https://acme.slack.com/archives/C123456"],
       },
-    );
-    expect(unsupported.status()).toBe(400);
+    });
+    expect(legacy.status()).toBe(400);
     for (const query of ["    ", "a".repeat(257), "a\0b"]) {
       const invalid = await page.request.post(endpoint + "/search", {
         headers,
@@ -234,7 +244,10 @@ test("Website suggestions retain source links and the decision after a reload, e
       page.getByText(/Connection incomplete or expired/),
     ).toBeVisible();
     await page.getByRole("button", { name: "Dismiss", exact: true }).click();
-    for (const name of ["Slack", "Notion", "Google Docs"]) {
+    await expect(
+      page.getByRole("button", { name: "Connect Slack" }),
+    ).toHaveCount(0);
+    for (const name of ["Notion", "Google Docs"]) {
       await expect(
         page.getByRole("button", { name: "Connect " + name, exact: true }),
       ).toBeDisabled();
@@ -269,6 +282,99 @@ test("Website suggestions retain source links and the decision after a reload, e
     await tab(page, "Knowledge").click();
     await expect(suggested).toContainText("Approved");
     await fitsPhone(page);
+  });
+});
+
+test("Notion changes and unchanged Drive checks preserve their last full reads on desktop and mobile", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { path, workspaceId, projectId } = await website(page, user.id);
+    const externalWrites: string[] = [];
+    page.on("request", (request) => {
+      const { origin } = new URL(request.url());
+      if (
+        origin !== baseURL &&
+        !["GET", "HEAD", "OPTIONS"].includes(request.method())
+      )
+        externalWrites.push(origin);
+    });
+    const fullReads: { notion: string; docs: string } = fixture(
+      "context-reads-data",
+      workspaceId,
+      projectId,
+      user.id,
+    );
+    const sources = [
+      {
+        provider: "Notion",
+        title: "Course schedule",
+        scope: "Selected page only",
+        result: "Changes only",
+        passages: "2 passages",
+        fullRead: fullReads.notion,
+      },
+      {
+        provider: "Google Docs",
+        title: "Course fees",
+        scope: "Selected document with Drive change tracking",
+        result: "No changes",
+        passages: "1 passage",
+        fullRead: fullReads.docs,
+      },
+    ];
+    for (const width of [1280, 390]) {
+      await page.setViewportSize({ width, height: 844 });
+      await page.goto(path + "&tab=sources");
+      await expect(
+        page.getByText(/Both connections are read-only/),
+      ).toBeVisible();
+      await expect(page.getByRole("button", { name: /^Connect / })).toHaveCount(
+        2,
+      );
+      await expect(page.getByText(/Slack/i)).toHaveCount(0);
+      for (const source of sources) {
+        await expect(
+          page.getByRole("heading", { name: source.provider, exact: true }),
+        ).toBeVisible();
+        await expect(
+          page.getByRole("button", {
+            name: "Connect " + source.provider,
+            exact: true,
+          }),
+        ).toBeDisabled();
+        const card = page.getByRole("article").filter({
+          has: page.getByRole("link", { name: source.title, exact: true }),
+        });
+        await expect(card).toContainText(
+          [source.provider, user.email, source.scope].join(" · "),
+        );
+        await expect(card.getByText("Current", { exact: true })).toBeVisible();
+        await expect(
+          card.getByText("Last success · " + source.result),
+        ).toBeVisible();
+        await expect(
+          card.getByRole("button", { name: source.passages, exact: true }),
+        ).toBeVisible();
+        const stamp = await page.evaluate(
+          (value) =>
+            new Date(value).toLocaleString(undefined, {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+              hour: "numeric",
+              minute: "2-digit",
+            }),
+          source.fullRead,
+        );
+        const full = card
+          .locator("dl > div")
+          .filter({ hasText: "Last full read" });
+        await expect(full.locator("dd")).toHaveText(stamp);
+      }
+      if (width === 390) await fitsPhone(page);
+    }
+    expect(externalWrites).toEqual([]);
   });
 });
 
@@ -338,7 +444,7 @@ test("An assigned viewer cannot read private context or submit changes", async (
         ).toBeVisible();
         await expect(refresh(guest)).toHaveCount(0);
         await expect(
-          guest.getByRole("button", { name: "Connect Slack" }),
+          guest.getByRole("button", { name: /^Connect (Notion|Google Docs)$/ }),
         ).toHaveCount(0);
         await tab(guest, "Knowledge").click();
         await expect(
@@ -517,6 +623,7 @@ test("AI permission checks the saved route after a lost response and closes stal
     try {
       for (const tab of [stale, page]) {
         await tab.goto(path + "&tab=sources");
+        await expect(tab.getByText(/checks for changes hourly/)).toBeVisible();
         await tab.getByRole("button", { name: "Set up AI" }).click();
         await expect(
           tab.getByRole("button", { name: "Allow extraction" }),
@@ -539,12 +646,10 @@ test("AI permission checks the saved route after a lost response and closes stal
       await expect(disable).toBeEnabled();
       await expect(page.getByText("AI permission updated.")).toBeVisible();
       await expect(
-        page
-          .getByRole("alert")
-          .filter({
-            hasText:
-              /Could not save|Could not connect|Couldn’t confirm|permission differs/,
-          }),
+        page.getByRole("alert").filter({
+          hasText:
+            /Could not save|Could not connect|Couldn’t confirm|permission differs/,
+        }),
       ).toHaveCount(0);
       await stale.evaluate(() => window.dispatchEvent(new Event("focus")));
       await expect(
