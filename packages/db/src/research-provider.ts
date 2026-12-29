@@ -1,3 +1,4 @@
+import { selectionCurrent } from "./context-selection";
 import { researchSite } from "./research-site";
 import type { ResearchResult } from "./research-schema";
 import { createHash } from "node:crypto";
@@ -106,8 +107,9 @@ export function researchProvider(
     )
       throw new ResearchPaused("Configuration changed");
     if (
+      !(await selectionCurrent(tx, scope, input.business, new Date())) ||
       (await researchAuthorization(tx, scope, vault)).authorization !==
-      input.authorization
+        input.authorization
     )
       throw new ResearchPaused("Configuration changed");
   }

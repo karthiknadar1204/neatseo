@@ -454,6 +454,7 @@ export function resolveClaim(
       });
     return {
       claim: {
+        section: unit.section || "Introduction",
         text: unit.text,
         verdict: status,
         reason: message,

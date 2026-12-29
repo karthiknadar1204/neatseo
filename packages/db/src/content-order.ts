@@ -232,6 +232,7 @@ export function pickTask(
     state: {
       keyword,
       site: profile.name + ": " + profile.about + " " + profile.details,
+      capabilities: profile.capabilities ?? [],
       titles,
     },
     questions: {

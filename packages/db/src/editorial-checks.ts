@@ -191,7 +191,10 @@ function proseChecks(ctx: EditorialContext, visible: string, report: Report) {
         topic,
       );
   }
-  const ownerFacts = [...input.ownerFacts, ...ctx.evidence.site.ownerFacts];
+  const ownerFacts = ctx.localOwnerFacts ?? [
+    ...input.ownerFacts,
+    ...ctx.evidence.site.ownerFacts,
+  ];
   if (!ownerFacts.length) return;
   const values = new Set(editorialNumbers(content, language));
   const present = new Set(tokens);

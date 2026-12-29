@@ -193,6 +193,7 @@ async function connect(
       state.source !== source.source ||
       !isDeepStrictEqual(state.policy, source.policy) ||
       !isDeepStrictEqual(state.editorial, source.editorial) ||
+      !isDeepStrictEqual(state.staleReviews, source.staleReviews) ||
       !isDeepStrictEqual(state.exclusions, source.exclusions) ||
       (expected &&
         !isDeepStrictEqual(
@@ -537,7 +538,11 @@ async function validateEdit(
   for (const name of changedPaths(before, proposed, change.paths ?? [path]))
     files.set(name, await readBlob(git, proposed, name));
   const text = files.get(path);
-  if (!text) return "The page no longer contains the proposed edit.";
+  if (!text)
+    return {
+      reason: "The page no longer contains the proposed edit.",
+      support: undefined,
+    };
   const original = readDocument(
     source.native,
     path,
@@ -546,16 +551,23 @@ async function validateEdit(
     await readBlob(git, before, path),
   ).current;
   const edit = readDocument(source.native, path, url, slug, text).current;
-  return reviewEdit(
+  const reviewer = service.ownerReview(
+    vault,
+    source.repo,
+    page,
+    source.editorial,
+  );
+  const reason = await reviewEdit(
     source,
     change,
     url,
     original,
     edit,
     files,
-    service.ownerReview(vault, source.repo, page, source.editorial),
+    reviewer,
     env,
   );
+  return { reason, support: reason ? undefined : reviewer.support() };
 }
 
 async function reconcile(
@@ -672,10 +684,11 @@ async function reconcile(
   if (
     change.action === "edit" &&
     !change.probe &&
-    change.review !== ownerBinding(source, change)
+    (source.staleReviews.includes(change.id) ||
+      change.review !== ownerBinding(source, change))
   ) {
     if (!automatic) return true;
-    const reason = await validateEdit(
+    const { reason, support } = await validateEdit(
       service,
       source,
       page,
@@ -689,7 +702,10 @@ async function reconcile(
       ...page,
       change: {
         ...change,
-        review: reason ? undefined : ownerBinding(source, change),
+        support,
+        review: reason
+          ? undefined
+          : ownerBinding(source, { ...change, support }),
       },
     };
     if (reason) {

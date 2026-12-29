@@ -1,3 +1,5 @@
+import { staleOwnerReviews } from "./owner-context";
+import { recheckContextArticles } from "./context-dependencies";
 import { user } from "./auth-schema";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
@@ -537,6 +539,7 @@ export function setupService(
           setup: { ...setup, editorial: editorial(pref) },
         })
         .where(matches(scope, siteProfiles));
+      if (changes.ownerFacts) await recheckContextArticles(tx, scope);
     });
   }
   function inspect() {
@@ -1066,6 +1069,7 @@ export function setupService(
             next.ownerPages!.source,
             mutation.page,
             mutation.ownerHash,
+            mutation.before?.change?.support,
           );
         await save(tx, next);
       }),
@@ -1108,9 +1112,16 @@ export function setupService(
         const source = sourceFor(site, actor.id);
         if (!source || !(await siteProof(tx, scope, site)).verified)
           return null;
+        const settings = pageSettings(setup, site.url, source.repo);
         return {
           ...source,
-          ...pageSettings(setup, site.url, source.repo),
+          ...settings,
+          staleReviews: await staleOwnerReviews(
+            tx,
+            scope,
+            settings.pages,
+            setup.editorial?.ownerFacts ?? [],
+          ),
           editorial: setup.editorial,
           exclusions: site.exclusions,
           policy: consent(site),

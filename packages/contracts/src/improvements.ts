@@ -1,5 +1,6 @@
 export type Improvement = {
   id: string;
+  contextCorrection?: boolean;
   kind:
     "refresh" | "decay" | "consolidate" | "differentiate" | "orphan" | "link";
   url: string;

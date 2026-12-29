@@ -1,3 +1,4 @@
+import { proofChanged } from "./context-dependencies";
 import { articleRequestId, tracePreviews } from "./trace-previews";
 import { articleTrace } from "./provider-trace";
 import { currentReview, recoverableReview } from "./article-review-state";
@@ -144,9 +145,10 @@ function currentSummary(site: Verified) {
     score: sql<
       number | null
     >`case when ${recheck} then null else ${summary.score} end`,
-    reason: sql<
-      string | null
-    >`case when ${recheck} then 'Owner facts changed or claim checks are incomplete. Verify the draft again.' else ${summary.reason} end`,
+    reason: sql<string | null>`case when ${recheck} then coalesce(
+      (select 'Business evidence changed in ' || string_agg(section, ', ') || '. Verify the draft again.'
+        from jsonb_array_elements_text(${runs.editorial}#>'{revisions,-1,support,stale}') section),
+      'Owner facts changed or claim checks are incomplete. Verify the draft again.') else ${summary.reason} end`,
   };
 }
 function dates<
@@ -429,6 +431,24 @@ export function articleService(
           data.ideaId,
           !!data.improvement,
         ));
+      if (
+        role === "owner" &&
+        !publicationJob?.live &&
+        (await proofChanged(
+          tx,
+          scope,
+          data.editorial,
+          site?.setup?.editorial?.ownerFacts ?? [],
+          new Date(),
+        ))
+      ) {
+        rowData.review = "blocked";
+        rowData.score = null;
+        rowData.reason =
+          "Business evidence changed in " +
+          data.editorial?.revisions.at(-1)?.support?.stale?.join(", ") +
+          ". Verify the draft again.";
+      }
       const publication = publicationState(
         required(site),
         requester,
@@ -462,6 +482,9 @@ export function articleService(
         role === "owner" && requester === actor.id
           ? await tracePreviews(tx, scope, requester, keys)
           : null;
+      if (role !== "owner" && rowData.editorial)
+        for (const revision of rowData.editorial.revisions)
+          delete revision.support;
       const article = dates({
         ...rowData,
         receipts: data.receipts.map(({ receipt }, i) => ({

@@ -1,3 +1,4 @@
+import { proofChanged } from "./context-dependencies";
 import { scheduleLive, recordLive, finishProbe } from "./publication-live";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
@@ -312,7 +313,16 @@ export async function acquirePublication(
         await disabledImprovement(tx, scope, site, row.ideaId, row.improvement)
       )
         throw new NativeFailure(disabledEditReason);
-      if (reviewChanged(row.editorial, row.initial, site))
+      if (
+        (await proofChanged(
+          tx,
+          scope,
+          row.editorial,
+          site.setup?.editorial?.ownerFacts ?? [],
+          new Date(),
+        )) ||
+        reviewChanged(row.editorial, row.initial, site)
+      )
         throw new NativeFailure(
           "Owner facts changed or checks are incomplete. Recheck editorial approval before publishing.",
         );

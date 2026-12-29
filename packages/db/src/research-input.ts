@@ -1,3 +1,8 @@
+import {
+  contextRoutes,
+  selectContext,
+  type Selection,
+} from "./context-selection";
 import { hasDestination } from "./native-plan";
 import { researchSite } from "./research-site";
 import { availableIdea, readIdeas } from "./content-store";
@@ -28,6 +33,7 @@ import {
 import { type BackoffState, nextBackoffState } from "./research-engine-policy";
 
 export type ResearchInput = {
+  business?: Selection;
   authorization: string;
   market: Market;
   profile: ResearchProfile;
@@ -205,7 +211,12 @@ export async function researchAuthorization(
   const authorization = createHash("sha256")
     .update(JSON.stringify([account?.id, account?.version, researcher, judge]))
     .digest("hex");
-  return { data: !!account, models: !!researcher && !!judge, authorization };
+  return {
+    data: !!account,
+    models: !!researcher && !!judge,
+    authorization,
+    routes: contextRoutes([researcher, judge]),
+  };
 }
 async function previous(
   tx: Tx,
@@ -417,11 +428,32 @@ export async function researchInput(
     searchDays: search.length,
     backoffUntil: backoff.research_backoff_until,
   };
+  const business =
+    profile && prefs && keys.routes.length
+      ? await selectContext(
+          tx,
+          scope,
+          {
+            text: [
+              prefs.company,
+              ...profile.offerings,
+              profile.audience,
+              ...profile.categories,
+              ...profile.tags,
+              prefs.description,
+            ].join(" "),
+            market,
+            at: now,
+          },
+          keys.routes,
+        )
+      : undefined;
   const input: ResearchInput | null =
     !site || !profile || !prefs || !project
       ? null
       : {
           authorization: keys.authorization,
+          ...(business?.facts.length && { business }),
           lastRating: strength?.rating ?? null,
           market,
           projectCreated: project.createdAt.toISOString(),
@@ -441,7 +473,13 @@ export async function researchInput(
               .join("\n"),
             categories: profile.categories,
             tags: profile.tags,
-            capabilities: [...profile.offerings, ...prefs.ownerFacts],
+            capabilities: [
+              ...new Set([
+                ...profile.offerings,
+                ...prefs.ownerFacts,
+                ...(business?.facts.map((f) => f.text) ?? []),
+              ]),
+            ],
             market: market.country,
             language: market.language,
             blockedTopics: settings.blockedTopics ?? [],

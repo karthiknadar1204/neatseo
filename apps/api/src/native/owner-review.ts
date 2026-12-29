@@ -33,7 +33,12 @@ export function ownerBinding(source: Source, change: Pending) {
         source.native.root,
         source.native.articles,
         source.exclusions,
-        source.editorial?.ownerFacts,
+        change.support?.uses.map(({ fact, quote, section, owner }) => [
+          section,
+          quote,
+          owner,
+          fact?.key,
+        ]) ?? source.editorial?.ownerFacts,
         source.editorial?.houseRules,
       ]),
     )

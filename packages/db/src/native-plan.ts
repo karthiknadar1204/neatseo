@@ -1,3 +1,4 @@
+import { invalidSupport, proofChanged } from "./context-dependencies";
 import { randomUUID, createHash } from "node:crypto";
 import { and, eq, gte, inArray, sql } from "drizzle-orm";
 import { publicationLocked } from "@repo/contracts";
@@ -70,9 +71,12 @@ export function reviewChanged(
 ) {
   const last = history?.revisions.at(-1);
   return (
-    JSON.stringify(last?.ownerFacts ?? initial ?? []) !==
-      JSON.stringify(site.setup?.editorial?.ownerFacts ?? []) ||
-    !!last?.report?.claims.some((c) => c.verdict === "unjudged")
+    invalidSupport(
+      last,
+      initial,
+      site.setup?.editorial?.ownerFacts ?? [],
+      new Date(),
+    ) || !!last?.report?.claims.some((c) => c.verdict === "unjudged")
   );
 }
 export type NativeJob = {
@@ -413,6 +417,13 @@ export async function requestNative(
       run.ideaId,
       !!run.input.improvement,
     )) ||
+    (await proofChanged(
+      tx,
+      scope,
+      run.editorial,
+      site.setup?.editorial?.ownerFacts ?? [],
+      now,
+    )) ||
     reviewChanged(run.editorial, run.input.ownerFacts, site) ||
     !approved(run)
   )
@@ -483,6 +494,13 @@ export async function recoverNative(
         site,
         run.ideaId,
         !!run.input.improvement,
+      )) ||
+      (await proofChanged(
+        tx,
+        scope,
+        run.editorial,
+        site.setup?.editorial?.ownerFacts ?? [],
+        now,
       )) ||
       reviewChanged(run.editorial, run.input.ownerFacts, site) ||
       !approved(run)

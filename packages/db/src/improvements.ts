@@ -1,3 +1,4 @@
+import { changedLiveSections } from "./context-dependencies";
 import { isDeepStrictEqual } from "node:util";
 import { createHash } from "node:crypto";
 import {
@@ -194,6 +195,37 @@ async function analyze(
     notes: [],
     items: [],
   };
+  const corrections =
+    site && !query
+      ? await changedLiveSections(
+          tx,
+          scope,
+          site.url,
+          site.setup?.editorial?.ownerFacts ?? [],
+          now,
+        )
+      : new Map<string, never>();
+  const reason =
+    "A business fact changed or lost its last approved source. Recheck the affected sections.";
+  const canonical = new Set(
+    snapshot?.source === "repo"
+      ? []
+      : snapshot?.pages.filter((p) => p.exact).map((p) => pageKey(p.url)),
+  );
+  for (const [key, page] of corrections) {
+    if (canonical.has(key)) continue;
+    report.items.push({
+      id: identifier([scope.workspaceId, scope.projectId, "refresh", key]),
+      ...page,
+      kind: "refresh",
+      contextCorrection: true,
+      reason,
+      links: [],
+      related: [],
+      blocked: "Run a live website scan before updating this page.",
+      fingerprint: hash(page),
+    });
+  }
   if (!site || !snapshot || snapshot.source === "repo") {
     report.notes.push(
       site
@@ -324,7 +356,7 @@ async function analyze(
   const list = entries.map((e) => e.article);
   type Suggestion = Pick<
     Improvement,
-    "kind" | "reason" | "evidence" | "links" | "keyword"
+    "kind" | "reason" | "evidence" | "links" | "keyword" | "contextCorrection"
   >;
   function add(target: Article, related: Article[], suggestion: Suggestion) {
     const affected = [target, ...related];
@@ -368,6 +400,22 @@ async function analyze(
         ),
       ]),
     });
+  }
+  if (!query) {
+    for (const { article } of entries) {
+      const evidence = corrections.get(
+        pageKey(article.page.url) ?? "",
+      )?.evidence;
+      if (!evidence) continue;
+      add(article, [], {
+        kind: "refresh",
+        contextCorrection: true,
+        keyword: article.keyword,
+        reason,
+        evidence,
+        links: [],
+      });
+    }
   }
   const refreshes: {
     article: Article;
@@ -424,7 +472,7 @@ async function analyze(
       dates,
       now.toISOString(),
     );
-    if (win)
+    if (win && (query || !corrections.has(pageKey(article.page.url) ?? "")))
       refreshes.push({
         article,
         impressions: win.impressions,

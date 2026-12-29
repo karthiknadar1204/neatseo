@@ -1,3 +1,4 @@
+import { recordSupport } from "./context-dependencies";
 import { liveEvidence } from "./editorial-live";
 import { and, desc, eq, ne, sql } from "drizzle-orm";
 import type { EditorialReport } from "@repo/contracts";
@@ -69,8 +70,10 @@ export async function reviewContext(
     sql`select * from neatseo.article_signatures(${scope.workspaceId},${scope.projectId},${input.keyword},${input.market.country},${input.market.language})`,
   );
   const { prefs, current } = await researchSite(tx, scope);
+  const business = progress.business ?? input.business;
   const reviewInput = {
     ...input,
+    business,
     pages: current?.snapshot?.pages ?? input.pages,
     prior: inventory.map(({ title, keyword, slug }) => ({
       title,
@@ -78,13 +81,19 @@ export async function reviewContext(
       slug,
       headings: [],
     })),
-    ownerFacts: prefs?.ownerFacts ?? input.ownerFacts,
+    ownerFacts: [
+      ...new Set([
+        ...(prefs?.ownerFacts ?? input.ownerFacts),
+        ...(business?.facts.map((f) => f.text) ?? []),
+      ]),
+    ],
     crossSite: rows.map((r) => r.signature),
   };
   const evidence = required(run.evidence);
   const cacheKey = "review-" + progress.start;
   return {
     input: reviewInput,
+    localOwnerFacts: prefs?.ownerFacts ?? [],
     corpus,
     plan: required(run.plan),
     draft: required(run.draft),
@@ -346,7 +355,14 @@ export async function reviewPass(
     }
     history.revisions.push(record);
   } else revision.report = report;
-  if (!retry) history.state = blocking.length ? "blocked" : "ready";
+  if (!retry) {
+    history.state = blocking.length ? "blocked" : "ready";
+    recordSupport(
+      required(history.revisions.at(-1)),
+      ctx.input,
+      ctx.localOwnerFacts ?? ctx.input.ownerFacts,
+    );
+  }
   return {
     plan: next.plan,
     draft: next.draft,

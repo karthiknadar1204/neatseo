@@ -1,3 +1,4 @@
+import { selectionCurrent } from "./context-selection";
 import { saveReceipt } from "./checkpoint";
 import {
   sourceFor,
@@ -120,6 +121,17 @@ export async function authorizeArticle(
   )
     throw new ArticlePaused(
       "The website or research settings changed. Check the article before continuing.",
+    );
+  if (
+    !(await selectionCurrent(
+      tx,
+      scope,
+      context.verification?.business ?? input.business,
+      new Date(),
+    ))
+  )
+    throw new ArticlePaused(
+      "A selected business fact changed. Recheck the evidence before continuing.",
     );
   const { authorization } = await researchAuthorization(tx, scope, vault);
   if (

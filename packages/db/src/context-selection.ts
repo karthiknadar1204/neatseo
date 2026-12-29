@@ -126,6 +126,7 @@ export async function rankContext(
       ),
   );
   if (!candidates.length) return [];
+  candidates.sort((a, b) => a.key.localeCompare(b.key));
   const config = language === "en" ? "english" : "simple";
   const terms = [...new Set(subject.split(" ").filter(Boolean))].slice(0, 128);
   if (!terms.length) return [];

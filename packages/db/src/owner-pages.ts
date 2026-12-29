@@ -1,3 +1,9 @@
+import { ownerContext, editEvidence } from "./owner-context";
+import {
+  selectionCurrent,
+  taskRoutes,
+  type Selection,
+} from "./context-selection";
 import { and, eq, sql } from "drizzle-orm";
 import { matches } from "./provider-targets";
 import { articleRuns } from "./article-schema";
@@ -19,6 +25,7 @@ import { sectionBlocks } from "./editorial-judge-sections";
 import { requestId } from "./research-provider";
 import type {
   CurrentUser,
+  EditorialSupport,
   ManagedPage,
   JudgmentQuestions,
   JudgmentAnswers,
@@ -61,6 +68,7 @@ export type TrackedPage = {
     compared?: string[];
     pushed?: number;
     review?: string;
+    support?: EditorialSupport;
     policy?: string;
     started: string;
   };
@@ -193,6 +201,7 @@ export async function recordOwnerChange(
   source: string,
   page: TrackedPage,
   ownerHash: string | undefined,
+  editedSupport: EditorialSupport | undefined,
 ) {
   const { url, title, verification } = page;
   if (verification?.status !== "verified")
@@ -248,7 +257,7 @@ export async function recordOwnerChange(
       .set({
         context: sql`jsonb_set(${articleRuns.context},'{publication}',
           (${articleRuns.context}->'publication') || ${JSON.stringify(change)}::jsonb
-          || jsonb_build_object('live',(${articleRuns.context}#>'{publication,live}') || ${JSON.stringify(live)}::jsonb))`,
+          || jsonb_build_object('live',(${articleRuns.context}#>'{publication,live}') || ${JSON.stringify(live)}::jsonb)) || ${JSON.stringify({ editedSupport })}::jsonb`,
         updatedAt: new Date(),
       })
       .where(and(matches(scope, articleRuns), eq(articleRuns.id, row.id)));
@@ -402,6 +411,20 @@ function ownerGuard(
   };
 }
 
+async function guardSelection(
+  tx: Tx,
+  scope: ProviderScope,
+  selection: Selection,
+) {
+  if (!selection.facts.length) return;
+  const routes = await taskRoutes(tx, scope, ["judge", "patcher"]);
+  if (
+    !isDeepStrictEqual(routes, selection.routes) ||
+    !(await selectionCurrent(tx, scope, selection, new Date()))
+  )
+    throw new WorkspaceError(409, "CONTENT_CHANGED");
+}
+
 export async function rewriteOwnerPage(
   database: Database,
   actor: CurrentUser,
@@ -417,11 +440,38 @@ export async function rewriteOwnerPage(
     throw new WorkspaceError(409, "CONTENT_CHANGED");
   const guard = ownerGuard(actor, scope, repo, page, editorial);
   const model = modelExecution(database, actor, scope, vault);
+  const access = spendingAccess(
+    database,
+    actor,
+    scope.workspaceId,
+    scope.projectId,
+  );
+  const { selection } = await access("spend.read", async (tx) => {
+    await guard(tx);
+    return ownerContext(tx, scope, page, original, request.feedback);
+  });
+  const check = async (tx: Tx) => {
+    await guard(tx);
+    await guardSelection(tx, scope, selection);
+  };
   const run = await model.guardedRun(
     "patcher",
-    ownerRewriteTask(original, request.feedback, editorial),
-    requestId(request.id, "owner-rewrite"),
-    guard,
+    ownerRewriteTask(
+      original,
+      request.feedback,
+      editorial && {
+        ...editorial,
+        ownerFacts: [
+          ...editorial.ownerFacts,
+          ...selection.facts.map((f) => f.text),
+        ],
+      },
+    ),
+    requestId(
+      request.id,
+      "owner-rewrite" + JSON.stringify(selection.facts.map((f) => f.id)),
+    ),
+    check,
   );
   if (run.status === "running")
     throw new WorkspaceError(409, "REWRITE_PENDING");
@@ -435,13 +485,7 @@ export async function rewriteOwnerPage(
     throw new WorkspaceError(409, "REWRITE_INVALID");
   if (run.status !== "completed" || !attempt?.text || attempt.failure)
     throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
-  const access = spendingAccess(
-    database,
-    actor,
-    scope.workspaceId,
-    scope.projectId,
-  );
-  await access("spend.read", guard);
+  await access("spend.read", check);
   return applyOwnerRewrite(original, attempt.text);
 }
 
@@ -457,6 +501,7 @@ export function ownerReviewer(
   const pending = page.change;
   if (!pending || pending.action !== "edit")
     throw new WorkspaceError(409, "CONTENT_CHANGED");
+  const template = pending.baseSha;
   const id = requestId(
     pending.id,
     JSON.stringify([
@@ -468,15 +513,38 @@ export function ownerReviewer(
   );
   const model = modelExecution(database, actor, scope, vault);
   const guard = ownerGuard(actor, scope, repo, page, editorial);
+  const access = spendingAccess(
+    database,
+    actor,
+    scope.workspaceId,
+    scope.projectId,
+  );
+  let support: EditorialSupport | undefined;
   async function review(original: EditText, edit: EditText) {
+    const { selection, prior } = await access("spend.read", async (tx) => {
+      await guard(tx);
+      return ownerContext(tx, scope, page, edit, "");
+    });
+    const evidence = editEvidence(
+      edit,
+      editorial?.ownerFacts ?? [],
+      selection,
+      prior,
+      editorial?.houseRules ?? "",
+      template,
+    );
     const { questions, changed } = editChecks(original, edit);
-    if (Object.keys(questions).length > 40)
+    const checks = { ...questions, ...evidence.questions };
+    if (
+      Object.keys(checks).length > 40 ||
+      (evidence.facts.length && evidence.sections.length > 31)
+    )
       return "Review fewer sections at once so every revised claim can be checked.";
     const run = await model.guardedRun(
       "judge",
       {
         kind: "judge",
-        questions,
+        questions: checks,
         state: {
           original,
           edit,
@@ -486,19 +554,26 @@ export function ownerReviewer(
             start,
             end,
           })),
-          ownerFacts: editorial?.ownerFacts ?? [],
+          ownerFacts: evidence.facts,
           houseRules: editorial?.houseRules ?? "",
         },
       },
-      requestId(id, "editorial"),
-      guard,
+      requestId(
+        id,
+        "editorial" + JSON.stringify([selection.facts.map((f) => f.id), prior]),
+      ),
+      async (tx) => {
+        await guard(tx);
+        await guardSelection(tx, scope, selection);
+      },
     );
-    return editFailure(
-      questions,
-      run.status === "completed"
-        ? (run.attempts.at(-1)?.answers ?? null)
-        : null,
-    );
+    const answers =
+      run.status === "completed" ? run.attempts.at(-1)?.answers : undefined;
+    const problem =
+      editFailure(questions, answers ?? null) ??
+      evidence.evaluate(answers ?? {});
+    if (!problem) support = evidence.support;
+    return problem;
   }
   async function generate(key: string, task: ModelTask) {
     const run = await model.guardedRun(
@@ -512,5 +587,11 @@ export function ownerReviewer(
       throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
     return result;
   }
-  return { id, projectId: scope.projectId, review, generate };
+  return {
+    id,
+    projectId: scope.projectId,
+    review,
+    generate,
+    support: () => support,
+  };
 }

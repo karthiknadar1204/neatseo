@@ -18,6 +18,7 @@ import type {
 import type { Market } from "./keyword-rules";
 
 export type ArticleInput = {
+  business?: import("./context-selection").Selection;
   improvement?: import("@repo/contracts").Improvement;
   runId: string;
   keyword: string;

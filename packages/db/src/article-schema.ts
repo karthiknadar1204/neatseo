@@ -47,6 +47,7 @@ type Context = {
   publication?: import("./publication-plan").PublicationJob;
   verification?: {
     start: number;
+    business?: ArticleInput["business"];
     parked?: boolean;
     restored?: boolean;
     evidenceRepair?:

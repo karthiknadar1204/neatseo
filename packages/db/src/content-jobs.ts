@@ -325,7 +325,9 @@ export async function runContentJob(
       !state.queue.some((i) => i.verification?.improvement)
     ) {
       const report = await readImprovements(tx, scope, now);
-      const plan = report.items.find((item) => !item.blocked);
+      const plan = report.items.find(
+        (item) => !item.blocked && !item.contextCorrection,
+      );
       if (report.slots && plan) {
         await addImprovement(tx, state, plan, true);
         await note(actor, tx, scope, "Scheduled a page update for " + plan.url);

@@ -1,3 +1,4 @@
+import { proofChanged } from "./context-dependencies";
 import { linkSources, type LinkSource } from "./native-backlinks";
 import { requestPublication } from "./publication-plan";
 import { and, eq, sql } from "drizzle-orm";
@@ -295,7 +296,16 @@ export async function runNativeJob(
     if (!source || !site || binding(source) !== job.binding) throw invalid();
     if (await disabledImprovement(tx, scope, site, row.ideaId, row.improvement))
       throw new NativeFailure(disabledEditReason);
-    if (reviewChanged(row.editorial, row.initial, site))
+    if (
+      (await proofChanged(
+        tx,
+        scope,
+        row.editorial,
+        site.setup?.editorial?.ownerFacts ?? [],
+        new Date(),
+      )) ||
+      reviewChanged(row.editorial, row.initial, site)
+    )
       throw new NativeFailure(
         "Recheck the article with the current owner facts and all selected claims.",
       );

@@ -10,6 +10,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { articleRuns as runs } from "./article-schema";
 import type { ArticleInput } from "./article-runtime";
 import { permittedContext } from "./context-selection";
+import { pageKey, sitePage } from "./search-history";
 import { type ProviderScope, matches } from "./provider-targets";
 import { type Tx } from "./tenant";
 
@@ -85,6 +86,14 @@ export async function refreshSupport(
   const allowed = support.uses.some((u) => u.fact)
     ? await permittedContext(tx, scope, at, support.routes)
     : [];
+  return applyEvidence(support, ownerFacts, allowed);
+}
+
+function applyEvidence(
+  support: EditorialSupport,
+  ownerFacts: readonly string[],
+  allowed: Awaited<ReturnType<typeof permittedContext>>,
+) {
   const stale = new Set<string>();
   const uses = support.uses.map((use) => {
     const current =
@@ -99,6 +108,28 @@ export async function refreshSupport(
   if (stale.size) result.stale = [...stale];
   else delete result.stale;
   return result;
+}
+
+function revalidateBatch(
+  tx: Tx,
+  scope: ProviderScope,
+  ownerFacts: readonly string[],
+  now: Date,
+) {
+  const evidence = new Map<
+    string,
+    Awaited<ReturnType<typeof permittedContext>>
+  >();
+  return async (support: EditorialSupport) => {
+    if (!support.uses.some((u) => u.fact))
+      return applyEvidence(support, ownerFacts, []);
+    const key = JSON.stringify(support.routes);
+    const allowed =
+      evidence.get(key) ??
+      (await permittedContext(tx, scope, now, support.routes));
+    evidence.set(key, allowed);
+    return applyEvidence(support, ownerFacts, allowed);
+  };
 }
 
 export async function proofChanged(
@@ -124,6 +155,7 @@ export async function proofChanged(
 type ArticleSupport = {
   id: string;
   title: string;
+  keyword: string;
   revision: number;
   support: EditorialSupport;
   live: string | null;
@@ -131,12 +163,12 @@ type ArticleSupport = {
 
 async function articles(tx: Tx, scope: ProviderScope) {
   const { rows } = await tx.execute<ArticleSupport>(sql`
-    select id, coalesce(context#>>'{publication,live,editedTitle}', editorial#>>'{revisions,-1,title}') title,
+    select id,input->>'keyword' keyword, coalesce(context#>>'{publication,live,editedTitle}', editorial#>>'{revisions,-1,title}') title,
       (editorial#>>'{revisions,-1,revision}')::int revision,
       coalesce(context->'editedSupport', editorial#>'{revisions,-1,support}') support,
       case when context#>>'{publication,live,status}'='live' then context#>>'{publication,live,url}' end live
     from article_runs where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
-    and (editorial#>'{revisions,-1,support,uses}' <> '[]'::jsonb or context->'editedSupport' is not null)
+    and (editorial#>'{revisions,-1,support}' is not null or context->'editedSupport' is not null)
     and editorial->>'state' <> 'discarded'
     order by created_at desc, id
   `);
@@ -172,21 +204,18 @@ export async function contextArticleReferences(tx: Tx, scope: ProviderScope) {
 }
 
 export async function recheckContextArticles(tx: Tx, scope: ProviderScope) {
-  const list = await articles(tx, scope);
+  const list = (await articles(tx, scope)).filter(
+    (row) => row.support.uses.length > 0,
+  );
   if (!list.length) return;
   const { rows } = await tx.execute<{ facts: string[] }>(sql`
     select setup#>'{editorial,ownerFacts}' facts from site_profiles
     where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
   `);
   const now = new Date();
+  const revalidate = revalidateBatch(tx, scope, rows[0]?.facts ?? [], now);
   for (const row of list) {
-    const support = await refreshSupport(
-      tx,
-      scope,
-      row.support,
-      rows[0]?.facts ?? [],
-      now,
-    );
+    const support = await revalidate(row.support);
     if (isDeepStrictEqual(row.support, support)) continue;
     const changed = JSON.stringify(support);
     await tx
@@ -214,14 +243,24 @@ export async function recheckContextArticles(tx: Tx, scope: ProviderScope) {
 export async function changedLiveSections(
   tx: Tx,
   scope: ProviderScope,
+  site: string,
   ownerFacts: readonly string[],
   now: Date,
 ) {
-  const pages = new Map<string, string[]>();
-  for (const { live, support } of await articles(tx, scope)) {
-    if (!live || pages.has(live)) continue;
-    const changed = await refreshSupport(tx, scope, support, ownerFacts, now);
-    pages.set(live, [
+  const pages = new Map<
+    string,
+    { url: string; title: string; keyword: string; evidence: string[] }
+  >();
+  const seen = new Set<string>();
+  const revalidate = revalidateBatch(tx, scope, ownerFacts, now);
+  for (const { live, title, keyword, support } of await articles(tx, scope)) {
+    if (!live || !sitePage(live, site)) continue;
+    const key = pageKey(live);
+    if (!key || seen.has(key)) continue;
+    seen.add(key);
+    const changed = await revalidate(support);
+    if (!changed.stale?.length) continue;
+    const evidence = [
       ...new Set(
         changed.uses
           .filter((u) => changed.stale?.includes(u.section))
@@ -232,7 +271,8 @@ export async function changedLiveSections(
               (u.fact?.id ?? "owner fact " + ruleVersion(u.quote).slice(0, 12)),
           ),
       ),
-    ]);
+    ];
+    pages.set(key, { url: live, title, keyword, evidence });
   }
   return pages;
 }

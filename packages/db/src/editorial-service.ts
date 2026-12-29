@@ -1,3 +1,4 @@
+import { invalidSupport, proofChanged } from "./context-dependencies";
 import { and, eq, getTableColumns, sql } from "drizzle-orm";
 import {
   safeUrl,
@@ -17,7 +18,11 @@ import {
 } from "./article-schema";
 import { recoverableReview } from "./article-review-state";
 import { authorizeArticle, ArticlePaused } from "./article-provider";
-import { articleAuthorization, ongoing } from "./article-input";
+import {
+  articleSelection,
+  articleAuthorization,
+  ongoing,
+} from "./article-input";
 import { editorialSignature, synchronizeArticle } from "./editorial-checks";
 import {
   changed,
@@ -188,8 +193,19 @@ export async function changeEditorial(
         !current.report ||
         current.report.issues.some((i) => i.severity === "block") ||
         current.report.claims.some((c) => c.verdict === "unjudged") ||
-        JSON.stringify(current.ownerFacts ?? run.input.ownerFacts ?? []) !==
-          JSON.stringify(site.setup?.editorial?.ownerFacts ?? []) ||
+        (await proofChanged(
+          tx,
+          scope,
+          history,
+          site.setup?.editorial?.ownerFacts ?? [],
+          now,
+        )) ||
+        invalidSupport(
+          current,
+          run.input.ownerFacts,
+          site.setup?.editorial?.ownerFacts ?? [],
+          now,
+        ) ||
         current.markdown !== run.draft?.markdown ||
         current.title !== run.plan?.title ||
         current.description !== run.plan.description ||
@@ -268,6 +284,18 @@ export async function changeEditorial(
     !(await executionPlan(tx, scope, "patcher"))
   )
     unavailable();
+  const business = await articleSelection(
+    tx,
+    scope,
+    market,
+    [
+      run.input.keyword,
+      current.title,
+      current.description,
+      current.markdown,
+    ].join(" "),
+    now,
+  );
   const { authorization } = await researchAuthorization(tx, scope, vault);
   const context = {
     ...run.context,
@@ -280,6 +308,7 @@ export async function changeEditorial(
     authorization: await articleAuthorization(tx, scope, authorization),
     verification: {
       start: current.revision,
+      business,
       ...(recovering && { parked: true }),
       ...(command.action === "rewrite" && {
         rewrite: {

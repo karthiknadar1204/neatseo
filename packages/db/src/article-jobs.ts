@@ -1,3 +1,4 @@
+import { invalidSupport, proofChanged } from "./context-dependencies";
 import {
   articleDatabaseFailure,
   attemptOutcome,
@@ -66,8 +67,12 @@ export function applyEditorialDecision(
     !revision.report ||
     revision.report.issues.some((issue) => issue.severity === "block") ||
     revision.report.claims.some((c) => c.verdict === "unjudged") ||
-    JSON.stringify(revision.ownerFacts ?? []) !==
-      JSON.stringify(site?.setup?.editorial?.ownerFacts ?? [])
+    invalidSupport(
+      revision,
+      row.input.ownerFacts,
+      site?.setup?.editorial?.ownerFacts ?? [],
+      now,
+    )
   ) {
     history.state = "blocked";
     patch.step = "Verification required";
@@ -221,6 +226,14 @@ export async function runArticleJob(
           nextAt: null,
           task: null,
         });
+      if (patch.editorial?.state === "ready")
+        await proofChanged(
+          tx,
+          scope,
+          patch.editorial,
+          state.research.site?.setup?.editorial?.ownerFacts ?? [],
+          now,
+        );
       applyEditorialDecision(row, patch, state, role);
       const history = patch.editorial;
       const revision = history?.revisions.at(-1);

@@ -22,9 +22,17 @@ export const recoverableReview = sql<boolean>`coalesce(
 
 export function currentReview(ownerFacts: readonly string[]) {
   const state = sql`${runs.editorial}->>'state'`;
+  const support = sql`${runs.editorial}#>'{revisions,-1,support}'`;
+  const owner = sql`${JSON.stringify(ownerFacts)}::jsonb`;
   const recheck = sql`${runs.status} = 'completed' and ${state} in ('approved','ready')
     and ${runs.context}#>>'{publication,live,status}' is null and (
-      coalesce(${runs.editorial}#>'{revisions,-1,ownerFacts}',${runs.input}->'ownerFacts','[]'::jsonb) <> ${JSON.stringify(ownerFacts)}::jsonb
+      case when ${support} is null
+        then coalesce(${runs.editorial}#>'{revisions,-1,ownerFacts}',${runs.input}->'ownerFacts','[]'::jsonb) <> ${owner}
+        else ${support}->'stale' is not null or exists (
+          select 1 from jsonb_array_elements(${support}->'uses') u
+          where not (u->>'owner'='true' and ${owner} ? (u->>'quote'))
+            and (u->'fact' is null or (u#>>'{fact,validUntil}')::timestamptz<=now())
+        ) end
       or ${runs.editorial}#>'{revisions,-1,report,claims}' @> '[{"verdict":"unjudged"}]'::jsonb)`;
   const review = sql<
     ArticleSummary["review"]

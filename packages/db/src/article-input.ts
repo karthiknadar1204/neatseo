@@ -10,6 +10,7 @@ import {
   sql,
 } from "drizzle-orm";
 import type { ArticleSubmission, WriterSettings } from "@repo/contracts";
+import { selectContext, taskRoutes } from "./context-selection";
 import { executionPlan } from "./automation";
 import { sourceFor } from "./native-plan";
 import { bindScheduledMerge } from "./publication-policy";
@@ -63,6 +64,23 @@ export async function articleAuthorization(
   return createHash("sha256")
     .update(JSON.stringify([base, ...plans]))
     .digest("hex");
+}
+export async function articleSelection(
+  tx: Tx,
+  scope: ProviderScope,
+  market: ArticleInput["market"],
+  text: string,
+  at: Date,
+) {
+  const routes = await taskRoutes(tx, scope, [
+    "planner",
+    "writer",
+    "judge",
+    "patcher",
+    "illustrator",
+    "extractor",
+  ]);
+  return selectContext(tx, scope, { market, text, at }, routes);
 }
 export function draftOutline(markdown: string) {
   const body = markdown.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "");
@@ -227,6 +245,15 @@ export async function enqueueArticle(
     scope,
     input.authorization,
   );
+  const business = await articleSelection(
+    tx,
+    scope,
+    input.market,
+    [idea.keyword, idea.title, idea.cluster, idea.rationale].join(" "),
+    new Date(
+      Math.max(+now, Date.parse(state.dates.get(idea.id) ?? now.toISOString())),
+    ),
+  );
   await tx.insert(runs).values({
     ...scope,
     id,
@@ -253,7 +280,11 @@ export async function enqueueArticle(
         rationale: idea.rationale,
         cluster: idea.cluster,
       },
-      profile: input.profile,
+      profile: {
+        ...input.profile,
+        capabilities: [...profile.offerings, ...prefs.ownerFacts],
+      },
+      ...(business.facts.length && { business }),
       history: input.history,
       pages,
       market: input.market,
@@ -265,7 +296,9 @@ export async function enqueueArticle(
       writing,
       style: profile.writingStyle,
       tone: profile.writingStyle,
-      ownerFacts: prefs.ownerFacts,
+      ownerFacts: [
+        ...new Set([...prefs.ownerFacts, ...business.facts.map((f) => f.text)]),
+      ],
       internalLinks: settings.internalLinks,
       colors: current.snapshot.design.colors,
       prior,

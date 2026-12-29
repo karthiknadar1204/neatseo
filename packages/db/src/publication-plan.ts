@@ -1,3 +1,4 @@
+import { proofChanged } from "./context-dependencies";
 import { scheduleLive } from "./publication-live";
 import { randomUUID } from "node:crypto";
 import { and, eq } from "drizzle-orm";
@@ -284,7 +285,14 @@ export async function requestPublication(
     existing,
     approved(run),
     true,
-    reviewChanged(run.editorial, run.input.ownerFacts, site) ||
+    (await proofChanged(
+      tx,
+      scope,
+      run.editorial,
+      site.setup?.editorial?.ownerFacts ?? [],
+      new Date(),
+    )) ||
+      reviewChanged(run.editorial, run.input.ownerFacts, site) ||
       (await disabledImprovement(
         tx,
         scope,
