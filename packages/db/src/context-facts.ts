@@ -16,6 +16,7 @@ import { desc, inArray } from "drizzle-orm";
 import {
   contextDocuments as documents,
   contextFacts as facts,
+  factFields,
   type ContextUse,
   type DocumentRow,
   type FactRow,
@@ -260,7 +261,7 @@ export async function reconcileFacts(
     .where(matches(scope, documents))
     .orderBy(documents.id);
   const history = await tx
-    .select()
+    .select(factFields)
     .from(facts)
     .where(matches(scope, facts))
     .orderBy(desc(facts.createdAt));
@@ -319,7 +320,7 @@ export async function reconcileFacts(
   if (retire.length)
     await tx
       .update(facts)
-      .set({ retiredAt: now })
+      .set({ retiredAt: now, embedding: null, embeddingKey: null })
       .where(inArray(facts.id, retire));
   if (insert.length) await tx.insert(facts).values(insert);
   if (insert.length) await recheckContextArticles(tx, scope);

@@ -14,6 +14,7 @@ import {
 import {
   contextDocuments,
   contextFacts,
+  factFields,
   type DocumentRow,
   type FactRow,
   type Proof,
@@ -102,7 +103,7 @@ export async function publicContextFacts(
   route: ModelRoute,
 ) {
   const rows = await tx
-    .select()
+    .select(factFields)
     .from(contextFacts)
     .where(and(matches(scope, contextFacts), isNull(contextFacts.retiredAt)));
   const result: PublicContextFact[] = [];

@@ -229,6 +229,11 @@ test("fresh, repeated and seeded upgrades converge with isolated, restricted run
     for (const { url, owner, runtime } of branches) {
       await runMigrations(url);
       expect(await history(owner)).toEqual(expected);
+      expect(
+        await runtime<
+          { distance: number }[]
+        >`select '[1,0]'::vector <=> '[0,1]'::vector as distance`,
+      ).toEqual([{ distance: 1 }]);
       await expect(
         runtime.begin(async (tx) => {
           await tx`create table public.denied (id integer)`;

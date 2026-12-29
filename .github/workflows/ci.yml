@@ -35,6 +35,11 @@ jobs:
         run: bunx playwright install --with-deps --only-shell chromium
       - name: Start the preview cache
         run: docker compose up -d --wait redis
+      - name: Install pgvector for the runner's PostgreSQL version
+        run: |
+          major=$(pg_config --version | awk -F '[ .]' '{print $2}')
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends "postgresql-${major}-pgvector"
       - name: Start isolated PostgreSQL
         id: local
         run: bash .github/scripts/postgres.sh

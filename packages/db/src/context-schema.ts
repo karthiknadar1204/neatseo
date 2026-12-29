@@ -7,7 +7,7 @@ import type {
   ContextDetail,
   ModelRoute,
 } from "@repo/contracts";
-import { sql } from "drizzle-orm";
+import { getTableColumns, sql } from "drizzle-orm";
 import {
   pgTable,
   uuid,
@@ -15,6 +15,7 @@ import {
   timestamp,
   integer,
   jsonb,
+  vector,
   foreignKey,
   index,
   unique,
@@ -135,6 +136,7 @@ export type ContextUse = Proof & {
   revision: number;
   section: string;
 };
+export const contextVectorDimensions = 384;
 export const contextFacts = pgTable(
   "context_facts",
   {
@@ -143,6 +145,8 @@ export const contextFacts = pgTable(
     previous: uuid("previous"),
     status: text("status").$type<ContextFactState>().notNull(),
     detail: jsonb("detail").$type<ContextDetail>(),
+    embedding: vector("embedding", { dimensions: contextVectorDimensions }),
+    embeddingKey: text("embedding_key"),
     proofs: jsonb("proofs").$type<Proof[]>().notNull(),
     uses: jsonb("uses").$type<ContextUse[]>().notNull(),
     createdAt: time("created_at").notNull(),
@@ -165,4 +169,13 @@ export const contextFacts = pgTable(
 ).enableRLS();
 export type SourceRow = typeof contextSources.$inferSelect;
 export type DocumentRow = typeof contextDocuments.$inferSelect;
-export type FactRow = typeof contextFacts.$inferSelect;
+const {
+  embedding: _embedding,
+  embeddingKey: _embeddingKey,
+  ...factFields
+} = getTableColumns(contextFacts);
+export { factFields };
+export type FactRow = Omit<
+  typeof contextFacts.$inferSelect,
+  "embedding" | "embeddingKey"
+>;
