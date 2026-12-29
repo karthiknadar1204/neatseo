@@ -1186,6 +1186,31 @@ test("44 · Retrying a failed preview keeps spent requests in article and projec
   expect((await detail()).receipts).toMatchObject([
     { id: failed, provider: defaultAutomationModel.model, costMicros: 1300 },
   ]);
+  const trace = await service.trace(row.id, {
+    step: "Website preview",
+    receipt: failed,
+  });
+  expect(trace).toMatchObject({
+    inputTokens: 100,
+    outputTokens: 10,
+    searchCalls: 0,
+    costMicros: 1300,
+    unavailable: null,
+  });
+  expect(trace.sections).toEqual([
+    {
+      title: "Attempts",
+      kind: "attempts",
+      items: [
+        {
+          label: "Attempt 1",
+          value: defaultAutomationModel.model,
+          detail: "Complete",
+          durationMs: 25,
+        },
+      ],
+    },
+  ]);
   await service.change({ ...cursor(await detail()), action: "discard" });
   await check(1780);
   expect((await detail()).receipts).toHaveLength(2);

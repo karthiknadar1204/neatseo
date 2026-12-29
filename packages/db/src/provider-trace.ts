@@ -72,6 +72,70 @@ async function keywordTrace(
   };
 }
 
+async function archivedTrace(
+  { tx, scope, requester }: Context,
+  trace: ProviderTrace,
+): Promise<ProviderTrace> {
+  if (!resourceId.safeParse(trace.receipt).success) return trace;
+  const [run] = await tx
+    .select({
+      createdAt: modelExecutions.createdAt,
+      attempts: sql<
+        Array<
+          Pick<ModelAttempt, "durationMs" | "usage" | "failure"> & {
+            provider: string;
+          }
+        >
+      >`(
+      select jsonb_agg(jsonb_build_object(
+        'provider',coalesce(a->>'actualModel',a#>>'{route,model}'),
+        'durationMs',a->'durationMs','usage',a->'usage','failure',a->'failure'
+      )) from jsonb_array_elements(${modelExecutions.attempts}) a
+    )`,
+    })
+    .from(modelExecutions)
+    .where(
+      and(
+        matches(scope, modelExecutions),
+        eq(modelExecutions.requesterId, requester),
+        eq(modelExecutions.role, "patcher"),
+        eq(modelExecutions.requestKey, trace.receipt),
+      ),
+    );
+  if (
+    !run?.attempts?.length ||
+    run.attempts.reduce(
+      (total, row) => total + (row.usage?.costMicros ?? 0),
+      0,
+    ) !== trace.costMicros
+  )
+    return trace;
+  const total = (field: "inputTokens" | "outputTokens" | "searchCalls") =>
+    run.attempts.every((a) => a.usage)
+      ? run.attempts.reduce((sum, a) => sum + (a.usage?.[field] ?? 0), 0)
+      : null;
+  return {
+    ...trace,
+    startedAt: run.createdAt.toISOString(),
+    inputTokens: total("inputTokens"),
+    outputTokens: total("outputTokens"),
+    searchCalls: total("searchCalls"),
+    unavailable: null,
+    sections: [
+      {
+        title: "Attempts",
+        kind: "attempts",
+        items: run.attempts.map((row, index) => ({
+          label: "Attempt " + (index + 1),
+          value: row.provider,
+          detail: row.failure ?? "Complete",
+          durationMs: row.durationMs,
+        })),
+      },
+    ],
+  };
+}
+
 type Execution = {
   task: ModelTask | null;
   attempts: ModelAttempt[];
@@ -236,6 +300,8 @@ export async function articleTrace(
     required(run?.match);
   const trace = summary(receipt);
   if (receipt.provider === "DataForSEO") return keywordTrace(context, trace);
+  if (receipt.status === "recorded" && key === "previous-" + receipt.id)
+    return archivedTrace(context, trace);
   const previous = "previous-" + receipt.step + "-";
   const number = key.startsWith(previous)
     ? Number(key.slice(previous.length))

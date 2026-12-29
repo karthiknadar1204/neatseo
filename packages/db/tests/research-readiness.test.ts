@@ -5,13 +5,20 @@ import { recordResearchIdeas } from "../src/content-store";
 import * as provider from "../../../apps/worker/src/keyword-provider";
 import { researchMeasurements } from "../src/research-engine-measurements";
 import { ResearchPaused } from "../src/research-pause";
-import { mergedDifficulty, researchProvider } from "../src/research-provider";
+import {
+  mergedDifficulty,
+  requestId,
+  researchProvider,
+} from "../src/research-provider";
+import { modelExecutions } from "../src/model-schema";
+import { readModelAttempt } from "../src/model-provider";
 import { expect, test } from "bun:test";
 import { randomUUID, randomBytes } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   candidateTask,
+  jevModel,
   websiteProfile,
   type KeywordInput,
   type ResearchCandidate,
@@ -260,8 +267,143 @@ test("Research pauses on workspace lock timeouts and replays the same seed witho
     expect(saved?.checkpoints["suggestions-1"]?.receipts).toMatchObject([
       { id: request.tag, cached: true, costMicros: 0, status: "complete" },
     ]);
+    const service = researchService(api, owner, scope, vault);
+    const receipt = required(
+      (await service.dashboard(id)).runs[0]?.receipts[0],
+    );
+    expect(receipt.preview).toBe(keywords[0]!);
+    const trace = await service.trace(id, {
+      step: receipt.key,
+      receipt: request.tag,
+    });
+    expect(trace).toMatchObject({
+      cached: true,
+      costMicros: 0,
+      durationMs: null,
+      unavailable: null,
+    });
+    expect(trace.sections[0]?.items).toContainEqual({
+      label: "Query",
+      value: keywords[0],
+    });
   } finally {
     await worker.close();
+    await close();
+  }
+});
+
+test("A research trace resolves duplicate receipt IDs to the saved attempts and shows only that attempt's judgments", async () => {
+  const { api, admin, owner, scope, vault, close } =
+    await createResearchProject();
+  try {
+    const service = researchService(api, owner, scope, vault);
+    const input = required(
+      (
+        await tenant(api, owner).scoped(
+          scope.workspaceId,
+          scope.projectId,
+          "read",
+          (tx) => researchInput(tx, scope, owner.id, vault, new Date()),
+        )
+      ).input,
+    );
+    const id = randomUUID(),
+      requestKey = requestId(id, "judge-1");
+    const task = candidateTask(input.profile, [
+      { keyword: "evening classes", volume: 10, kd: 0 },
+    ]);
+    const route = { ...jevModel, connectionId: randomUUID(), version: 1 };
+    const attempts = [
+      readModelAttempt(route, task, 429, { error: "Rate limited" }, 100),
+      readModelAttempt(
+        route,
+        task,
+        200,
+        {
+          model: "jev-1.16.0",
+          usage: { input_tokens: 50, output_tokens: 0 },
+          answers: {
+            fit_0: { noul: 0.3 },
+            intent_0: { choice: "commercial" },
+            evergreen_0: { noul: 0.9 },
+            pitch_0: { noul: 0 },
+          },
+        },
+        220,
+      ),
+    ];
+    const step = "Qualifying opportunities";
+    await admin.db.insert(researchRuns).values({
+      ...scope,
+      id,
+      requesterId: owner.id,
+      request: {
+        id,
+        policy: "default",
+        ignoreDead: false,
+        shadow: false,
+        scheduled: false,
+      },
+      input,
+      status: "running",
+      nextAt: new Date(Date.now() + 60000),
+      checkpoints: {
+        "judge-1": {
+          ids: [requestKey],
+          reused: [],
+          receipts: attempts.map((a) => ({
+            key: step,
+            id: requestKey,
+            status: a.failure ?? "complete",
+            costMicros: a.usage?.costMicros ?? null,
+            provider: a.actualModel ?? a.route.model,
+            cached: false,
+          })),
+        },
+      },
+    });
+    const query = { step, receipt: requestKey };
+    expect((await service.trace(id, query)).unavailable).toBeTruthy();
+    await admin.db
+      .insert(modelExecutions)
+      .values({
+        ...scope,
+        requestKey,
+        requesterId: owner.id,
+        role: "judge",
+        plan: { primary: route, fallback: null, effort: "low" },
+        task,
+        attempts,
+        status: "completed",
+      });
+    const first = await service.trace(id, query);
+    expect(first).toMatchObject({
+      status: "rejected",
+      durationMs: 100,
+      inputTokens: null,
+    });
+    expect(JSON.stringify(first.sections)).not.toContain("below 0.70");
+    const second = await service.trace(id, { ...query, attempt: "1" });
+    expect(second).toMatchObject({
+      status: "complete",
+      durationMs: 220,
+      inputTokens: 50,
+      searchCalls: 0,
+    });
+    expect(
+      second.sections.find((row) => row.kind === "output")?.items,
+    ).toMatchObject([
+      {
+        label: "evening classes",
+        status: "rejected",
+        value: "Audience fit 0.30 below 0.70",
+      },
+    ]);
+    expect(JSON.stringify(second)).not.toContain(route.connectionId);
+    await expect(
+      service.trace(id, { ...query, attempt: "2" }),
+    ).rejects.toMatchObject({ code: "NOT_FOUND" });
+  } finally {
     await close();
   }
 });
