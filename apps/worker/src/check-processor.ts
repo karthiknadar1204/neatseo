@@ -21,15 +21,15 @@ export async function processCheck(
   const job = await runner.claim(checkId);
   if (!job) return;
   const { lease, input, receiptId, raw, credential, receivedAt } = job;
-  const app = input.route.channel === "app";
+  const { supplier } = input.route;
+  const collection = supplier === "dataforseo";
   if (raw !== null) {
-    const result = app
+    const result = collection
       ? completeCollection(raw, input)
       : completeDirect(raw, input, receivedAt);
     if (await runner.complete(checkId, lease, result)) return "complete";
     return;
   }
-  const { supplier } = input.route;
   const key =
     input.funding === "customer" && credential?.supplier === supplier
       ? runner.key(credential, config.CHECK_VAULT_KEY)
@@ -41,8 +41,8 @@ export async function processCheck(
     });
     return;
   }
-  const submit = app ? submitCollection : submitDirect;
-  const retrieve = app ? retrieveCollection : retrieveDirect;
+  const submit = collection ? submitCollection : submitDirect;
+  const retrieve = collection ? retrieveCollection : retrieveDirect;
   const result =
     receiptId === null
       ? await submit(input, key)

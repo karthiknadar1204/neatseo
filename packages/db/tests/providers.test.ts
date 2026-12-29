@@ -3,6 +3,7 @@ import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
+  collectionEligible,
   monitoringEndpoint,
   verificationBody,
   type QuoteInput,
@@ -349,8 +350,19 @@ test("catalog targets resolve to supported requests and isolate router search pr
   await api.db.transaction(async (tx) => {
     await setScope(tx, owner.id, w, p, "");
     for (const target of catalog) {
-      if (target.channel === "app") continue;
       const { model, supplier, search } = target;
+      if (supplier === "dataforseo") {
+        expect(
+          collectionEligible(target.id, "How do I choose a bicycle?"),
+        ).toBeTrue();
+        expect(monitoringEndpoint(supplier, model, key)).toBeNull();
+        expect(
+          await verificationTargets(tx, supplier, undefined),
+        ).toContainEqual(
+          expect.objectContaining({ id: target.id, model, search }),
+        );
+        continue;
+      }
       expect(monitoringEndpoint(supplier, model, key)).not.toBeNull();
       expect(verificationBody(supplier, model, search)).not.toBeNull();
       const routed = target.channel === "router";

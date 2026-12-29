@@ -138,7 +138,10 @@ function googleAnswer(result: ObjectFields, input: RequestSpec) {
   return overviews[0];
 }
 
-function searchEvidence(result: ObjectFields, google: boolean): SearchAction[] {
+export function searchEvidence(
+  result: ObjectFields,
+  google: boolean,
+): SearchAction[] {
   if (google) return [{ type: "google_search", queries: null, urls: [] }];
   const values: unknown = result.fan_out_queries;
   const queries =
@@ -153,19 +156,23 @@ function searchEvidence(result: ObjectFields, google: boolean): SearchAction[] {
     : [];
 }
 
-export function observation(
-  result: ObjectFields,
-  input: RequestSpec,
-  costMicros: number,
-): Completion {
+export function observationTime(result: ObjectFields) {
   if (
     !nonblank(result.datetime) ||
     !/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2} [+-]\d\d:\d\d$/.test(result.datetime)
   )
     throw new Error("Missing observation time");
-  const observedAt = new Date(
+  return new Date(
     result.datetime.replace(" ", "T").replace(" ", ""),
   ).toISOString();
+}
+
+export function observation(
+  result: ObjectFields,
+  input: RequestSpec,
+  costMicros: number,
+): Completion {
+  const observedAt = observationTime(result);
   const google =
     input.route.id === "google-mode" || input.route.id === "google-overview";
   const block = google ? googleAnswer(result, input) : result;

@@ -5,6 +5,8 @@ test("only supported collection routes accept nonempty questions within their li
   for (const [id, limit] of [
     ["app", 2000],
     ["gemini-app", 2000],
+    ["claude-response", 500],
+    ["perplexity-response", 500],
     ["google-mode", 700],
     ["google-overview", 700],
   ] as const) {

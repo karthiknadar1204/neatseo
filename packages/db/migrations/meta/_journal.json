@@ -519,6 +519,13 @@
       "when": 1798561939412,
       "tag": "0100_collection_receipts",
       "breakpoints": true
+    },
+    {
+      "idx": 101,
+      "version": "7",
+      "when": 1798566537531,
+      "tag": "0101_visibility_responses",
+      "breakpoints": true
     }
   ]
 }

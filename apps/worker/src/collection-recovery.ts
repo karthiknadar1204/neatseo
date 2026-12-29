@@ -1,5 +1,5 @@
 import { count, object, type ObjectFields } from "./answer-evidence";
-import { target } from "./collection-target";
+import { collectionPlan } from "./collection-target";
 import type { RequestSpec } from "./openai";
 import { collectionTimeoutMs } from "./timeouts";
 
@@ -38,6 +38,10 @@ function accepted(status: unknown) {
   return status === 20000 || status === "20000";
 }
 
+function taskPath(path: string) {
+  return path.endsWith("/llm_responses") ? "/task_get" : "/task_get/advanced";
+}
+
 function receipt(row: unknown, path: string, input: RequestSpec) {
   if (!object(row) || !object(row.metadata)) return null;
   const {
@@ -47,7 +51,15 @@ function receipt(row: unknown, path: string, input: RequestSpec) {
     cost,
     metadata: { tag, keyword },
   } = row;
-  const suffix = path === "serp/google/organic" ? "task_post" : "live/advanced";
+  const plan = collectionPlan(input);
+  if (plan?.path !== path) return null;
+  const response = "user_prompt" in plan.body;
+  const suffix = response
+    ? "live"
+    : path === "serp/google/organic"
+      ? "task_post"
+      : "live/advanced";
+  const metadata = row.metadata;
   if (
     typeof id !== "string" ||
     !uuid.test(id) ||
@@ -55,16 +67,27 @@ function receipt(row: unknown, path: string, input: RequestSpec) {
     !accepted(status) ||
     typeof cost !== "number" ||
     cost <= 0 ||
-    !count(cost * 1_000_000) ||
+    !count(Math.round(cost * 1_000_000)) ||
+    Math.round(cost * 1_000_000) / 1_000_000 !== cost ||
     tag !== input.attemptId ||
-    keyword !== input.question
+    (response
+      ? !Object.entries(plan.body).every(
+          ([key, value]) => metadata[key] === value,
+        )
+      : keyword !== input.question)
   )
     return null;
-  return { id, url, status, cost, metadata: { tag, keyword } };
+  return {
+    id,
+    url,
+    status,
+    cost,
+    metadata: response ? plan.body : { tag, keyword },
+  };
 }
 
 export function recoveryReceipt(data: unknown, input: RequestSpec) {
-  const plan = input.funding === "customer" && target(input);
+  const plan = input.funding === "customer" && collectionPlan(input);
   const task = singleTask(data, 0);
   if (
     !plan ||
@@ -90,22 +113,26 @@ export function readRecoveryCost(
   input: RequestSpec,
 ): number | null {
   const row = receipt(data.recovery, path, input);
+  const request = task.data;
   if (
     !row ||
     input.funding !== "customer" ||
-    target(input)?.path !== path ||
     singleTask(data, path.startsWith("serp/") ? row.cost : 0)?.id !== row.id ||
     task.id !== row.id ||
-    !object(task.data) ||
-    task.data.tag !== input.attemptId ||
+    !object(request) ||
+    request.tag !== input.attemptId ||
     !Array.isArray(task.path) ||
     !Array.isArray(task.result) ||
     task.result.length !== 1 ||
     !object(task.result[0]) ||
-    task.result[0].keyword !== input.question
+    (input.route.channel === "api"
+      ? !Object.entries(row.metadata).every(
+          ([key, value]) => request[key] === value,
+        )
+      : task.result[0].keyword !== input.question)
   )
     return null;
-  const expected = "v3/" + path + "/task_get/advanced";
+  const expected = "v3/" + path + taskPath(path);
   const actual = task.path.join("/");
   if (
     actual !== expected + "/" + row.id &&
@@ -120,7 +147,7 @@ export async function recoverCollection(
   key: string,
   submittedAt: string,
 ): Promise<{ id: string; raw: string } | null> {
-  const plan = input.funding === "customer" && target(input);
+  const plan = input.funding === "customer" && collectionPlan(input);
   const submitted = Date.parse(submittedAt);
   const now = Date.now();
   if (
@@ -158,7 +185,7 @@ export async function recoverCollection(
     const recovery = recoveryReceipt(await list.json(), input);
     if (!recovery) return null;
     const response = await fetch(
-      origin + plan.path + "/task_get/advanced/" + recovery.id,
+      origin + plan.path + taskPath(plan.path) + "/" + recovery.id,
       {
         ...options,
         method: "GET",

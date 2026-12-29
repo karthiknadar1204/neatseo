@@ -1,9 +1,11 @@
 import { collectionEligible } from "@repo/contracts";
 import { count } from "./answer-evidence";
+import { responseTarget } from "./llm-responses";
 import { markets } from "./collection-evidence";
 import type { RequestSpec } from "./openai";
 
-export function target(input: RequestSpec) {
+export function collectionPlan(input: RequestSpec) {
+  if (input.route.channel === "api") return responseTarget(input);
   const { route, question, market, language } = input;
   const location = markets.get(market)?.location;
   if (

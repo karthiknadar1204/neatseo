@@ -1,4 +1,4 @@
-import { target } from "./collection-target";
+import { collectionPlan } from "./collection-target";
 import { readRecoveryCost } from "./collection-recovery";
 import {
   count,
@@ -8,11 +8,16 @@ import {
   type ObjectFields,
 } from "./answer-evidence";
 import { collectionTimeoutMs } from "./timeouts";
+import { responseObservation } from "./llm-responses";
 import { observation } from "./collection-evidence";
 import type { Completion, RequestSpec, Submission } from "./openai";
 
 const taskId = /^[\da-f]{8}-(?:[\da-f]{4}-){3}[\da-f]{12}$/i;
 const uncertain = { state: "unknown", error: "SUBMISSION_UNCERTAIN" } as const;
+
+function liveSuffix(path: string) {
+  return path.endsWith("/llm_responses") ? "live" : "live/advanced";
+}
 
 function receipt(
   data: ObjectFields,
@@ -36,7 +41,7 @@ function receipt(
   const actual = task.path.join("/");
   const organic = path === "serp/google/organic";
   const live =
-    actual === "v3/" + path + "/live/advanced" ||
+    actual === "v3/" + path + "/" + liveSuffix(path) ||
     (organic && actual === "v3/" + path + "/advanced/live");
   const posted = organic && actual === "v3/" + path + "/task_post";
   const retrieved =
@@ -62,7 +67,7 @@ export function retryableSearchFailure(data: ObjectFields, task: ObjectFields) {
   );
 }
 
-type Plan = NonNullable<ReturnType<typeof target>>;
+type Plan = NonNullable<ReturnType<typeof collectionPlan>>;
 type Operation = "live" | "submit" | "retrieve";
 
 async function collect(
@@ -78,7 +83,7 @@ async function collect(
       ? "task_get/advanced/" + id
       : operation === "submit"
         ? "task_post"
-        : "live/advanced";
+        : liveSuffix(plan.path);
   const body =
     operation === "submit" ? { ...plan.body, priority: 2 } : plan.body;
   try {
@@ -145,7 +150,7 @@ export async function retrieveCollection(
   id: string,
   key: string,
 ): Promise<Submission> {
-  const plan = target(input);
+  const plan = collectionPlan(input);
   if (
     !plan ||
     input.funding !== "customer" ||
@@ -167,7 +172,7 @@ export async function submitCollection(
   input: RequestSpec,
   key: string,
 ): Promise<Submission> {
-  const plan = input.funding === "customer" ? target(input) : null;
+  const plan = input.funding === "customer" ? collectionPlan(input) : null;
   if (!plan) return { state: "rejected", error: "UNSUPPORTED_PLAN" };
   if (!/^[^:\s]+:\S+$/.test(key))
     return { state: "rejected", error: "PROVIDER_UNAVAILABLE" };
@@ -213,7 +218,7 @@ export function completeCollection(
 ): Completion {
   let cost: number | null = null;
   try {
-    const plan = target(input);
+    const plan = collectionPlan(input);
     const data: unknown = JSON.parse(raw);
     if (!plan || !object(data)) return failure("INVALID_RECEIPT", null);
     const row = receipt(data, plan.path, input.attemptId, "complete");
@@ -223,18 +228,17 @@ export function completeCollection(
     const status = task.status_code;
     if (!count(status) || [20100, 40601, 40602].includes(status))
       return failure("SUBMISSION_UNCERTAIN", null);
-    if (
-      typeof task.cost !== "number" ||
-      task.cost !== data.cost ||
-      !count(task.cost * 1_000_000)
-    )
+    if (typeof task.cost !== "number" || task.cost !== data.cost)
       return failure("MISSING_USAGE", null);
     const amount =
       "recovery" in data
         ? readRecoveryCost(data, task, plan.path, input)
         : task.cost;
     if (amount === null) return failure("INVALID_RECEIPT", null);
-    cost = amount * 1_000_000;
+    const micros = Math.round(amount * 1_000_000);
+    if (!count(micros) || micros / 1_000_000 !== amount)
+      return failure("MISSING_USAGE", null);
+    cost = micros;
     if ([40501, 40505, 40507].includes(status))
       return { ...failure("UNSUPPORTED_PLAN", cost), outcome: "unsupported" };
     if (status !== 20000) return failure("DATAFORSEO_" + status, cost);
@@ -244,7 +248,12 @@ export function completeCollection(
       data.tasks_error !== 0 ||
       task.result_count !== 1 ||
       results.length !== 1 ||
-      !result ||
+      !result
+    )
+      return failure("INVALID_RESULT", cost);
+    if ("user_prompt" in plan.body)
+      return responseObservation(result, input, cost, task.data, plan.body);
+    if (
       result.keyword !== input.question ||
       result.location_code !== plan.body.location_code ||
       result.language_code !== input.language

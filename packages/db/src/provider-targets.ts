@@ -308,7 +308,7 @@ export async function estimate(
   const purpose = plan.purpose ?? "measurement";
   function oversized(target: ProviderTarget, market: string) {
     if (assessmentId) return false;
-    if (target.channel === "app")
+    if (target.supplier === "dataforseo")
       return questions.some(
         (q) => Buffer.byteLength(q.text) > plan.inputTokens,
       );
@@ -339,7 +339,7 @@ export async function estimate(
     plan.markets.map((market) => {
       const reason =
         excluded(target, plan, market, forTarget(target.id)) ??
-        (target.channel === "app" &&
+        (target.supplier === "dataforseo" &&
         questions.some((q) => !collectionEligible(target.id, q.text))
           ? "Unsupported question for this collector"
           : languageMismatch

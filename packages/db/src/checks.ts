@@ -150,7 +150,7 @@ async function planQuestions(
         route,
         promptId,
         instructions:
-          route.channel === "app"
+          route.supplier === "dataforseo"
             ? ""
             : instructions(purpose, market, target.search, plan.variation),
         model: target.model,

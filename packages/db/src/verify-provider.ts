@@ -9,6 +9,7 @@ import {
   monitoringUsage,
   nonblank,
   object,
+  responseProvider,
   verificationBody,
   type ObjectFields,
   type Supplier,
@@ -33,7 +34,7 @@ export async function verificationTargets(
 ) {
   if (targetId && !isRouter(supplier))
     throw new WorkspaceError(400, "INVALID_INPUT");
-  if (supplier === "dataforseo" || supplier === "typesafe") return [];
+  if (supplier === "typesafe") return [];
   const catalog = await tx
     .select({
       id: providerCapabilities.id,
@@ -56,7 +57,9 @@ export async function verificationTargets(
     );
   const allowed = catalog
     .filter(({ id, settings }) =>
-      targetId ? id === targetId : !settings.search,
+      targetId
+        ? id === targetId
+        : supplier === "dataforseo" || !settings.search,
     )
     .map(({ id, settings, price }) => ({
       id,
@@ -90,10 +93,13 @@ async function metadata(url: string, headers: Record<string, string>) {
   return { data: object(data) ? data : null, retry: false };
 }
 
-async function dataForSeo(key: string) {
+async function dataForSeo(key: string, targets: Target[]) {
+  const headers = {
+    Authorization: "Basic " + Buffer.from(key).toString("base64"),
+  };
   const { data: account } = await metadata(
     "https://api.dataforseo.com/v3/appendix/user_data",
-    { Authorization: "Basic " + Buffer.from(key).toString("base64") },
+    headers,
   );
   const task = Array.isArray(account?.tasks) ? account.tasks[0] : null;
   if (
@@ -107,7 +113,35 @@ async function dataForSeo(key: string) {
     task.result[0].login.toLowerCase() !== key.split(":")[0]?.toLowerCase()
   )
     return [];
-  return ["Web app", "Google Search"];
+  const available = await Promise.all(
+    targets.map(async ({ id, model, search }) => {
+      const provider = responseProvider(id);
+      if (!provider) return model;
+      const { data } = await metadata(
+        "https://api.dataforseo.com/v3/ai_optimization/" +
+          provider +
+          "/llm_responses/models",
+        headers,
+      );
+      const listing = Array.isArray(data?.tasks) ? data.tasks[0] : null;
+      if (
+        data?.status_code !== 20000 ||
+        !object(listing) ||
+        listing.status_code !== 20000 ||
+        !Array.isArray(listing.result)
+      )
+        throw new Error("DataForSEO model list unavailable");
+      return listing.result.some(
+        (m) =>
+          object(m) &&
+          m.model_name === model &&
+          (!search || m.web_search_supported === true),
+      )
+        ? model
+        : null;
+    }),
+  );
+  return [...new Set(available.filter((model) => model !== null))];
 }
 
 export async function modelAccess(
@@ -214,7 +248,8 @@ export async function validateProvider(
       return (await modelAccess(supplier, key, jevModel.model)) === "ready"
         ? { models: [jevModel.model] }
         : failed;
-    if (supplier === "dataforseo") return { models: await dataForSeo(key) };
+    if (supplier === "dataforseo")
+      return { models: await dataForSeo(key, targets) };
     if (supplier === "openai" && !key.startsWith("sk-")) return failed;
     const available = await accessible(supplier, key, targets);
     const target = available[0];

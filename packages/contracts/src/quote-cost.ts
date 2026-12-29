@@ -1,3 +1,4 @@
+import { responseProvider } from "./collection";
 import {
   costBreakdown,
   priceVersion,
@@ -9,6 +10,16 @@ import {
 
 function tokenFee(tokens: number, microsPerMillion: number) {
   return (BigInt(tokens) * BigInt(microsPerMillion) + 999_999n) / 1_000_000n;
+}
+
+export function estimatedInputTokens(
+  target: ProviderTarget,
+  inputTokens: number,
+) {
+  const searchContextTokens = 16_384;
+  return responseProvider(target.id) === "claude" && target.search
+    ? Math.max(inputTokens, searchContextTokens)
+    : inputTokens;
 }
 
 export function quoteCost(
@@ -35,7 +46,8 @@ export function quoteCost(
   const { inputTokens, outputTokens, judgment, rendering, retries } =
     quoteInput.parse(plan);
   const units = BigInt(count);
-  const input = tokenFee(inputTokens, price.input) * units;
+  const estimatedInput = estimatedInputTokens(target, inputTokens);
+  const input = tokenFee(estimatedInput, price.input) * units;
   const output = tokenFee(outputTokens, price.output) * units;
   const search = target.search ? BigInt(price.search) * units : 0n;
   const observation = BigInt(price.observation) * units;

@@ -152,3 +152,62 @@ test("invalid dates, credentials and non-collection plans cannot initiate lookup
     await recoverCollection({ ...input, purpose: "assessment" }, "a:b", now),
   ).toBeNull();
 });
+
+test("model response receipts must match the paid prompt, model, market and requested search options", () => {
+  for (const [provider, model] of [
+    ["claude", "claude-haiku-4-5-20251001"],
+    ["perplexity", "sonar"],
+  ] as const) {
+    const input = measurement(provider + "-response");
+    input.model = model;
+    input.route = { ...input.route, model, channel: "api", login: "api-key" };
+    input.price.observation = 600;
+    const path = "ai_optimization/" + provider + "/llm_responses";
+    const metadata = {
+      tag: input.attemptId,
+      model_name: model,
+      user_prompt: input.question,
+      web_search_country_iso_code: "US",
+      max_output_tokens: input.outputTokens,
+      ...(provider === "claude" && {
+        web_search: true,
+        force_web_search: true,
+      }),
+    };
+    const row = { ...receipt(input, path + "/live"), metadata, cost: 0.02381 };
+    const recovery = recoveryReceipt(response([row]), input);
+    expect(recovery).toEqual(row);
+    const get = response([{ model_name: model }]);
+    const task = {
+      ...get.tasks[0]!,
+      id: row.id,
+      data: metadata,
+      path: ("v3/" + path + "/task_get/" + row.id).split("/"),
+    };
+    expect(
+      readRecoveryCost({ ...get, tasks: [task], recovery }, task, path, input),
+    ).toBe(row.cost);
+    for (const mismatch of [
+      { model_name: "different" },
+      { user_prompt: "different" },
+      { web_search_country_iso_code: "GB" },
+      { tag: crypto.randomUUID() },
+      { max_output_tokens: input.outputTokens + 1 },
+      ...(provider === "claude" ? [{ force_web_search: false }] : []),
+    ]) {
+      const changed = { ...metadata, ...mismatch };
+      expect(
+        recoveryReceipt(response([{ ...row, metadata: changed }]), input),
+      ).toBeNull();
+      const wrongTask = { ...task, data: changed };
+      expect(
+        readRecoveryCost(
+          { ...get, tasks: [wrongTask], recovery },
+          wrongTask,
+          path,
+          input,
+        ),
+      ).toBeNull();
+    }
+  }
+});
