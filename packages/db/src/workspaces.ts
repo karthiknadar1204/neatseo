@@ -14,6 +14,7 @@ import {
   required,
   tenant,
   workspaceFields,
+  type Tenant,
   type Tx,
 } from "./tenant";
 import {
@@ -24,6 +25,22 @@ import {
 } from "./workspace-schema";
 import { user } from "./auth-schema";
 import { siteProfiles } from "./site-schema";
+
+export async function enableScheduledAccess(
+  tx: Tx,
+  audit: Tenant["audit"],
+  workspaceId: string,
+  projectId: string,
+  projectName: string,
+) {
+  const [added] = await tx
+    .insert(serviceGrants)
+    .values({ workspaceId, projectId })
+    .onConflictDoNothing()
+    .returning({ projectId: serviceGrants.projectId });
+  if (added)
+    await audit(tx, workspaceId, projectId, "schedule.enabled", projectName);
+}
 
 async function visibleProjects(
   tx: Tx,
@@ -176,7 +193,13 @@ export function workspaceService(database: Database, actor: CurrentUser) {
       authorize(role, "schedules.manage");
       if (input.scheduled === project.scheduled) return project;
       if (input.scheduled) {
-        await tx.insert(serviceGrants).values({ workspaceId, projectId });
+        await enableScheduledAccess(
+          tx,
+          audit,
+          workspaceId,
+          projectId,
+          project.name,
+        );
       } else {
         await tx
           .delete(serviceGrants)
@@ -186,14 +209,14 @@ export function workspaceService(database: Database, actor: CurrentUser) {
               eq(serviceGrants.projectId, projectId),
             ),
           );
+        await audit(
+          tx,
+          workspaceId,
+          projectId,
+          "schedule.disabled",
+          project.name,
+        );
       }
-      await audit(
-        tx,
-        workspaceId,
-        projectId,
-        input.scheduled ? "schedule.enabled" : "schedule.disabled",
-        project.name,
-      );
       return { ...project, scheduled: input.scheduled };
     });
   }

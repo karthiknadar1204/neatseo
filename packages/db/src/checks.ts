@@ -286,23 +286,24 @@ export function checkService(
   function schedules() {
     return access("spend.read", (tx) => scheduleList(tx, scope));
   }
-  function createSchedule(input: ScheduleInput) {
-    return access("spend.write", async (tx) => {
-      const quote = await approved(
-        tx,
-        input.quoteId,
-        input.setVersion,
-        undefined,
-      );
-      if (quote.data.plan.repeatCheckId)
-        throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
-      return saveSchedule(tx, scope, actor.id, quote, input, async () => {
-        if (input.startNow)
-          return (await enqueue(tx, quote, input.requestKey)).template;
-        await spending.recheck(tx, quote);
-        return planQuestions(tx, scope, quote);
-      });
+  async function createScheduleIn(tx: Tx, input: ScheduleInput) {
+    const quote = await approved(
+      tx,
+      input.quoteId,
+      input.setVersion,
+      undefined,
+    );
+    if (quote.data.plan.repeatCheckId)
+      throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
+    return saveSchedule(tx, scope, actor.id, quote, input, async () => {
+      if (input.startNow)
+        return (await enqueue(tx, quote, input.requestKey)).template;
+      await spending.recheck(tx, quote);
+      return planQuestions(tx, scope, quote);
     });
+  }
+  function createSchedule(input: ScheduleInput) {
+    return access("spend.write", (tx) => createScheduleIn(tx, input));
   }
   function updateSchedule(id: string, input: ScheduleAction) {
     return access("spend.write", (tx) =>
@@ -450,6 +451,7 @@ export function checkService(
     review,
     schedules,
     createSchedule,
+    createScheduleIn,
     updateSchedule,
     progress,
     cancel,

@@ -39,6 +39,7 @@ export type WebsiteSetup = {
   launch?: Omit<SetupLaunch, "research"> & {
     revision: string;
     automation?: import("@repo/contracts").LaunchAutomation;
+    monitoringDigest?: string;
     researchAuthorization?: string;
   };
 };

@@ -4,6 +4,7 @@ import { HTTPException } from "hono/http-exception";
 import { z } from "zod/mini";
 import {
   launchAutomation,
+  scheduleInput,
   deletionInput,
   normalizeWebsite,
   websiteIdentity,
@@ -37,6 +38,7 @@ const empty = z.strictObject({});
 const activate = z.strictObject({
   firstResearch: z.literal(true),
   automation: z.optional(launchAutomation),
+  monitoring: z.optional(scheduleInput),
   revision: z.string().check(z.regex(/^[0-9a-f]{64}$/)),
 });
 type Service = ReturnType<typeof setupService>;
@@ -396,7 +398,9 @@ export function setupRoutes(
     },
   );
   project.post("/activate", json(activate), async (c) => {
-    const { revision, automation } = c.req.valid("json");
+    const { revision, automation, monitoring } = c.req.valid("json");
+    if (monitoring && (!automation || !monitoring.startNow))
+      throw new WorkspaceError(409, "APPROVAL_CHANGED");
     const state = await c.var.view(
       automation?.publishing === "merge" ? "merge" : true,
     );
@@ -418,6 +422,7 @@ export function setupRoutes(
       },
       vault,
       automation,
+      monitoring,
     );
     if (queued) await notify(c.req.param("projectId"));
     return c.json(await c.var.view(), 202);

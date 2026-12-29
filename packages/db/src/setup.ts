@@ -3,14 +3,16 @@ import { recheckContextArticles } from "./context-dependencies";
 import { user } from "./auth-schema";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import {
   setupProperty,
+  scheduleInput,
   websiteIdentity,
   normalizeWebsite,
   type CurrentUser,
   type Qualification,
   type LaunchAutomation,
+  type ScheduleInput,
   type SetupState,
   type SetupLaunch,
   type SetupSummary,
@@ -30,7 +32,9 @@ import { googleGrants, searchDaily } from "./google-schema";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { setupModels } from "./automation";
-import { workspaceService } from "./workspaces";
+import { enableScheduledAccess, workspaceService } from "./workspaces";
+import { checkService } from "./checks";
+import { schedules } from "./schedule-schema";
 import {
   editorial,
   preferences,
@@ -495,7 +499,7 @@ export function setupService(
   actor: CurrentUser,
   scope: ProviderScope,
 ) {
-  const { scoped } = tenant(database, actor);
+  const { scoped, audit } = tenant(database, actor);
   const { workspaceId, projectId } = scope;
   function access<T>(
     mode: "read" | "write",
@@ -833,12 +837,21 @@ export function setupService(
     live: Live,
     vault: string | undefined,
     automation?: LaunchAutomation,
+    monitoring?: ScheduleInput,
   ) {
     return access("write", async (tx, site, setup) => {
+      if (monitoring && (!automation?.recurring || !monitoring.startNow))
+        throw new WorkspaceError(409, "APPROVAL_CHANGED");
+      const monitoringDigest =
+        monitoring &&
+        createHash("sha256")
+          .update(JSON.stringify(scheduleInput.parse(monitoring)))
+          .digest("hex");
       const state = await setupSnapshot(tx, scope, site, live, actor.id);
       if (
         state.active &&
-        !isDeepStrictEqual(setup.launch?.automation, automation)
+        (!isDeepStrictEqual(setup.launch?.automation, automation) ||
+          setup.launch?.monitoringDigest !== monitoringDigest)
       )
         throw new WorkspaceError(409, "SETUP_CHANGED");
       const replay = state.active && setup.launch?.revision === revision;
@@ -852,12 +865,49 @@ export function setupService(
       const keys = await researchAuthorization(tx, scope, vault);
       if (!keys.data || !keys.models)
         throw new WorkspaceError(409, "RESEARCH_NOT_READY");
+      if (monitoring) {
+        const [existing] = await tx
+          .select({ status: schedules.status })
+          .from(schedules)
+          .where(
+            and(
+              matches(scope, schedules),
+              or(
+                eq(schedules.status, "active"),
+                eq(schedules.requestKey, monitoring.requestKey),
+              ),
+            ),
+          )
+          .limit(1);
+        if (existing)
+          throw new WorkspaceError(
+            409,
+            existing.status === "active"
+              ? "MONITORING_ACTIVE"
+              : "REQUEST_CONFLICT",
+          );
+        await enableScheduledAccess(
+          tx,
+          audit,
+          workspaceId,
+          projectId,
+          state.name,
+        );
+        await checkService(
+          database,
+          actor,
+          workspaceId,
+          projectId,
+          vault,
+        ).createScheduleIn(tx, monitoring);
+      }
       await save(tx, {
         ...setup,
         launch: {
           id: randomUUID(),
           revision,
           automation,
+          monitoringDigest,
           researchAuthorization: keys.authorization,
           status: "queued",
           stage: "website",

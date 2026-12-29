@@ -7,6 +7,7 @@ import {
   qualification,
   articleTypes,
   defaultAutomationModel,
+  type ScheduleInput,
   setupRepository,
   type RepositoryPreview,
   type LaunchAutomation,
@@ -14,6 +15,8 @@ import {
 import {
   authSchema,
   contentService,
+  libraryService,
+  checkService,
   dueResearchProjects,
   projectModels,
   googleService,
@@ -966,53 +969,264 @@ test("preview checkpoints preserve the active binding, isolate retries and expir
   expect(result.setup.repositoryReview).toBeUndefined();
 });
 
+async function readyActivation(repositoryId: number) {
+  const { scope, service } = await preview(repositoryId);
+  const { workspaceId, projectId, url } = scope;
+  const vault = randomBytes(32).toString("base64");
+  const live = { github: "ready", google: "ready", available: true } as const;
+  await projectCredential(api, owner, workspaceId, projectId, "openai", vault);
+  const account = await projectCredential(
+    api,
+    owner,
+    workspaceId,
+    projectId,
+    "dataforseo",
+    vault,
+  );
+  const search = googleService(api, owner, workspaceId, projectId, vault);
+  const grant = await search.connect(
+    {
+      subject: randomUUID(),
+      email: owner.email,
+      accessToken: randomUUID(),
+      refreshToken: randomUUID(),
+      expiresAt: new Date(Date.now() + 60000),
+      services: ["search"],
+      scopes: ["webmasters.readonly"],
+    },
+    ["search"],
+  );
+  const property = {
+    service: "search" as const,
+    name: "Studio",
+    siteUrl: url,
+    id: url,
+    timeZone: "America/Los_Angeles",
+    streamId: null,
+  };
+  const link = await search.link(grant, property);
+  return {
+    scope,
+    service,
+    account,
+    search,
+    grant,
+    property,
+    link,
+    vault,
+    live,
+  };
+}
+
+async function unifiedActivation(repositoryId: number) {
+  const { scope, service, vault, live, account } = await readyActivation(repositoryId);
+  const { workspaceId, projectId } = scope;
+  const { revision } = await service.state(live);
+  const library = libraryService(api, owner, workspaceId, projectId);
+  const preview = await library.visibilitySetup();
+  const set = await library.saveVisibilitySet({
+    revision: preview.revision,
+    company: preview.catalog.company,
+    brandNames: { aliases: [], exclusions: [] },
+    competitors: [],
+    questions: [
+      {
+        text: "How can I manage documents?",
+        product: "Documents",
+        buyer: "Teams",
+        topic: "Collaboration",
+        evidence: "",
+        market: "United States",
+        language: "en",
+        intent: "Evaluate options",
+        journey: "consideration",
+        targetUrl: "",
+        source: "manual",
+      },
+    ],
+    track: "monitoring",
+  });
+  expect((await service.state(live)).revision).toBe(revision);
+  const checks = checkService(api, owner, workspaceId, projectId, vault);
+  const policy: LaunchAutomation = {
+    recurring: true,
+    articlesPerWeek: 2,
+    publishing: "manual",
+    ranking: false,
+    review: true,
+    improvements: false,
+  };
+  async function plan(): Promise<ScheduleInput> {
+    const quote = await account.service.preview({
+      connectionId: account.id,
+      setId: set.id,
+      targetIds: ["google-overview", "google-mode"],
+      markets: ["United States"],
+      language: "en",
+      repeats: 1,
+      inputTokens: 4096,
+      outputTokens: 512,
+      retries: 0,
+      judgment: false,
+      rendering: false,
+      funding: "customer",
+    });
+    expect(quote.eligible).toBe(2);
+    return {
+      quoteId: quote.id,
+      setVersion: set.version,
+      requestKey: randomUUID(),
+      timing: {
+        time: "09:00",
+        timeZone: "America/New_York",
+        weekday: 3,
+        cadence: "weekly",
+      },
+      missed: "skip",
+      startNow: true,
+      discoverQuestions: true,
+      monthlyLimitMicros: quote.cost.total * 5,
+    };
+  }
+  const activate = (monitoring: ScheduleInput) =>
+    service.activate(revision, live, vault, policy, monitoring);
+  return {
+    ...scope,
+    plan,
+    activate,
+    service,
+    checks,
+    revision,
+    live,
+    vault,
+    policy,
+    account,
+  };
+}
+
+test("combined activation queues one approved check and one launch under simultaneous submissions", async () => {
+  const {
+    workspaceId,
+    projectId,
+    plan,
+    activate,
+    service,
+    checks,
+    revision,
+    live,
+    vault,
+    policy,
+    account,
+  } = await unifiedActivation(454);
+  const monitoring = await plan();
+  const { monthlyLimitMicros } = monitoring;
+  await expect(
+    service.activate(revision, live, vault, undefined, monitoring),
+  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+  await expect(
+    activate({ ...monitoring, startNow: undefined }),
+  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+  await expect(
+    activate({ ...monitoring, monthlyLimitMicros: 1 }),
+  ).rejects.toMatchObject({ code: "APPROVAL_CHANGED" });
+  expect((await service.state(live)).active).toBeFalse();
+  expect(
+    (await accounts.getProject(workspaceId, projectId)).scheduled,
+  ).toBeFalse();
+  expect(await checks.schedules()).toHaveLength(0);
+  expect((await account.service.get()).holds).toHaveLength(0);
+  const result = await Promise.all([
+    activate(monitoring),
+    activate(monitoring),
+  ]);
+  expect(result.sort()).toEqual([false, true]);
+  expect((await service.state(live)).active).toBeTrue();
+  expect(
+    (await accounts.getProject(workspaceId, projectId)).scheduled,
+  ).toBeTrue();
+  const schedules = await checks.schedules();
+  expect(schedules).toHaveLength(1);
+  expect(schedules[0]).toMatchObject({
+    status: "active",
+    timing: { ...monitoring.timing, startNow: true, discoverQuestions: true },
+    quoteId: monitoring.quoteId,
+    monthlyLimitMicros,
+    occurrences: [{ status: "started", progress: { planned: 2, pending: 2 } }],
+  });
+  expect((await service.current()).setup.launch?.automation).toEqual(policy);
+  expect((await account.service.get()).holds).toHaveLength(1);
+  expect(
+    await admin`select id from audit_events where project_id=${projectId} and action='schedule.enabled'`,
+  ).toHaveLength(1);
+  await expect(
+    activate({ ...monitoring, monthlyLimitMicros: monthlyLimitMicros + 1 }),
+  ).rejects.toMatchObject({ code: "SETUP_CHANGED" });
+  await checks.updateSchedule(schedules[0]!.id, { action: "pause" });
+  await accounts.updateProject(workspaceId, projectId, { scheduled: false });
+  expect(await activate(monitoring)).toBeFalse();
+  expect(
+    (await accounts.getProject(workspaceId, projectId)).scheduled,
+  ).toBeFalse();
+  expect((await checks.schedules())[0]?.status).toBe("paused");
+});
+
+test("expired monitoring approvals and existing schedules cannot create a partial or duplicate launch", async () => {
+  const {
+    workspaceId,
+    projectId,
+    plan,
+    activate,
+    service,
+    checks,
+    live,
+    account,
+  } = await unifiedActivation(455);
+  const expired = await plan();
+  await admin`update spend_quotes set expires_at=now()-interval '1 minute' where id=${expired.quoteId} and project_id=${projectId}`;
+  await expect(activate(expired)).rejects.toMatchObject({
+    code: "QUOTE_EXPIRED",
+  });
+  expect(
+    (await accounts.getProject(workspaceId, projectId)).scheduled,
+  ).toBeFalse();
+  expect((await service.state(live)).active).toBeFalse();
+  await accounts.updateProject(workspaceId, projectId, { scheduled: true });
+  const active = await plan();
+  const schedule = await checks.createSchedule(active);
+  const next = await plan();
+  await expect(activate(next)).rejects.toMatchObject({
+    code: "MONITORING_ACTIVE",
+  });
+  expect((await service.state(live)).active).toBeFalse();
+  await checks.updateSchedule(schedule.id, { action: "cancel" });
+  await expect(activate(active)).rejects.toMatchObject({
+    code: "REQUEST_CONFLICT",
+  });
+  expect(await activate(next)).toBeTrue();
+  expect((await checks.schedules()).map((s) => s.status)).toEqual([
+    "active",
+    "canceled",
+  ]);
+  expect((await account.service.get()).holds).toHaveLength(2);
+});
+
 for (const publishing of [undefined, "request", "merge", "manual"] as const)
   test(`Activation starts once and respects the publishing choice (${publishing ?? "research only"})`, async () => {
     const recurring = publishing !== undefined;
-    const { scope, service } = await preview(
+    const {
+      scope,
+      service,
+      account,
+      search,
+      grant,
+      property,
+      link,
+      vault,
+      live,
+    } = await readyActivation(
       publishing ? { request: 451, merge: 452, manual: 453 }[publishing] : 450,
     );
     const { workspaceId, projectId, url } = scope;
-    const vault = randomBytes(32).toString("base64");
-    const live = { github: "ready", google: "ready", available: true } as const;
-    await projectCredential(
-      api,
-      owner,
-      workspaceId,
-      projectId,
-      "openai",
-      vault,
-    );
-    const account = await projectCredential(
-      api,
-      owner,
-      workspaceId,
-      projectId,
-      "dataforseo",
-      vault,
-    );
-    const search = googleService(api, owner, workspaceId, projectId, vault);
-    const grant = await search.connect(
-      {
-        subject: randomUUID(),
-        email: owner.email,
-        accessToken: randomUUID(),
-        refreshToken: randomUUID(),
-        expiresAt: new Date(Date.now() + 60000),
-        services: ["search"],
-        scopes: ["webmasters.readonly"],
-      },
-      ["search"],
-    );
-    const property = {
-      service: "search" as const,
-      name: "Studio",
-      siteUrl: url,
-      id: url,
-      timeZone: "America/Los_Angeles",
-      streamId: null,
-    };
-    const link = await search.link(grant, property);
     if (publishing === "manual") {
       const before = await service.state(live);
       await account.service.credentials.revoke(account.id, {
