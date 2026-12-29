@@ -64,11 +64,12 @@ export function contextWorkflows(
             drive: lease.connection.drive,
             pages: contextPages(database, lease.job, key),
             cursor: lease.cursor,
+            previous: lease.previous,
             descendants: lease.descendants,
           },
         );
-        await finishContext(database, lease, result, key);
-        if (result.status === "ok")
+        await finishContext(database, lease, result);
+        if (result.status === "ok" || result.status === "unchanged")
           return { ...lease.job, generation: lease.job.generation + 1 };
       });
       if (!committed) return;

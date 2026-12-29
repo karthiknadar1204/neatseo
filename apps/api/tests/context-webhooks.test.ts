@@ -18,12 +18,11 @@ const { config, sql } = localDatabase();
 const db = openDatabase(config);
 const key = () => randomBytes(32).toString("base64");
 const vault = key();
-const signing = key();
 const verification = key();
 const app = contextWebhooks(
   db,
   {
-    CONTEXT_SLACK_SIGNING_SECRET: signing,
+    CONTEXT_SLACK_SIGNING_SECRET: key(),
     CONTEXT_NOTION_VERIFICATION_TOKEN: verification,
   },
   undefined,
@@ -44,21 +43,6 @@ afterAll(async () => {
   await Promise.all([db.close(), sql.close()]);
 });
 
-function slackRequest(payload: unknown, age: number) {
-  const time = Math.floor(Date.now() / 1000) - age;
-  const body = JSON.stringify(payload, null, 2);
-  const signature = createHmac("sha256", signing)
-    .update("v0:" + time + ":" + body)
-    .digest("hex");
-  return {
-    method: "POST",
-    headers: {
-      "X-Slack-Signature": "v0=" + signature,
-      "X-Slack-Request-Timestamp": String(time),
-    },
-    body,
-  };
-}
 function notionRequest(payload: unknown) {
   const body = JSON.stringify(payload, null, 2);
   const signature = createHmac("sha256", verification)
@@ -97,19 +81,15 @@ function snapshot(externalId: string, url: string): Snapshot {
   };
 }
 
-test("Signing uses the exact request bytes and rejects stale Slack challenges, altered events and unconfigured providers", async () => {
-  const challenge = { type: "url_verification", challenge: randomUUID() };
-  const valid = slackRequest(challenge, 0);
-  expect(await (await app.request("/slack", valid)).text()).toBe(
-    challenge.challenge,
-  );
-  for (const invalid of [
-    slackRequest(challenge, 360),
-    slackRequest(challenge, -360),
-    { ...valid, body: JSON.stringify(challenge) },
-  ]) {
-    expect((await app.request("/slack", invalid)).status).toBe(401);
-  }
+test("A legacy Slack webhook is unavailable even with its old signing secret configured", async () => {
+  const request = await app.request("/slack", {
+    method: "POST",
+    body: JSON.stringify({ type: "url_verification", challenge: randomUUID() }),
+  });
+  expect(request.status).toBe(404);
+});
+
+test("Notion signing checks the exact request bytes and limits unconfigured access to verification", async () => {
   const signed = notionRequest({
     type: "page.content_updated",
     id: randomUUID(),
@@ -124,7 +104,6 @@ test("Signing uses the exact request bytes and rejects stale Slack challenges, a
       .status,
   ).toBe(401);
   const empty = contextWebhooks(db, {}, undefined);
-  expect((await empty.request("/slack", valid)).status).toBe(404);
   expect((await empty.request("/notion", signed)).status).toBe(404);
   const verify = await empty.request("/notion", {
     method: "POST",
@@ -138,84 +117,6 @@ test("Signing uses the exact request bytes and rejects stale Slack challenges, a
   );
   expect(signedSetup.status).toBe(200);
   expect(await signedSetup.text()).toBe("");
-});
-
-test("Slack edits and reply deletions activate the selected channel and thread once while unrelated messages stay out", async () => {
-  const context = await project();
-  const team = "T" + randomBytes(5).toString("hex").toUpperCase();
-  const channel = "C" + randomBytes(5).toString("hex").toUpperCase();
-  const original = "1701234567.123456";
-  const reply = "1701234568.123456";
-  const other = "1701234569.123456";
-  const url = "https://studio.slack.com/archives/" + channel;
-  const scope = team + ":" + channel;
-  const thread = (ts: string) =>
-    snapshot(scope + ":" + ts, url + "/p" + ts.replace(".", ""));
-  await context.connect(
-    "slack",
-    { userId: owner.id, accountId: randomUUID() },
-    [snapshot(scope, url), thread(original), thread(other)],
-  );
-  const sources = (await context.get()).sources.filter(
-    (s) => s.provider === "slack",
-  );
-  expect(sources).toHaveLength(3);
-  const selected = sources.find((s) => s.title === scope + ":" + original);
-  const unrelated = sources.find((s) => s.title === scope + ":" + other);
-  const whole = sources.find((s) => s.title === scope);
-  if (!selected || !unrelated || !whole)
-    throw new Error("Missing Slack selection");
-  const event = {
-    type: "message",
-    channel,
-    channel_type: "channel",
-    ts: other,
-    subtype: "message_changed",
-    message: { thread_ts: original, ts: reply, text: "Unverified €99 price" },
-  };
-  const envelope = {
-    type: "event_callback",
-    team_id: team,
-    event_id: randomUUID(),
-    event,
-  };
-  for (const ignored of [
-    { ...event, channel_type: "im" },
-    { ...event, channel: "D123" },
-    { ...event, type: "reaction_added" },
-  ]) {
-    const request = slackRequest({ ...envelope, event: ignored }, 0);
-    expect((await app.request("/slack", request)).status).toBe(200);
-  }
-  expect(await dueContext(db, whole.id)).toEqual([]);
-  const signed = slackRequest(envelope, 0);
-  expect((await app.request("/slack", signed)).status).toBe(200);
-  const jobs = await dueContext(db, selected.id);
-  expect(jobs).toHaveLength(1);
-  expect(await dueContext(db, whole.id)).toHaveLength(1);
-  expect(await dueContext(db, unrelated.id)).toEqual([]);
-  expect((await app.request("/slack", signed)).status).toBe(200);
-  expect(await dueContext(db, selected.id)).toEqual(jobs);
-  expect(JSON.stringify(await context.get())).not.toContain("Unverified");
-  await context.control(whole.id, "pause");
-  const deleted = slackRequest(
-    {
-      ...envelope,
-      event_id: randomUUID(),
-      event: {
-        type: "message",
-        subtype: "message_deleted",
-        channel,
-        deleted_ts: reply,
-        previous_message: event.message,
-      },
-    },
-    0,
-  );
-  expect((await app.request("/slack", deleted)).status).toBe(200);
-  expect(await dueContext(db, selected.id)).not.toEqual(jobs);
-  expect(await dueContext(db, whole.id)).toEqual([]);
-  expect(await dueContext(db, unrelated.id)).toEqual([]);
 });
 
 test("A Notion block comment and an older move delivery trigger a fresh read, invalidate stale work and deduplicate retries", async () => {
@@ -261,8 +162,9 @@ test("A Notion block comment and an older move delivery trigger a fresh read, in
     ...before,
     passages: [{ location: "summary", text: "Current details." }],
   };
-  await finishContext(db, newer, current, vault);
-  await finishContext(db, lease, before, vault);
+  expect(newer.previous).toBeUndefined();
+  await finishContext(db, newer, current);
+  await finishContext(db, lease, before);
   expect((await app.request("/notion", moved)).status).toBe(200);
   expect(await dueContext(db, source.id)).toEqual([]);
   const data = await context.get();

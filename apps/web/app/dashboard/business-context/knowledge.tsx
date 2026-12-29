@@ -129,7 +129,6 @@ const stageNames = {
 function sourceDetail(item: ContextEvidence) {
   if (item.structure) return item.structure.replaceAll("_", " ");
   if (item.provider === "notion") return "Comment";
-  if (item.provider === "slack") return "Message";
   return item.location;
 }
 
@@ -330,7 +329,7 @@ export function Knowledge(props: KnowledgeProps) {
         <InputGroupInput
           type="search"
           maxLength={256}
-          placeholder="Search entries and evidence by keyword or meaning"
+          placeholder="Search by keyword or meaning"
           aria-label="Search knowledge"
           value={params.get("q") ?? ""}
           onChange={(e) => navigate({ q: e.target.value }, "replace")}
@@ -469,7 +468,7 @@ export function Evidence({ items }: { items: ContextEvidence[] }) {
           )}
           <p className="text-xs leading-relaxed text-muted-foreground">
             {[
-              e.provider !== "slack" && e.provider !== "notion" && e.author,
+              e.provider !== "notion" && e.author,
               e.modifiedAt && "Updated " + stamp(e.modifiedAt),
               "Imported " + stamp(e.importedAt),
             ]
@@ -649,8 +648,8 @@ export function EvidenceDrawer({
               )}
               {f.evidence.some((item) => item.stage) && (
                 <p className="text-muted-foreground">
-                  Slack labels describe the message. Check the full thread for
-                  limits on availability before approving a claim.
+                  Check the original source for limits on availability before
+                  approving this claim.
                 </p>
               )}
               {f.kind === "example" && (

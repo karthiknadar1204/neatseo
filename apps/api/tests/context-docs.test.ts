@@ -1,7 +1,10 @@
 import { expect, test } from "bun:test";
 import {
+  documentCheckpoint,
+  documentSync,
   driveCheckpointFailure,
   driveChangePage,
+  driveSync,
   googleDocument,
   selectedDriveFile,
 } from "../src/context-docs";
@@ -191,6 +194,150 @@ test("An unavailable Drive checkpoint can restart once without marking the selec
       );
     }
   }
+});
+
+test("A Docs-only checkpoint binds the accepted document revision, title and Google account without retaining the source fields", () => {
+  const account = crypto.randomUUID();
+  const at = Date.now();
+  const version = { ...document, revisionId: crypto.randomUUID() };
+  const cursor = documentCheckpoint(account, version, at);
+  if (!cursor) throw new Error("Missing document checkpoint");
+  const fields = {
+    documentId: version.documentId,
+    revisionId: version.revisionId,
+    title: version.title,
+  };
+  expect(documentCheckpoint(account, fields, at)).toBe(cursor);
+  for (const value of [account, exampleId, version.title, version.revisionId])
+    expect(cursor).not.toContain(value);
+  expect(documentCheckpoint(account, document, at)).toBeNull();
+  expect(documentCheckpoint(other, fields, at)).not.toBe(cursor);
+  for (const change of [
+    { documentId: other },
+    { title: "Renamed document" },
+    { revisionId: crypto.randomUUID() },
+  ])
+    expect(documentCheckpoint(account, { ...fields, ...change }, at)).not.toBe(
+      cursor,
+    );
+});
+
+test("Only a current revision with its original account and baseline can skip a Docs-only download", () => {
+  const account = crypto.randomUUID();
+  const at = Date.now();
+  const cursor = documentCheckpoint(
+    account,
+    { ...document, revisionId: other },
+    at,
+  );
+  if (!cursor) throw new Error("Missing document checkpoint");
+  const previous = {
+    accountId: account,
+    externalId: exampleId,
+    modifiedAt: null,
+    passages: [],
+  };
+  const options = { previous, cursor };
+  const day = 24 * 60 * 60 * 1000;
+  expect(documentSync(account, exampleId, options, at + day - 1)).toEqual({
+    kind: "revision",
+    cursor,
+    at,
+  });
+  for (const time of [at - 1, at + day, at + day * 2])
+    expect(documentSync(account, exampleId, options, time).kind).toBe("full");
+  expect(documentSync(other, exampleId, options, at).kind).toBe("denied");
+  expect(documentSync(account, other, options, at).kind).toBe("denied");
+  for (const forceRead of [
+    { cursor },
+    { previous },
+    { previous, cursor: "invalid" },
+    { previous, cursor: "doc:invalid:revision" },
+    { previous, cursor, drive: true },
+  ])
+    expect(documentSync(account, exampleId, forceRead, at).kind).toBe("full");
+});
+
+test("Drive only resumes an existing checkpoint for a selected document with a matching account, metadata and grant", () => {
+  const account = crypto.randomUUID();
+  const modifiedAt = new Date().toISOString();
+  const previous = {
+    accountId: account,
+    externalId: exampleId,
+    modifiedAt,
+    passages: [],
+  };
+  const cursor = crypto.randomUUID();
+  const options = { previous, cursor, drive: true };
+  const now = Date.now();
+  expect(documentSync(account, exampleId, options, now)).toEqual({
+    kind: "drive",
+    cursor,
+    modifiedAt,
+  });
+  expect(documentSync(other, exampleId, options, now).kind).toBe("denied");
+  expect(documentSync(account, other, options, now).kind).toBe("denied");
+  for (const forceRead of [
+    { drive: true, cursor },
+    { drive: true, previous },
+    { previous, cursor },
+    { ...options, previous: { ...previous, modifiedAt: null } },
+  ])
+    expect(documentSync(account, exampleId, forceRead, now).kind).toBe("full");
+});
+
+test("Drive needs both a clean change feed and unchanged file metadata before reusing any passages", () => {
+  const now = Date.now();
+  const modifiedTime = new Date(now).toISOString();
+  const file = {
+    id: exampleId,
+    trashed: false,
+    mimeType: "application/vnd.google-apps.document",
+    modifiedTime,
+  };
+  const final = driveChangePage(
+    { changes: [{ fileId: other }], newStartPageToken: "next" },
+    exampleId,
+  );
+  expect(driveSync(file, exampleId, final.changed, modifiedTime)).toEqual({
+    status: "unchanged",
+    modifiedAt: modifiedTime,
+  });
+  expect(
+    driveSync(
+      { ...file, modifiedTime: modifiedTime.replace("Z", "+00:00") },
+      exampleId,
+      false,
+      modifiedTime,
+    ),
+  ).toEqual({ status: "unchanged", modifiedAt: modifiedTime });
+  expect(driveSync(file, exampleId, final.changed, null).status).toBe("ok");
+  const edit = driveChangePage(
+    { changes: [{ fileId: exampleId }], nextPageToken: "more" },
+    exampleId,
+  );
+  expect(driveSync(file, exampleId, edit.changed, modifiedTime).status).toBe(
+    "ok",
+  );
+  expect(
+    driveSync(file, exampleId, false, new Date(now - 1).toISOString()).status,
+  ).toBe("ok");
+  expect(
+    driveSync(file, exampleId, true, new Date(now + 1).toISOString()).status,
+  ).toBe("retry");
+  expect(driveSync(file, other, false, modifiedTime).status).toBe("denied");
+  expect(
+    driveSync({ ...file, trashed: true }, exampleId, false, modifiedTime)
+      .status,
+  ).toBe("missing");
+  expect(() =>
+    driveSync(
+      { ...file, modifiedTime: undefined },
+      exampleId,
+      false,
+      modifiedTime,
+    ),
+  ).toThrow();
 });
 
 test("Unknown inline text and suggested cells leave a nested tab incomplete", () => {

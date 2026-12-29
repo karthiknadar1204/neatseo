@@ -13,6 +13,7 @@ import {
   dueContext,
   claimContext,
   finishContext,
+  resumeContext,
   signalContext,
 } from "../src/business-context";
 import { connect } from "../src/connection";
@@ -61,7 +62,6 @@ function snapshot(provider: ContextProvider, text: string): Snapshot {
   const root = {
     "google-docs": "https://docs.google.com/document/d/",
     notion: "https://www.notion.so/",
-    slack: "https://studio.slack.com/archives/C12345678/p",
   };
   return {
     status: "ok",
@@ -71,7 +71,7 @@ function snapshot(provider: ContextProvider, text: string): Snapshot {
     url: root[provider] + externalId,
     title: "Pricing",
     author: owner.name,
-    modifiedAt: provider === "slack" ? null : new Date().toISOString(),
+    modifiedAt: new Date().toISOString(),
     cursor: null,
     passages: [{ location: "First paragraph", text }],
   };
@@ -86,7 +86,7 @@ async function start(sourceId: string) {
 
 test("Each connected source schedules its next check one hour after import and each successful sync", async () => {
   const service = await project();
-  for (const provider of ["slack", "notion", "google-docs"] as const) {
+  for (const provider of ["notion", "google-docs"] as const) {
     const item = snapshot(provider, "The studio offers training.");
     await service.connect(provider, connection(), [item]);
     const checkSchedule = async () => {
@@ -188,10 +188,12 @@ test("A changed price replaces one proof and preserves the other origin, decisio
 test("A partial source preserves the last successful copy. Pause, access loss and disconnect reject stale deliveries", async () => {
   const service = await project();
   const text = "Account migrations include a private workshop.";
-  const source = snapshot("slack", text);
-  await service.connect("slack", connection(), [source]);
+  const source = snapshot("notion", text);
+  await service.connect("notion", connection(), [source]);
   const get = async () =>
-    required((await service.get()).sources.find((s) => s.provider === "slack"));
+    required(
+      (await service.get()).sources.find((s) => s.provider === "notion"),
+    );
   const { id, succeededAt } = await get();
   const suggestion = required(
     (await service.get()).facts.find((f) => f.text === text),
@@ -219,8 +221,13 @@ test("A partial source preserves the last successful copy. Pause, access loss an
   expect(await dueContext(api, id)).toEqual([]);
   await service.control(id, "resume");
   const attempt = await start(id);
+  expect(attempt.previous).toBeUndefined();
   await finishContext(api, attempt, { status: "retry", retryAfter: 90 });
-  expect(await get()).toMatchObject({ status: "retry", succeededAt });
+  expect(await get()).toMatchObject({
+    status: "retry",
+    title: "Waiting to retry sync",
+    succeededAt,
+  });
   expect(await dueContext(api, id)).toEqual([]);
   expect(JSON.stringify(await service.get())).not.toContain(text);
   await expect(service.review(suggestion.id, "approve")).rejects.toMatchObject({
@@ -242,76 +249,186 @@ test("A partial source preserves the last successful copy. Pause, access loss an
   expect(await dueContext(api, id)).toEqual([]);
 });
 
-test("Slack retries resume encrypted pages after the provider delay and clear them upon completion", async () => {
+test("Drive advances an unchanged cursor without a new version and manual checks cannot postpone reconciliation", async () => {
   const service = await project();
-  const initial = snapshot("slack", "A proposal is under review.");
-  await service.connect("slack", connection(), [initial]);
-  const { id } = required(
-    (await service.get()).sources.find((s) => s.provider === "slack"),
+  const item = {
+    ...snapshot("google-docs", "The release is in beta."),
+    cursor: randomUUID(),
+  };
+  await service.connect("google-docs", { ...connection(), drive: true }, [
+    item,
+  ]);
+  const source = required(
+    (await service.get()).sources.find((s) => s.provider === "google-docs"),
   );
+  const { id } = source;
+  expect(source.lastRead).toBe("full");
+  const full = new Date(Date.now() - 23.5 * 3600000).toISOString();
+  await admin`update context_sources set sync=jsonb_set(sync,'{reconciledAt}',to_jsonb(${full}::text)) where id=${id}`;
   await service.control(id, "sync");
-  const first = await start(id);
-  const text = "The launch is limited to beta customers.";
-  const cursor = JSON.stringify({
-    selection: [initial.accountId, initial.externalId].join(":"),
-    started: Date.now(),
-    pages: [
-      {
-        root: null,
-        messages: [{ ts: "1700000000.000001", text }],
-        cursor: randomUUID(),
-      },
-    ],
+  const lease = await start(id);
+  expect(lease.previous).toMatchObject({
+    modifiedAt: item.modifiedAt,
+    passages: [],
   });
-  const retryAfter = 180;
-  await finishContext(
-    api,
-    first,
-    {
-      ...initial,
-      status: "partial",
-      passages: [],
-      cursor,
-      retryAfter,
-    },
-    vault,
-  );
-  const [pending] =
-    await admin`select cursor, next_at - attempted_at >= make_interval(secs => ${retryAfter}) as delayed from context_sources where id=${id}`;
-  expect(pending.delayed).toBe(true);
-  expect(pending.cursor).not.toContain(text);
-  expect(JSON.stringify(await service.get())).not.toContain(text);
-  expect(await dueContext(api, id)).toEqual([]);
-  await service.control(id, "sync");
-  await service.control(id, "pause");
-  await service.control(id, "resume");
-  expect(await dueContext(api, id)).toEqual([]);
-  await admin`update context_sources set next_at=now() where id=${id}`;
-  const resumed = await start(id);
-  expect(resumed.cursor).toBe(cursor);
-  await finishContext(
-    api,
-    resumed,
-    {
-      ...initial,
-      passages: [
-        ...initial.passages,
-        { location: "Reply", text, stage: "beta" },
-      ],
-    },
-    vault,
-  );
-  await finishContext(api, first, { status: "missing" }, vault);
-  const [finished] =
-    await admin`select cursor, status, failures from context_sources where id=${id}`;
-  expect(finished).toMatchObject({
-    cursor: null,
+  expect(await resumeContext(api, lease.job, vault)).toEqual(lease);
+  const confirmation = {
+    status: "unchanged" as const,
+    accountId: item.accountId,
+    externalId: item.externalId,
+    modifiedAt: item.modifiedAt,
+    cursor: randomUUID(),
+    requests: 3,
+  };
+  await finishContext(api, lease, confirmation);
+  await finishContext(api, lease, { status: "missing" });
+  expect((await service.get()).sources.find((s) => s.id === id)).toMatchObject({
     status: "current",
-    failures: 0,
+    count: 1,
+    requests: 3,
+    lastRead: "unchanged",
+    reconciledAt: full,
+    nextAt: new Date(Date.parse(full) + 86400000).toISOString(),
+  });
+  const [versions] =
+    await admin`select count(*)::int as count from context_documents where source_id=${id}`;
+  expect(versions.count).toBe(1);
+  await admin`update context_sources set next_at=now(),sync=jsonb_set(sync,'{reconciledAt}',to_jsonb(now()-interval '25 hours')) where id=${id}`;
+  const due = await start(id);
+  expect(due.cursor).toBe(confirmation.cursor);
+  expect(due.previous).toBeUndefined();
+  await finishContext(api, due, { ...confirmation, cursor: randomUUID() });
+  expect((await service.get()).sources.find((s) => s.id === id)?.status).toBe(
+    "retry",
+  );
+  await service.control(id, "sync");
+  const recovery = await start(id);
+  expect(recovery.cursor).toBe(confirmation.cursor);
+  expect(recovery.previous).toBeUndefined();
+  await finishContext(api, recovery, { ...item, passages: [] });
+  const fresh = await service.get();
+  expect(fresh.sources.find((s) => s.id === id)).toMatchObject({
+    lastRead: "full",
+    count: 0,
+    status: "current",
   });
   expect(
-    (await service.get()).facts.filter((f) => f.text === text),
-  ).toMatchObject([{ status: "suggested" }]);
+    fresh.facts.some(
+      (f) => f.text === item.passages[0]?.text && f.status !== "withdrawn",
+    ),
+  ).toBe(false);
+});
+
+test("Notion retains unchanged blocks during comment updates and discards the baseline after pause, notification or expiry", async () => {
+  const service = await project();
+  const page = snapshot("notion", "Subscriptions can be paused.");
+  const notion = {
+    descendants: false,
+    pages: {
+      [page.externalId]: { version: randomUUID(), blocks: [randomUUID()] },
+    },
+  };
+  const item = { ...page, notion };
+  await service.connect("notion", connection(), [item]);
+  const { id, reconciledAt } = required(
+    (await service.get()).sources.find((s) => s.provider === "notion"),
+  );
+  await service.control(id, "sync");
+  const lease = await start(id);
+  expect(lease.previous).toMatchObject({ notion, passages: page.passages });
+  const reply = {
+    kind: "feedback" as const,
+    location: "Discussion",
+    text: "Please clarify the timeline.",
+  };
+  await finishContext(api, lease, {
+    ...item,
+    incremental: true,
+    passages: [...page.passages, reply],
+  });
+  expect((await service.get()).sources.find((s) => s.id === id)).toMatchObject({
+    lastRead: "incremental",
+    reconciledAt,
+    count: 2,
+  });
+  await service.control(id, "pause");
+  await service.control(id, "resume");
+  const resumed = await start(id);
+  expect(resumed.previous).toBeUndefined();
+  await finishContext(api, resumed, item);
+  await signalContext(api, "notion", randomUUID(), [item.externalId]);
+  const signalled = await start(id);
+  expect(signalled.previous).toBeUndefined();
+  await finishContext(api, signalled, item);
+  await admin`update context_sources set next_at=now(),sync=jsonb_set(sync,'{reconciledAt}',to_jsonb(now()-interval '25 hours')) where id=${id}`;
+  const due = await start(id);
+  expect(due.previous).toBeUndefined();
+  await finishContext(api, due, item);
+  const updated = required(
+    (await service.get()).sources.find((s) => s.id === id),
+  );
+  expect(updated).toMatchObject({ count: 1, lastRead: "full" });
+  expect(updated.reconciledAt).toBe(updated.succeededAt!);
+  expect(updated.reconciledAt).not.toBe(reconciledAt);
+});
+
+test("A Docs-only reconnection replaces the Drive baseline and rejects a changed account", async () => {
+  const service = await project();
+  const item = {
+    ...snapshot("google-docs", "Private launch notes."),
+    cursor: randomUUID(),
+  };
+  await service.connect("google-docs", { ...connection(), drive: true }, [
+    item,
+  ]);
+  const current = (await service.get()).sources.find(
+    (s) => s.provider === "google-docs",
+  )!;
+  const docs = { ...item, modifiedAt: null, cursor: randomUUID() };
+  await service.connect("google-docs", connection(), [docs]);
+  await service.control(current.id, "sync");
+  const lease = await start(current.id);
+  expect(lease.previous?.modifiedAt).toBeNull();
+  expect(lease.cursor).toBe(docs.cursor);
+  await finishContext(api, lease, {
+    status: "unchanged",
+    accountId: randomUUID(),
+    externalId: docs.externalId,
+    modifiedAt: null,
+    cursor: docs.cursor,
+  });
+  const lost = await service.get();
+  expect(lost.sources.find((s) => s.id === current.id)).toMatchObject({
+    status: "reconnect",
+    count: 0,
+    nextAt: null,
+  });
+  expect(JSON.stringify(lost)).not.toContain(item.passages[0]!.text);
+});
+
+test("Archived Slack records cannot be scheduled, reconnected or used as evidence", async () => {
+  const service = await project();
+  const text = "An archived proposal.";
+  const item = snapshot("notion", text);
+  await service.connect("notion", connection(), [item]);
+  const before = await service.get();
+  const source = required(before.sources.find((s) => s.url === item.url));
+  const fact = required(before.facts.find((f) => f.text === text));
+  await service.review(fact.id, "approve");
+  await admin`update context_sources set provider='slack',status='paused',next_at=null,sync=sync || '{"withhold":true}'::jsonb where id=${source.id}`;
+  expect(await dueContext(api, source.id)).toBeEmpty();
+  await expect(service.control(source.id, "resume")).rejects.toBeDefined();
+  await expect(
+    Promise.resolve(
+      admin`update context_sources set status='current',next_at=now() where id=${source.id}`,
+    ),
+  ).rejects.toMatchObject({ errno: "23514" });
+  const view = await service.get();
+  expect(view.sources.some((s) => s.id === source.id)).toBe(false);
+  expect(JSON.stringify(view)).not.toContain(text);
+  const [archived] =
+    await admin`select count(*)::int as count from context_documents where source_id=${source.id}`;
+  expect(archived.count).toBe(1);
 });
 
 test("A later unchanged read prevents an older edit from replacing a document", async () => {

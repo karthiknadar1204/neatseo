@@ -156,7 +156,11 @@ export function contextRoutes(
         const attempt: Attempt = JSON.parse(
           Buffer.from(signed, "base64url").toString(),
         );
-        if (attempt.expires > Date.now()) c.set("attempt", attempt);
+        if (
+          attempt.expires > Date.now() &&
+          contextProvider.safeParse(attempt.provider).success
+        )
+          c.set("attempt", attempt);
       }
     }
     return next();
@@ -290,6 +294,7 @@ export function contextRoutes(
     const results = await read(attempt, urls, descendants);
     const items = results.map(
       ({ url, result }): ContextPreview["items"][number] => {
+        if (result.status === "unchanged") return { url, status: "retry" };
         if (result.status !== "ok")
           return {
             url,

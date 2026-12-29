@@ -93,7 +93,6 @@ type Snapshot = Extract<ContextRead, { passages: unknown }>;
 function snapshot(provider: ContextProvider, text: string): Snapshot {
   const id = randomUUID().replaceAll("-", "");
   const origins = {
-    slack: "https://studio.slack.com/archives/C123/p",
     notion: "https://www.notion.so/",
     "google-docs": "https://docs.google.com/document/d/",
   };
@@ -157,7 +156,7 @@ async function attach(
   );
   if (claim) {
     await service.processing(source.id, route);
-    await finishContext(db, await start(source.id), item, vault);
+    await finishContext(db, await start(source.id), item);
     const passage = item.passages[0]!;
     const key = contextPassageId(route, passage);
     const results = required(
@@ -254,7 +253,7 @@ test("Keyword and semantic retrieval respect project boundaries, public wording,
     "Confidential draft. Customers may cancel their annual membership.";
   const wording = "You can cancel your annual membership.";
   const phrase = "End a yearly subscription";
-  const { fact } = await attach(p, "slack", internal);
+  const { fact } = await attach(p, "notion", internal);
   const read = (text: string) =>
     tenant(db, owner).scoped(scope.workspaceId, scope.projectId, "read", (tx) =>
       selectContext(
@@ -349,7 +348,7 @@ test("Only exclusive current settings block copy, while supported formats and ne
   });
   const board = defaultView("Board");
   const calendar = defaultView("Calendar");
-  const { fact } = await attach(p, "slack", board.quote, board);
+  const { fact } = await attach(p, "notion", board.quote, board);
   await p.service.review(fact.id, "approve", {
     route: p.route,
     publicText: board.quote,
@@ -359,7 +358,7 @@ test("Only exclusive current settings block copy, while supported formats and ne
   expect(change.status).toBe("disputed");
   expect(await p.visible(new Date(), p.route)).toBeEmpty();
   for (const [provider, value] of [
-    ["slack", "PDF"],
+    ["notion", "PDF"],
     ["google-docs", "CSV"],
   ] as const) {
     const format: ContextClaim = {
@@ -448,7 +447,7 @@ test("Incomplete qualifiers request clarification and separate regions never cre
   const india = price("₹499", "India"),
     nepal = price("₹699", "Nepal"),
     unknown = price("₹799", null);
-  const { fact } = await attach(p, "slack", india.quote, india);
+  const { fact } = await attach(p, "notion", india.quote, india);
   await p.service.review(fact.id, "approve", {
     route: p.route,
     publicText: india.quote,
@@ -618,8 +617,8 @@ test("Private decisions, public paraphrases, read-only viewers and revocation st
   expect(await other.visible(new Date(), other.route)).toHaveLength(0);
   await service.control(source.id, "sync");
   const lease = await start(source.id);
-  await finishContext(db, lease, { status: "denied" }, vault);
-  await finishContext(db, lease, item, vault);
+  await finishContext(db, lease, { status: "denied" });
+  await finishContext(db, lease, item);
   expect(await visible(new Date(), route)).toHaveLength(0);
   expect(JSON.stringify(await service.get())).not.toContain("Northwind");
   await service.connect("google-docs", connection(), [item]);
@@ -638,7 +637,7 @@ test("Removing one of several equivalent sources drops its private quotation fro
   const paraphrase = { ...limit, quote: "In India, Pro costs ₹499 per month." };
   const { fact, source } = await attach(
     p,
-    "slack",
+    "notion",
     confidential.quote,
     confidential,
   );
@@ -671,7 +670,7 @@ test("Repeating consent after a lost response preserves the active import and re
   expect(await service.processing(source.id, route)).toBe(true);
   const lease = await start(source.id);
   expect(await service.processing(source.id, route)).toBe(false);
-  await finishContext(db, lease, item, vault);
+  await finishContext(db, lease, item);
   expect(await service.processing(source.id, route)).toBe(false);
   expect(await dueContext(db, source.id)).toHaveLength(0);
   expect(
@@ -724,7 +723,7 @@ test("An explicit dated successor stays separate from a current price and an unr
     const p = await project();
     const { service, route, visible } = p;
     const other = "Support is available every weekday.";
-    const policy = await attach(p, "slack", other);
+    const policy = await attach(p, "notion", other);
     await service.review(policy.fact.id, "approve", {
       route,
       publicText: other,
@@ -772,7 +771,7 @@ test("An extracted unit repeated in a property label leaves one decision and thr
     const p = await project();
     const text = "Pro includes 50 requests per month in India.";
     const claim = { ...price("50", "India"), units: "requests", quote: text };
-    const first = await attach(p, "slack", text, {
+    const first = await attach(p, "notion", text, {
       ...claim,
       property: order[0],
     });
@@ -799,7 +798,7 @@ test("An extracted unit repeated in a property label leaves one decision and thr
     expect(shown[0]?.evidence.map((e) => e.provider).sort()).toEqual([
       "google-docs",
       "notion",
-      "slack",
+      "notion",
     ]);
     expect(
       view.activity.some((e) => e.detail === text && e.status === "withdrawn"),
@@ -811,12 +810,10 @@ test("An extracted unit repeated in a property label leaves one decision and thr
     await p.service.control(second.source.id, "disconnect");
     expect((await published())[0]?.proofs).toHaveLength(1);
     await p.service.control(third.source.id, "sync");
-    await finishContext(
-      db,
-      await start(third.source.id),
-      { ...third.item, title: "Revised heading" },
-      vault,
-    );
+    await finishContext(db, await start(third.source.id), {
+      ...third.item,
+      title: "Revised heading",
+    });
     const renamed = await p.service.get();
     expect(renamed.facts.filter((f) => f.text === text)).toHaveLength(1);
     const last = byText(renamed, text);
@@ -837,7 +834,7 @@ test("Common figures and wording cannot merge different properties or differentl
     quote: text,
     property: "includes",
   };
-  await attach(p, "slack", text, claim);
+  await attach(p, "notion", text, claim);
   await attach(p, "google-docs", text, {
     ...claim,
     property: "additional_requests",

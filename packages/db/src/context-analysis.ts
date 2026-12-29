@@ -223,7 +223,6 @@ export async function analyzeContext(
   const start = await locked(database, job, async (tx, scope, s) => {
     const route = s.sync?.ai;
     if (!route || !allowed(s, route)) return null;
-    const authorization = await approve(tx, scope, route, vault);
     const { work, results, previous } = await material(tx, scope, s, route);
     const receipts = s.sync?.analysis?.receipts ?? [];
     const { batch, unknown, blocked } = contextBatch(
@@ -232,6 +231,8 @@ export async function analyzeContext(
       receipts,
       s.sync?.analysisRetry === true,
     );
+    const authorization =
+      batch.size && !unknown ? await approve(tx, scope, route, vault) : null;
     const partial = Object.values(results).some((claims) =>
       claims.some((c) => c.uncertain),
     );
@@ -253,7 +254,7 @@ export async function analyzeContext(
               ? "running"
               : "waiting",
     };
-    if (!authorization || !batch.size || unknown) {
+    if (!authorization) {
       await persist(tx, scope, s, analysis, true);
       return null;
     }

@@ -25,12 +25,6 @@ export function contextSourceScope(source: ContextSource) {
       return source.descendants
         ? "Page, child pages and database entries"
         : "Selected page only";
-    case "slack":
-      return source.url
-        ? /\/p\d+/.test(source.url)
-          ? "Thread and replies"
-          : "Public channel history"
-        : null;
     default:
       return null;
   }

@@ -89,7 +89,7 @@ async function project() {
   );
   const { primary } = await improvementData(api, admin, db, owner, scope);
   const docs = [];
-  for (const provider of ["slack", "notion"] as const) {
+  for (const provider of ["google-docs", "notion"] as const) {
     const sourceId = randomUUID();
     const documentId = randomUUID();
     await admin.db.insert(contextSources).values({

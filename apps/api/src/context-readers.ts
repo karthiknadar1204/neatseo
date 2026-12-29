@@ -1,15 +1,16 @@
 import { readDocs } from "./context-docs";
 import { readNotion } from "./context-notion";
-import { readSlack } from "./context-slack";
 export { notionFeedback, notionBlock, notionBatch } from "./context-notion";
-import type { ContextProvider, ContextRead } from "@repo/contracts";
+import type {
+  ContextProvider,
+  ContextRead,
+  ContextBaseline,
+} from "@repo/contracts";
 import { z } from "zod/mini";
 import type { contextPages } from "@repo/db";
 
 const notionId =
   /(?:^|-)([a-f0-9]{32}|[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12})$/i;
-const timestamp = /^\d{10}\.\d{6}$/;
-
 export function contextLocation(provider: ContextProvider, link: string) {
   if (link.length > 2048 || /[\s\\]/u.test(link)) return null;
   const url = URL.parse(link);
@@ -43,47 +44,6 @@ export function contextLocation(provider: ContextProvider, link: string) {
     const name = pathname.replace(/\/$/, "").split("/").at(-1);
     const id = name?.match(notionId)?.[1]?.replaceAll("-", "").toLowerCase();
     return id ? { provider, id, url: "https://www.notion.so/" + id } : null;
-  }
-  if (provider === "slack" && /^[a-z0-9-]+\.slack\.com$/.test(hostname)) {
-    const client =
-      hostname === "app.slack.com" &&
-      /^\/client\/(T[A-Z0-9]+)\/(C[A-Z0-9]+)\/?$/.exec(pathname);
-    if (client && client[1] && client[2] && !url.search && !url.hash)
-      return {
-        provider,
-        hostname,
-        team: client[1],
-        channel: client[2],
-        ts: null,
-        url: url.origin + pathname.replace(/\/$/, ""),
-      };
-    const group = /^\/archives\/(C[A-Z0-9]+)\/?$/.exec(pathname)?.[1];
-    if (group && !url.search && !url.hash && hostname !== "app.slack.com")
-      return {
-        provider,
-        hostname,
-        channel: group,
-        ts: null,
-        url: url.origin + "/archives/" + group,
-      };
-    const parts = /^\/archives\/(C[A-Z0-9]+)\/p(\d{10})(\d{6})\/?$/.exec(
-      pathname,
-    );
-    const channel = parts?.[1];
-    if (!channel || !parts) return null;
-    const ts = url.searchParams.get("thread_ts") ?? parts[2] + "." + parts[3];
-    if (
-      !timestamp.test(ts) ||
-      (url.searchParams.get("cid") ?? channel) !== channel
-    )
-      return null;
-    return {
-      provider,
-      hostname,
-      channel,
-      ts,
-      url: url.origin + "/archives/" + channel + "/p" + ts.replace(".", ""),
-    };
   }
   return null;
 }
@@ -121,8 +81,7 @@ export function contextReadFailure(
         seconds > 0 && { retryAfter: seconds }),
     };
   }
-  if (status === 404 || status === 410 || reason === "thread_not_found")
-    return missing;
+  if (status === 404 || status === 410) return missing;
   if (
     status === 401 ||
     status === 403 ||
@@ -133,11 +92,7 @@ export function contextReadFailure(
       "token_expired",
       "token_revoked",
       "missing_scope",
-      "not_in_channel",
       "no_permission",
-      "channel_not_found",
-      "team_access_not_granted",
-      "not_allowed_token_type",
     ].includes(reason)
   )
     return denied;
@@ -159,6 +114,7 @@ export type Client = (
   body?: Record<string, unknown>,
 ) => Promise<unknown>;
 export type ReadOptions = {
+  previous?: ContextBaseline;
   pages?: ReturnType<typeof contextPages>;
   cursor?: string | null;
   drive?: boolean;
@@ -211,25 +167,10 @@ export function contextText(text: string) {
 type Passage = Extract<ContextRead, { passages: unknown }>["passages"][number];
 
 export function sourcePassages(items: Passage[]) {
-  const roots = new Map<string, string>();
-  const replies = new Map<string, string>();
-  for (const { threadRoot, structure, text } of items) {
-    if (!threadRoot || structure !== "Slack reply") continue;
-    const earlier = replies.get(threadRoot);
-    replies.set(
-      threadRoot,
-      (earlier ? earlier + "\n" + text : text).slice(-500),
-    );
-  }
   return items.flatMap((item, index) => {
     const previous = items[index - 1];
     let surrounding: string | undefined;
-    if (item.threadRoot) {
-      if (item.structure === "Slack message") {
-        surrounding = replies.get(item.threadRoot);
-        roots.set(item.threadRoot, item.text);
-      } else surrounding = roots.get(item.threadRoot);
-    } else if (
+    if (
       previous &&
       !previous.kind &&
       !item.kind &&
@@ -277,11 +218,9 @@ export async function readContextLocation(
   options: ReadOptions,
 ): Promise<ContextRead> {
   try {
-    const result = await (scope.provider === "slack"
-      ? readSlack(scope, get, options)
-      : scope.provider === "notion"
-        ? readNotion(scope, get, options)
-        : readDocs(scope, get, options));
+    const result = await (scope.provider === "notion"
+      ? readNotion(scope, get, options)
+      : readDocs(scope, get, options));
     if (!("passages" in result)) return result;
     result.passages = result.passages
       .map((p) => ({
@@ -303,12 +242,6 @@ export async function readContextLocation(
       }))
       .filter((p) => p.text.trim());
     result.passages = sourcePassages(result.passages);
-    if (scope.provider === "slack" && scope.ts)
-      result.eventIds = [
-        ...new Set(
-          result.passages.map((p) => p.location.split(" · part ")[0]!),
-        ),
-      ];
     result.title = contextText(result.title)
       .slice(0, 256)
       .replace(/\p{Cs}$/u, "");
@@ -325,7 +258,7 @@ export async function readContextLocation(
         status: "partial",
         passages: [],
         issues: [
-          "This selection exceeds the import limit. Choose a smaller section or thread.",
+          "This selection exceeds the import limit. Choose a smaller document or page.",
         ],
       };
     return result;

@@ -1,5 +1,6 @@
 import type {
   BusinessContext,
+  ContextBaseline,
   ContextDetail,
   ContextDecision,
   ModelRoute,
@@ -9,7 +10,7 @@ import type {
   CurrentUser,
   WorkspaceRole,
 } from "@repo/contracts";
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, isNull, sql } from "drizzle-orm";
 import {
   contextDocuments,
   contextSources as sources,
@@ -23,6 +24,9 @@ import { recheckContextArticles } from "./context-dependencies";
 import {
   accountFor,
   connected,
+  contextDigest,
+  nextContextSync,
+  reconciliationDue,
   discardSource,
   readSources,
   storeDocuments,
@@ -31,8 +35,6 @@ import {
 import { reconcileFacts, type Decision } from "./context-facts";
 import { matches, type ProviderScope } from "./provider-targets";
 import { projects } from "./workspace-schema";
-import { openSecret, sealSecret } from "./vault";
-import { contextDigest } from "./context-store";
 import { siteProfiles } from "./site-schema";
 import { required, setScope, tenant, type Tx, WorkspaceError } from "./tenant";
 import type { Database } from "./index";
@@ -337,6 +339,8 @@ export function businessContext(
             ? [...operations.slice(-127), operationId]
             : operations,
           analysisRetry: action === "sync" || source.sync?.analysisRetry,
+          forceFull: action === "resume" || source.sync?.forceFull,
+          checkpoint: action === "resume" ? undefined : source.sync?.checkpoint,
         };
         if (action === "sync" && (waiting || source.status === "syncing")) {
           if (operationId)
@@ -368,6 +372,7 @@ export type ContextJob = ProviderScope & {
 type Job = ContextJob;
 type Lease = {
   job: Job;
+  previous?: ContextBaseline;
   connection: ContextConnection;
   provider: ContextProvider;
   url: string;
@@ -428,7 +433,7 @@ export function locked<T>(
 }
 export async function signalContext(
   database: Database,
-  provider: "slack" | "notion",
+  provider: "notion",
   eventId: string,
   locations: string[],
 ) {
@@ -457,6 +462,7 @@ export async function signalContext(
             sync: {
               ...s.sync,
               checkpoint: undefined,
+              forceFull: true,
               receipts: [...previous.slice(-127), receipt],
             },
             generation: s.generation + 1,
@@ -472,30 +478,57 @@ export async function signalContext(
   }
   return ids;
 }
-const checkpoint = (id: string) => Buffer.from("slack-context:" + id);
-function contextLease(
+async function contextLease(
+  tx: Tx,
   job: Job,
   s: SourceRow,
   key: string | undefined,
-): Lease | null {
+): Promise<Lease | null> {
   if (!connected(s) || !s.url) return null;
+  let previous: ContextBaseline | undefined;
+  if (
+    !s.failures &&
+    !s.sync?.forceFull &&
+    !s.sync?.withhold &&
+    reconciliationDue(s.sync?.reconciledAt) > Date.now()
+  ) {
+    const [doc] = await tx
+      .select({
+        modifiedAt: contextDocuments.modifiedAt,
+        ...(s.provider === "notion"
+          ? { passages: contextDocuments.passages }
+          : {}),
+      })
+      .from(contextDocuments)
+      .where(
+        and(
+          matches(job, contextDocuments),
+          eq(contextDocuments.sourceId, s.id),
+          isNull(contextDocuments.retiredAt),
+        ),
+      );
+    if (doc)
+      previous = {
+        accountId: s.accountId,
+        externalId: s.externalId,
+        modifiedAt: doc.modifiedAt?.toISOString() ?? null,
+        passages: doc.passages ?? [],
+        notion: s.sync?.notion,
+      };
+  }
   return {
     job,
+    previous,
     provider: s.provider,
     url: s.url,
     connection: accountFor(s, key),
-    cursor:
-      s.cursor && s.provider === "slack"
-        ? s.cursor.startsWith("v1:")
-          ? openSecret(checkpoint(s.id), s.cursor.slice(3), key)
-          : null
-        : s.cursor,
+    cursor: s.cursor,
     descendants: s.sync?.descendants === true,
   };
 }
 export async function resumeContext(database: Database, job: Job, key: string) {
-  const lease = await locked(database, job, async (_tx, _scope, s) =>
-    s.status === "syncing" ? contextLease(job, s, key) : null,
+  const lease = await locked(database, job, async (tx, _scope, s) =>
+    s.status === "syncing" ? contextLease(tx, job, s, key) : null,
   );
   if (lease) return lease;
   const committed = { ...job, generation: job.generation + 1 };
@@ -521,22 +554,52 @@ export function claimContext(
         nextAt: new Date(now.getTime() + 120_000),
       })
       .where(eq(sources.id, s.id));
-    return contextLease({ ...job, generation }, s, key);
+    return contextLease(tx, { ...job, generation }, s, key);
   });
 }
 export async function finishContext(
   database: Database,
   lease: Lease,
   result: ContextRead,
-  key?: string,
 ) {
   await locked(database, lease.job, async (tx, scope, s) => {
     if (s.status !== "syncing") return;
     const snapshot = "passages" in result ? result : null;
     const mismatch =
-      snapshot &&
-      (snapshot.accountId !== s.accountId ||
-        snapshot.externalId !== s.externalId);
+      "accountId" in result &&
+      (result.accountId !== s.accountId || result.externalId !== s.externalId);
+    if (
+      result.status === "unchanged" &&
+      !mismatch &&
+      s.provider === "google-docs" &&
+      lease.previous &&
+      lease.cursor &&
+      result.cursor &&
+      result.modifiedAt === lease.previous.modifiedAt
+    ) {
+      const now = new Date();
+      await tx
+        .update(sources)
+        .set({
+          generation: s.generation + 1,
+          status: "current",
+          succeededAt: now,
+          failures: 0,
+          error: null,
+          nextAt: nextContextSync(now, s.sync?.reconciledAt),
+          cursor: result.cursor,
+          sync: {
+            ...s.sync,
+            requests: (s.sync?.requests ?? 0) + (result.requests ?? 0),
+            lastRead: "unchanged",
+            checkpoint: undefined,
+            issues: undefined,
+            retryUntil: undefined,
+          },
+        })
+        .where(eq(sources.id, s.id));
+      return;
+    }
     const changed = snapshot?.modifiedAt ? new Date(snapshot.modifiedAt) : null;
     const previous = changed
       ? (
@@ -549,7 +612,12 @@ export async function finishContext(
         )[0]?.at
       : null;
     const stale = changed && previous && previous > changed;
-    if (snapshot?.status === "ok" && !mismatch && !stale) {
+    if (
+      snapshot?.status === "ok" &&
+      !mismatch &&
+      !stale &&
+      (!snapshot.incremental || (s.provider === "notion" && lease.previous))
+    ) {
       const rows = await readSources(tx, scope);
       const saved = await storeDocuments(tx, scope, s.ownerId, rows, {
         provider: lease.provider,
@@ -564,13 +632,8 @@ export async function finishContext(
       mismatch || ["denied", "missing", "invalid"].includes(result.status);
     const partial = !stale && result.status === "partial";
     const withhold = partial && result.withhold;
-    let cursor = s.cursor;
-    if (denied || withhold) cursor = null;
-    else if (s.provider === "slack" && partial)
-      cursor =
-        result.cursor && key
-          ? "v1:" + sealSecret(checkpoint(s.id), result.cursor, key)
-          : null;
+    const cursor = denied || withhold ? null : s.cursor;
+    const quota = "quota" in result && result.quota;
     const failures = s.failures + 1;
     const requested = "retryAfter" in result ? result.retryAfter : undefined;
     const delay = Math.max(
@@ -584,7 +647,7 @@ export async function finishContext(
         : "Access lost. Reconnect to check this location."
       : withhold
         ? "A branch could not be verified. Content is hidden until access is confirmed."
-        : result.quota
+        : quota
           ? "The provider reached a quota or rate limit. The next sync will retry automatically."
           : partial
             ? "The read was incomplete. Keeping the last complete version."
@@ -608,7 +671,7 @@ export async function finishContext(
           ai: denied ? undefined : s.sync?.ai,
           checkpoint: denied || withhold ? undefined : s.sync?.checkpoint,
           issues: partial ? result.issues : undefined,
-          retryUntil: requested || result.quota ? nextAt?.getTime() : undefined,
+          retryUntil: requested || quota ? nextAt?.getTime() : undefined,
           withhold: denied || withhold || s.sync?.withhold,
         },
         failures,

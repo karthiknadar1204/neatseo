@@ -1,5 +1,6 @@
 import { Composio } from "@composio/core";
 import {
+  contextProvider,
   object,
   type ContextProvider,
   type ContextRead,
@@ -14,13 +15,7 @@ import {
 } from "./context-readers";
 
 type Env = Record<string, string | undefined>;
-const providers: ContextProvider[] = ["slack", "notion", "google-docs"];
 const config = {
-  slack: {
-    key: "COMPOSIO_SLACK_AUTH_CONFIG_ID",
-    toolkit: "slack",
-    hosts: ["slack.com"],
-  },
   notion: {
     key: "COMPOSIO_NOTION_AUTH_CONFIG_ID",
     toolkit: "notion",
@@ -44,7 +39,7 @@ const unavailable = () => new Error("Context connection unavailable");
 
 export function contextProviders(env: Env): ContextProvider[] {
   if (!env.COMPOSIO_API_KEY?.trim()) return [];
-  return providers.filter((p) =>
+  return contextProvider.options.filter((p) =>
     identifier.test(env[config[p].key]?.trim() ?? ""),
   );
 }
@@ -73,13 +68,6 @@ export function contextScopesAllowed(
     )
     .filter(Boolean);
   if (provider === "notion") return scopes.length === 0;
-  if (provider === "slack") {
-    const required = ["channels:read", "channels:history"];
-    return (
-      required.every((scope) => scopes.includes(scope)) &&
-      scopes.every((scope) => required.includes(scope))
-    );
-  }
   const google = scopes.map((scope) =>
     scope.replace(/^https:\/\/www\.googleapis\.com\/auth\//, ""),
   );
@@ -244,7 +232,7 @@ export async function disconnectContext(
     const item = await ownedAccount(client, userId, accountId, signal);
     if (
       !item ||
-      !providers.some(
+      !contextProvider.options.some(
         (p) =>
           item.toolkit.slug.toLowerCase() === config[p].toolkit &&
           (env[config[p].key]?.trim() === item.authConfig.id ||
@@ -318,15 +306,12 @@ export async function readContext(
           name,
           value,
         }));
+        const driveChanges =
+          googleDrive && target.pathname === "/drive/v3/changes";
         const list =
-          provider === "slack"
-            ? [
-                "/api/conversations.history",
-                "/api/conversations.replies",
-              ].includes(target.pathname)
-            : provider === "notion"
-              ? target.searchParams.has("page_size") || query
-              : googleDrive && target.pathname === "/drive/v3/changes";
+          provider === "notion"
+            ? target.searchParams.has("page_size") || query
+            : driveChanges;
         const version = list ? revision || location.url : null;
         const checkpoint = await options?.pages?.read(endpoint, body, version);
         if (checkpoint?.page !== undefined) return checkpoint.page;
@@ -337,10 +322,7 @@ export async function readContext(
               connectedAccountId: accountId,
               userId,
               endpoint: target.origin + target.pathname,
-              method:
-                endpoint === "https://slack.com/api/auth.test" || query
-                  ? "POST"
-                  : "GET",
+              method: query ? "POST" : "GET",
               body,
               parameters:
                 provider === "notion"
@@ -379,11 +361,15 @@ export async function readContext(
           });
         if (
           (result.status === 404 || result.status === 410) &&
-          ["/v1/userinfo", "/v1/users/me", "/api/auth.test"].includes(
-            target.pathname,
-          )
+          ["/v1/userinfo", "/v1/users/me"].includes(target.pathname)
         )
           throw unavailable();
+        if (
+          result.status === 400 &&
+          driveChanges &&
+          target.searchParams.has("pageToken")
+        )
+          throw new ReadError({ status: "missing" });
         const headers = new Headers(result.headers);
         const data = checkedContextPayload(
           result.status,

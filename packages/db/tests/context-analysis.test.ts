@@ -131,7 +131,7 @@ test("An interrupted read rechecks access, resumes committed pages and discards 
     privatePage,
   );
   expect((await resumed.read(endpoint, undefined, "v2")).page).toBeUndefined();
-  await finishContext(db, next, item, vault);
+  await finishContext(db, next, item);
   expect(await resumeContext(db, next.job, vault)).toEqual({
     committed: { ...next.job, generation: next.job.generation + 1 },
   });
@@ -156,7 +156,7 @@ test("An interrupted read rechecks access, resumes committed pages and discards 
 
 test("Consent without a verified route leaves extraction waiting and an access change blocks pending page reads", async () => {
   const { service, source, lease, item } = await selection();
-  await finishContext(db, lease, item, vault);
+  await finishContext(db, lease, item);
   await admin`update context_sources set sync=jsonb_set(sync,'{ai}',${JSON.stringify(defaultAutomationModel)}::jsonb) where id=${source.id}`;
   const committed = { ...lease.job, generation: lease.job.generation + 1 };
   expect(await analyzeContext(db, committed, vault)).toEqual({ more: false });
@@ -217,12 +217,11 @@ test("An interrupted provider call retains its original operation even after bat
 test("Quota holds expose a recovery time and manual sync cannot bypass the provider delay", async () => {
   const { service, source, lease } = await selection();
   const now = Date.now();
-  await finishContext(
-    db,
-    lease,
-    { status: "retry", quota: true, retryAfter: 120 },
-    vault,
-  );
+  await finishContext(db, lease, {
+    status: "retry",
+    quota: true,
+    retryAfter: 120,
+  });
   await service.control(source.id, "sync");
   const view = required(
     (await service.get()).sources.find((s) => s.id === source.id),

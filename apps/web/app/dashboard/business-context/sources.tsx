@@ -37,7 +37,12 @@ import {
   stamp,
 } from "./shared";
 
-const providers = ["slack", "notion", "google-docs"] as const;
+const providers = contextProvider.options;
+const readLabels = {
+  full: "Full read",
+  incremental: "Changes only",
+  unchanged: "No changes",
+} satisfies Record<NonNullable<ContextSource["lastRead"]>, string>;
 const labels = {
   current: "Current",
   syncing: "Syncing",
@@ -383,13 +388,29 @@ function Source({
       <div className="flex flex-wrap items-center justify-between gap-3 @lg:pl-7">
         <dl className="flex flex-wrap gap-x-5 gap-y-2 text-xs">
           <div>
-            <dt className="text-muted-foreground">Last success</dt>
+            <dt className="text-muted-foreground">
+              Last success
+              {provider &&
+                source.lastRead &&
+                " · " + readLabels[source.lastRead]}
+            </dt>
             <dd>{stamp(source.succeededAt)}</dd>
           </div>
-          <div>
-            <dt className="text-muted-foreground">Last attempt</dt>
-            <dd>{stamp(source.attemptedAt)}</dd>
-          </div>
+          {source.reconciledAt && source.lastRead !== "full" && (
+            <div>
+              <dt className="text-muted-foreground">Last full read</dt>
+              <dd>{stamp(source.reconciledAt)}</dd>
+            </div>
+          )}
+          {source.attemptedAt &&
+            (!source.succeededAt ||
+              Date.parse(source.attemptedAt) >
+                Date.parse(source.succeededAt)) && (
+              <div>
+                <dt className="text-muted-foreground">Last attempt</dt>
+                <dd>{stamp(source.attemptedAt)}</dd>
+              </div>
+            )}
           {source.nextAt && (
             <div>
               <dt className="text-muted-foreground">
@@ -512,8 +533,8 @@ export function Sources({
           <div>
             <h2>Connect a source</h2>
             <p className="mt-1 max-w-prose text-muted-foreground">
-              Choose a read-only connection for {project}. Preview the exact
-              links before you import. Each selection syncs independently.
+              Preview the links you want to import for {project}. Both
+              connections are read-only.
             </p>
             <p className="mt-2 text-xs text-muted-foreground">
               Signed in as {account}
@@ -564,7 +585,7 @@ export function Sources({
               {auth.error}
             </p>
           )}
-          <div className="grid min-w-0 gap-3 @2xl:grid-cols-3">
+          <div className="grid min-w-0 gap-3 @xl:grid-cols-2">
             {providers.map((provider) => (
               <Card key={provider} className="min-w-0 gap-2 p-4">
                 <h3 className="flex items-center gap-2">
@@ -671,7 +692,14 @@ export function Sources({
       )}
       {data.canManage && external.length > 0 && (
         <section className="grid min-w-0 gap-3">
-          <h2>Connected locations</h2>
+          <div>
+            <h2>Connected locations</h2>
+            <p className="mt-1 max-w-prose text-muted-foreground">
+              Neatseo checks for changes hourly and reads each source in full
+              daily. Between full reads, it skips unchanged content when
+              possible.
+            </p>
+          </div>
           <Card className="gap-0 divide-y py-0">
             {external.map((s) => (
               <Source

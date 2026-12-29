@@ -3,6 +3,8 @@ import type {
   ContextOrigin,
   ContextPassage,
   ContextStatus,
+  ContextNotionState,
+  ContextSource,
   ContextAnalysis,
   ContextDetail,
   ModelRoute,
@@ -50,6 +52,10 @@ export const contextSources = pgTable(
     cursor: text("cursor"),
     sync: jsonb("sync").$type<{
       descendants?: boolean;
+      notion?: ContextNotionState;
+      reconciledAt?: string;
+      lastRead?: ContextSource["lastRead"];
+      forceFull?: boolean;
       drive?: boolean;
       eventIds?: string[];
       issues?: string[];
@@ -86,7 +92,7 @@ export const contextSources = pgTable(
       .where(sql`${t.nextAt} is not null`),
     check(
       "context_provider",
-      sql`${t.provider} in ('owner','website','example','slack','notion','google-docs')`,
+      sql`${t.provider} in ('owner','website','example','notion','google-docs') or (${t.provider} = 'slack' and ${t.status} = 'paused' and ${t.nextAt} is null and (${t.sync}->>'withhold') is not distinct from 'true')`,
     ),
     check(
       "context_status",

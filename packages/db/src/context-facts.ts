@@ -375,7 +375,11 @@ function present(
   for (const s of bySource.values()) {
     if (!connected(s) && !counts.has(s.id)) continue;
     const { id, provider, account, status, error } = s;
-    const title = visible(s) ? s.title : "Access unavailable";
+    const title = visible(s)
+      ? s.title
+      : status === "retry" && !s.sync?.withhold
+        ? "Waiting to retry sync"
+        : "Access unavailable";
     const analysis = s.sync?.analysis;
     sources.push({
       id,
@@ -397,6 +401,8 @@ function present(
       status,
       error,
       drive: s.sync?.drive,
+      reconciledAt: s.sync?.reconciledAt,
+      lastRead: s.sync?.lastRead,
       descendants: s.sync?.descendants,
       issues: s.sync?.issues,
       retryUntil: s.sync?.retryUntil,
@@ -507,7 +513,6 @@ function present(
         stage: interpretation
           ? (interpretation.stage ?? undefined)
           : entry.stage,
-        threadRoot: entry.threadRoot,
         author: doc.author,
         modifiedAt: doc.modifiedAt?.toISOString() ?? null,
         importedAt: doc.importedAt.toISOString(),

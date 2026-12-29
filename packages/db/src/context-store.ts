@@ -1,4 +1,5 @@
 import { createHash, randomUUID } from "node:crypto";
+import { contextProvider } from "@repo/contracts";
 import type {
   ContextConnection,
   ContextInput,
@@ -25,14 +26,19 @@ type Selection = (ContextInput | (Snapshot & { provider: ContextProvider })) & {
 };
 export const contextDigest = (value: unknown) =>
   createHash("sha256").update(JSON.stringify(value)).digest("hex");
+const hour = 60 * 60 * 1000;
+export function reconciliationDue(at: string | undefined) {
+  return at ? Date.parse(at) + 24 * hour : 0;
+}
+export function nextContextSync(now: Date, at: string | undefined) {
+  return new Date(
+    Math.min(now.getTime() + hour, reconciliationDue(at) || now.getTime()),
+  );
+}
 export function connected(
   source: SourceRow,
 ): source is SourceRow & { provider: ContextProvider } {
-  return (
-    source.provider === "slack" ||
-    source.provider === "notion" ||
-    source.provider === "google-docs"
-  );
+  return contextProvider.options.some((p) => p === source.provider);
 }
 function identity(s: SourceRow) {
   return Buffer.from(
@@ -56,7 +62,20 @@ export function accountFor(
   return JSON.parse(openSecret(identity(s), s.sealed, key));
 }
 export function readSources(tx: Tx, scope: ProviderScope) {
-  return tx.select().from(sources).where(matches(scope, sources));
+  return tx
+    .select()
+    .from(sources)
+    .where(
+      and(
+        matches(scope, sources),
+        inArray(sources.provider, [
+          "website",
+          "example",
+          "owner",
+          ...contextProvider.options,
+        ]),
+      ),
+    );
 }
 
 export async function storeDocuments(
@@ -151,7 +170,8 @@ export async function storeDocuments(
       sealed: null,
       generation: (source?.generation ?? 0) + 1,
       status: partial ? "partial" : "current",
-      attemptedAt: now,
+      attemptedAt:
+        "reads" in batch ? (batch.existing?.attemptedAt ?? now) : now,
       succeededAt: partial ? (source?.succeededAt ?? null) : now,
       nextAt: null,
       failures: 0,
@@ -163,6 +183,11 @@ export async function storeDocuments(
         "reads" in batch && "cursor" in item
           ? {
               drive: batch.connection.drive,
+              notion: item.notion,
+              reconciledAt: item.incremental
+                ? batch.existing?.sync?.reconciledAt
+                : now.toISOString(),
+              lastRead: item.incremental ? "incremental" : "full",
               descendants: item.descendants,
               eventIds: item.eventIds,
               receipts: source?.sync?.receipts,
@@ -186,14 +211,15 @@ export async function storeDocuments(
           JSON.stringify(batch.connection),
           batch.key,
         );
-      record.nextAt = new Date(now.getTime() + 3_600_000);
+      record.nextAt = nextContextSync(now, record.sync?.reconciledAt);
     }
     updates.push(record);
     if (existing?.hash === hash) {
       if (
         "reads" in batch &&
-        modifiedAt &&
-        (!existing.modifiedAt || existing.modifiedAt < modifiedAt)
+        ((modifiedAt &&
+          (!existing.modifiedAt || existing.modifiedAt < modifiedAt)) ||
+          (provider === "google-docs" && !modifiedAt && existing.modifiedAt))
       )
         await tx
           .update(documents)

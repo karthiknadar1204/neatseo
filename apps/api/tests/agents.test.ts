@@ -2578,7 +2578,7 @@ test("59B · one source operation survives a cross-client replay after completio
     if (!job) throw new Error("Expected one pending sync");
     const lease = await claimContext(database, job, vault);
     if (!lease) throw new Error("Expected an active lease");
-    await finishContext(database, lease, initial, vault);
+    await finishContext(database, lease, initial);
     const completed = await post(reader, "get_context_source", { id }, 200);
     expect(completed).toMatchObject({
       source: { id, status: "current" },

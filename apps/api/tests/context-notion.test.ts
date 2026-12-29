@@ -1,8 +1,10 @@
 import { expect, test } from "bun:test";
+import { sourcePassages } from "../src/context-readers";
 import {
   notionBatch,
   notionBranches,
   notionFeedback,
+  notionPageCache,
   notionProperties,
   notionPropertyParts,
   notionSelection,
@@ -255,4 +257,157 @@ test("Rich text properties keep every supplied mention and reject another field'
   expect(() =>
     notionPropertyParts(prop, [{ ...items[0], id: "other" }]),
   ).toThrow("Incomplete Notion page");
+});
+
+test("An unchanged page reuses segmented blocks but keeps all comment addresses live", () => {
+  const workspace = crypto.randomUUID();
+  const item = page({ type: "workspace", workspace: true });
+  const node = notionSelection(item, item.id, { kind: "root" });
+  if (node?.object !== "page") throw Error("Missing root");
+  const pageId = compact(item.id);
+  const path = [notionTitle(node)];
+  const plain = (plain_text: string) =>
+    block(item.id, "paragraph", { rich_text: [{ plain_text }] });
+  const long = "Chaque équipe conserve son propre historique. ".repeat(134);
+  const blank = plain("");
+  const paragraph = plain(long);
+  const content = notionBranches(
+    item.id,
+    [plain("For editors."), paragraph, blank],
+    {
+      pageId,
+      headingPath: path,
+      descendants: false,
+      header: false,
+    },
+  ).flatMap((b) =>
+    b.kind === "block"
+      ? [{ key: b.key, passage: b.passage.text ? b.passage : undefined }]
+      : [],
+  );
+  const first = notionPageCache(workspace, pageId, false, undefined);
+  expect(first.read(node, path)).toBeUndefined();
+  first.save(node, path, content);
+  expect(JSON.stringify(first.notion)).not.toContain("historique");
+  const comment = {
+    object: "comment",
+    id: crypto.randomUUID(),
+    parent: { type: "block_id", block_id: paragraph.id },
+    discussion_id: crypto.randomUUID(),
+    rich_text: [{ plain_text: "Review before sharing." }],
+  };
+  const feedback = notionFeedback(paragraph.id, [comment]).map((p) => ({
+    ...p,
+    url: content[1]!.passage!.url,
+    headingPath: path,
+  }));
+  const passages = sourcePassages([
+    ...content.flatMap((b) => (b.passage ? [b.passage] : [])),
+    ...feedback,
+  ]);
+  expect(passages.length).toBeGreaterThan(3);
+  const previous = {
+    accountId: workspace,
+    externalId: pageId,
+    modifiedAt: item.last_edited_time,
+    passages,
+    notion: first.notion,
+  };
+  const cache = notionPageCache(workspace, pageId, false, previous);
+  const restored = cache.read(node, path);
+  expect(restored).toEqual(content);
+  if (!restored) throw Error("Missing restored blocks");
+  expect(restored.at(-1)?.key).toBe(compact(blank.id));
+  const withNewFeedback = notionFeedback(paragraph.id, [
+    { ...comment, rich_text: [{ plain_text: "Updated review." }] },
+  ]);
+  const result = sourcePassages([
+    ...restored.flatMap((b) => (b.passage ? [b.passage] : [])),
+    ...withNewFeedback,
+  ]);
+  expect(result.slice(0, -1)).toEqual(passages.slice(0, -1));
+  expect(result.at(-1)?.text).toBe("Updated review.");
+  expect(restored.some((b) => b.passage?.kind === "feedback")).toBe(false);
+  expect(cache.read(node, ["Changed heading"])).toBeUndefined();
+  expect(
+    cache.read(
+      {
+        ...node,
+        last_edited_time: new Date(
+          Date.parse(item.last_edited_time) + 1000,
+        ).toISOString(),
+      },
+      path,
+    ),
+  ).toBeUndefined();
+  expect(
+    notionPageCache(workspace, pageId, true, previous).read(node, path),
+  ).toBeUndefined();
+  expect(
+    notionPageCache(crypto.randomUUID(), pageId, false, previous).read(
+      node,
+      path,
+    ),
+  ).toBeUndefined();
+  expect(
+    notionPageCache(workspace, crypto.randomUUID(), false, previous).read(
+      node,
+      path,
+    ),
+  ).toBeUndefined();
+  expect(
+    notionPageCache(workspace, pageId, false, {
+      ...previous,
+      passages: [],
+    }).read(node, path),
+  ).toBeUndefined();
+  expect(
+    notionPageCache(workspace, pageId, false, {
+      ...previous,
+      passages: passages.filter((p) => !p.location.endsWith(" · part 2")),
+    }).read(node, path),
+  ).toBeUndefined();
+});
+
+test("Each entry has its own version and moved pages or unverified memberships cannot reuse cached blocks", () => {
+  const account = crypto.randomUUID();
+  const selected = compact(crypto.randomUUID());
+  const source = crypto.randomUUID();
+  const rows = [
+    page({ type: "data_source_id", data_source_id: source }),
+    page({ type: "data_source_id", data_source_id: source }),
+  ];
+  const owner = { kind: "entry", id: source, database: selected } as const;
+  const cache = notionPageCache(account, selected, true, undefined);
+  const path = ["Services", "Offices"];
+  const [a, b] = rows.map((row) => {
+    const node = notionSelection(row, row.id, owner);
+    if (!node || node.object !== "page") throw Error("Missing entry");
+    cache.save(node, path, []);
+    return node;
+  });
+  if (!a || !b) throw Error("Missing entries");
+  const previous = {
+    accountId: account,
+    externalId: selected,
+    modifiedAt: null,
+    passages: [],
+    notion: cache.notion,
+  };
+  const check = notionPageCache(account, selected, true, previous);
+  expect(
+    check.read(
+      {
+        ...a,
+        parent: { type: "data_source_id", data_source_id: crypto.randomUUID() },
+      },
+      path,
+    ),
+  ).toBeUndefined();
+  expect(check.read(b, path)).toEqual([]);
+  check.save(b, path, []);
+  expect(Object.keys(check.notion.pages)).toEqual([compact(b.id)]);
+  expect(
+    notionPageCache(account, selected, true, undefined).read(b, path),
+  ).toBeUndefined();
 });

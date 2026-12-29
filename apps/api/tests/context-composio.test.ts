@@ -13,9 +13,16 @@ test("a managed connection needs the project key and each provider's own auth co
   const key = crypto.randomUUID();
   const slack = { COMPOSIO_SLACK_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID() };
   expect(contextProviders({})).toEqual([]);
-  expect(contextProviders(slack)).toEqual([]);
-  expect(contextProviders({ ...slack, COMPOSIO_API_KEY: key })).toEqual([
-    "slack",
+  expect(contextProviders({ ...slack, COMPOSIO_API_KEY: key })).toEqual([]);
+  const docs = {
+    ...slack,
+    COMPOSIO_GOOGLE_DOCS_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID(),
+    COMPOSIO_NOTION_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID(),
+  };
+  expect(contextProviders(docs)).toEqual([]);
+  expect(contextProviders({ ...docs, COMPOSIO_API_KEY: key })).toEqual([
+    "notion",
+    "google-docs",
   ]);
   expect(
     contextProviders({
@@ -60,7 +67,7 @@ test("Drive tracking requires a separate configuration and an explicit read-only
   ).toBeFalse();
 });
 
-test("only read-only document and public-channel grants can start a connection", () => {
+test("only read-only document grants can start a connection", () => {
   const docs = [
     "https://www.googleapis.com/auth/documents.readonly",
     "https://www.googleapis.com/auth/userinfo.email",
@@ -80,25 +87,6 @@ test("only read-only document and public-channel grants can start a connection",
     }),
   ).toBeFalse();
   expect(contextScopesAllowed("google-docs", undefined)).toBeFalse();
-  expect(
-    contextScopesAllowed("slack", {
-      user_scopes: "channels:history,channels:read",
-    }),
-  ).toBeTrue();
-  expect(
-    contextScopesAllowed("slack", {
-      scopes: "channels:history,channels:read,im:history",
-    }),
-  ).toBeFalse();
-  expect(
-    contextScopesAllowed("slack", {
-      scopes: "chat:write",
-      user_scopes: "channels:history,channels:read",
-    }),
-  ).toBeFalse();
-  expect(
-    contextScopesAllowed("slack", { scopes: "channels:read" }),
-  ).toBeFalse();
   expect(contextScopesAllowed("notion", undefined)).toBeTrue();
   expect(
     contextScopesAllowed("notion", { scopes: "insert_content" }),
@@ -108,7 +96,7 @@ test("only read-only document and public-channel grants can start a connection",
 test("unsafe callbacks and missing owner bindings are rejected before a remote request", async () => {
   const env = {
     COMPOSIO_API_KEY: crypto.randomUUID(),
-    COMPOSIO_SLACK_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID(),
+    COMPOSIO_NOTION_AUTH_CONFIG_ID: "ac_" + crypto.randomUUID(),
   };
   const owner = crypto.randomUUID();
   const connection = "ca_" + crypto.randomUUID();
@@ -119,21 +107,22 @@ test("unsafe callbacks and missing owner bindings are rejected before a remote r
     "https://example.com/oauth#grant",
   ]) {
     await expect(
-      startContextConnection(env, "slack", owner, callback),
+      startContextConnection(env, "notion", owner, callback),
     ).rejects.toThrow("Context connection unavailable");
   }
-  expect(await connectionActive(env, "slack", "", connection)).toBeFalse();
+  expect(await connectionActive(env, "notion", "", connection)).toBeFalse();
   await expect(disconnectContext(env, "", connection)).rejects.toThrow(
     "Context connection unavailable",
   );
   await expect(disconnectContext(env, owner, "../invalid")).rejects.toThrow(
     "Context connection unavailable",
   );
-  const url = "https://acme.slack.com/archives/CAB0123/p1701234567654321";
-  expect(await readContext(env, "slack", url, "", connection)).toEqual({
+  const url =
+    "https://www.notion.so/" + crypto.randomUUID().replaceAll("-", "");
+  expect(await readContext(env, "notion", url, "", connection)).toEqual({
     status: "invalid",
   });
-  expect(await readContext({}, "slack", url, owner, connection)).toEqual({
+  expect(await readContext({}, "notion", url, owner, connection)).toEqual({
     status: "retry",
   });
 });

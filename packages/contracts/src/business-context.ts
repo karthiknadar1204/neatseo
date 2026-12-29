@@ -47,7 +47,7 @@ const decisions = z.enum([
 ]);
 export type ContextDecision = z.infer<typeof decisions>;
 
-export const contextProvider = z.enum(["slack", "notion", "google-docs"]);
+export const contextProvider = z.enum(["notion", "google-docs"]);
 export type ContextConnection = {
   userId: string;
   accountId: string;
@@ -59,7 +59,6 @@ export type ContextStructure = {
   headingPath?: string[];
   links?: { text: string; url: string }[];
   structure?: string;
-  threadRoot?: string;
   stage?: "proposal" | "plan" | "beta" | "release" | "discussion";
 };
 export type ContextProvider = z.infer<typeof contextProvider>;
@@ -108,9 +107,30 @@ export type LocalContext = {
   complete: boolean;
   references: ContextReference[];
 };
+export type ContextNotionState = {
+  descendants: boolean;
+  pages: Record<string, { version: string; blocks: string[] }>;
+};
+export type ContextBaseline = {
+  accountId: string;
+  externalId: string;
+  modifiedAt: string | null;
+  passages: ContextPassage[];
+  notion?: ContextNotionState;
+};
 export type ContextRead =
   | {
+      status: "unchanged";
+      accountId: string;
+      externalId: string;
+      cursor: string | null;
+      modifiedAt: string | null;
+      requests?: number;
+    }
+  | {
       status: "ok" | "partial";
+      notion?: ContextNotionState;
+      incremental?: boolean;
       requests?: number;
       account: string;
       accountId: string;
@@ -160,6 +180,8 @@ export type ContextSource = {
   nextAt: string | null;
   error: string | null;
   count: number;
+  reconciledAt?: string;
+  lastRead?: "full" | "incremental" | "unchanged";
 };
 export type ContextEvidence = ContextStructure & {
   documentId: string;

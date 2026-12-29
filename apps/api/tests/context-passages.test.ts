@@ -2,7 +2,7 @@ import { expect, test } from "bun:test";
 import { sourcePassages } from "../src/context-readers";
 import { googleDocument } from "../src/context-docs";
 
-test("Section boundaries and Slack threads keep surrounding context separate from unrelated evidence", () => {
+test("Section boundaries and comments keep surrounding context separate from unrelated evidence", () => {
   const items = sourcePassages([
     { location: "a", headingPath: ["Billing"], text: "For annual plans only." },
     { location: "b", headingPath: ["Billing"], text: "The limit is 50." },
@@ -13,29 +13,21 @@ test("Section boundaries and Slack threads keep surrounding context separate fro
     },
     {
       location: "d",
-      threadRoot: "d",
-      structure: "Slack message",
+      headingPath: ["Support"],
+      kind: "feedback",
       text: "Is it released?",
     },
     {
       location: "e",
-      threadRoot: "d",
-      structure: "Slack reply",
+      headingPath: ["Support"],
       text: "No, still in beta.",
-    },
-    {
-      location: "f",
-      threadRoot: "f",
-      structure: "Slack message",
-      text: "New discussion.",
     },
   ]);
   expect(items.map((p) => p.surrounding)).toEqual([
     undefined,
     "For annual plans only.",
     undefined,
-    "No, still in beta.",
-    "Is it released?",
+    undefined,
     undefined,
   ]);
 });

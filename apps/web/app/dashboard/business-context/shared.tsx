@@ -12,7 +12,6 @@ import {
   CircleCheck,
   FileText,
   Globe,
-  Hash,
   MessageSquare,
   NotebookText,
   UserRound,
@@ -24,7 +23,6 @@ export const providerNames = {
   website: "Website",
   owner: "Owner",
   example: "Article sample",
-  slack: "Slack",
   notion: "Notion",
   "google-docs": "Google Docs",
 } satisfies Record<ContextOrigin, string>;
@@ -89,7 +87,6 @@ export function OriginIcon({ provider }: { provider: ContextOrigin }) {
     website: Globe,
     owner: UserRound,
     example: BookOpen,
-    slack: Hash,
     notion: NotebookText,
     "google-docs": FileText,
   }[provider];

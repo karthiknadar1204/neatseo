@@ -82,7 +82,7 @@ export function destinations(
         "Business context",
         BookOpen,
         "/settings/business-context",
-        "knowledge evidence sources slack notion google docs",
+        "knowledge evidence sources notion google docs",
       ),
     );
     if (role === "owner")

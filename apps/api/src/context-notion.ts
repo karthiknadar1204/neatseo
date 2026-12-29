@@ -1,6 +1,16 @@
-import type { ContextRead } from "@repo/contracts";
+import { createHash } from "node:crypto";
+import type {
+  ContextBaseline,
+  ContextNotionState,
+  ContextRead,
+} from "@repo/contracts";
 import { z } from "zod/mini";
-import { ReadError, type Client, type ReadOptions } from "./context-readers";
+import {
+  ReadError,
+  contextText,
+  type Client,
+  type ReadOptions,
+} from "./context-readers";
 
 type Snapshot = Extract<ContextRead, { passages: unknown }>;
 type Passage = Snapshot["passages"][number];
@@ -441,7 +451,105 @@ async function rootSelection(
   return root;
 }
 
-async function traverse(root: Selection, get: Client, descendants: boolean) {
+type Page = z.infer<typeof page>;
+type BlockRef = { key: string; passage?: Passage };
+type PageScan = { blocks: BlockRef[]; reusable: boolean; depth: number };
+
+function restoredBlocks(passages: ContextBaseline["passages"]) {
+  const blocks = new Map<string, Passage>();
+  for (const entry of passages) {
+    const { url, text, structure, headingPath, links } = entry;
+    if (entry.kind || !url?.includes("#") || !headingPath) continue;
+    const [location, part] = entry.location.split(" · part ");
+    if (
+      !location ||
+      !uuid.safeParse(location).success ||
+      !url.endsWith("#" + compact(location))
+    )
+      continue;
+    const saved = blocks.get(url);
+    if (part && saved) {
+      saved.text += text;
+      continue;
+    }
+    blocks.set(url, {
+      location,
+      text,
+      structure,
+      headingPath,
+      url,
+      ...(links ? { links } : {}),
+    });
+  }
+  return blocks;
+}
+
+export function notionPageCache(
+  accountId: string,
+  externalId: string,
+  descendants: boolean,
+  previous: ContextBaseline | undefined,
+) {
+  const notion: ContextNotionState = { descendants, pages: {} };
+  const active =
+    previous?.accountId === accountId &&
+    previous.externalId === externalId &&
+    previous.notion?.descendants === descendants
+      ? previous
+      : undefined;
+  const indexed = restoredBlocks(active?.passages ?? []);
+  function version(node: Page, path: string[], blocks: BlockRef[]) {
+    return createHash("sha256")
+      .update(
+        JSON.stringify([
+          accountId,
+          externalId,
+          descendants,
+          node.id,
+          node.last_edited_time,
+          node.parent,
+          path,
+          blocks.map(({ key, passage }) => [
+            key,
+            passage?.structure,
+            passage && contextText(passage.text),
+          ]),
+        ]),
+      )
+      .digest("hex");
+  }
+  function save(node: Page, path: string[], blocks: BlockRef[]) {
+    notion.pages[compact(node.id)] = {
+      version: version(node, path, blocks),
+      blocks: blocks.map((b) => b.key),
+    };
+  }
+  function read(node: Page, path: string[]) {
+    const pageId = compact(node.id);
+    const prior = active?.notion?.pages?.[pageId];
+    if (
+      !Array.isArray(prior?.blocks) ||
+      prior.blocks.some((key) => !uuid.safeParse(key).success)
+    )
+      return;
+    const blocks = prior.blocks.map((key) => ({
+      key,
+      passage: indexed.get(pageUrl(pageId) + "#" + key),
+    }));
+    if (version(node, path, blocks) !== prior.version) return;
+    return blocks;
+  }
+  return { notion, read, save };
+}
+
+async function traverse(
+  root: Selection,
+  get: Client,
+  cache: ReturnType<typeof notionPageCache>,
+) {
+  const { notion } = cache;
+  const { descendants } = notion;
+  let incremental = false;
   const list = notionLists(get);
   const eventIds = new Set<string>();
   const targets = new Map<string, Address>();
@@ -495,6 +603,7 @@ async function traverse(root: Selection, get: Client, descendants: boolean) {
     target: string,
     headingPath: string[],
     header: boolean,
+    scan: PageScan,
   ) {
     const items = notionBranches(target, await list("blocks", target), {
       pageId,
@@ -505,6 +614,7 @@ async function traverse(root: Selection, get: Client, descendants: boolean) {
     for (const item of items) {
       const { key } = item;
       if (item.kind !== "block") {
+        scan.reusable = false;
         const page = item.kind === "child_page";
         await branch(page ? "Page" : "Database", key, async () => {
           const raw = await get(api + (page ? "pages/" : "databases/") + key);
@@ -521,10 +631,14 @@ async function traverse(root: Selection, get: Client, descendants: boolean) {
       }
       register(key);
       targets.set(key, item.address);
-      if (item.passage.text.trim()) passages.push(item.passage);
+      const passage = item.passage.text.trim() ? item.passage : undefined;
+      if (passage) passages.push(passage);
+      else if (item.address.headingPath.length !== scan.depth)
+        scan.reusable = false;
+      scan.blocks.push({ key, passage });
       if (item.hasChildren)
         await branch("Nested blocks", key, () =>
-          visitBlocks(pageId, key, item.address.headingPath, item.header),
+          visitBlocks(pageId, key, item.address.headingPath, item.header, scan),
         );
     }
   }
@@ -547,7 +661,27 @@ async function traverse(root: Selection, get: Client, descendants: boolean) {
     if (node.object === "database") return visitDatabase(node, headingPath);
     targets.set(key, { headingPath, url: pageUrl(key) });
     passages.push(...notionProperties(node, headingPath));
-    await visitBlocks(key, key, headingPath, false);
+    const reused = cache.read(node, headingPath);
+    if (reused) {
+      incremental = true;
+      for (const { key: target, passage } of reused) {
+        register(target);
+        targets.set(target, {
+          url: pageUrl(key) + "#" + target,
+          headingPath: passage?.headingPath ?? headingPath,
+        });
+        if (passage) passages.push(passage);
+      }
+      cache.save(node, headingPath, reused);
+      return;
+    }
+    const scan: PageScan = {
+      blocks: [],
+      reusable: true,
+      depth: headingPath.length,
+    };
+    await visitBlocks(key, key, headingPath, false, scan);
+    if (scan.reusable) cache.save(node, headingPath, scan.blocks);
   }
 
   await branch("Selection", compact(root.id), () => visit(root, []));
@@ -567,6 +701,7 @@ async function traverse(root: Selection, get: Client, descendants: boolean) {
   }
   return {
     passages: issues.size ? [] : passages,
+    ...(issues.size ? {} : { notion, incremental }),
     eventIds: [...eventIds],
     issues: [...issues],
     withhold,
@@ -583,9 +718,21 @@ export async function readNotion(
     .object({ id, name: label, bot: z.object({ workspace_name: label }) })
     .parse(await get(api + "users/me"));
   const descendants = options.descendants === true;
+  if (
+    options.previous &&
+    (auth.id !== options.previous.accountId ||
+      scope.id !== options.previous.externalId)
+  )
+    return { status: "denied" };
   const root = await rootSelection(get, scope.id, descendants);
   if (!root) return { status: "missing" };
-  const contents = await traverse(root, get, descendants);
+  const cache = notionPageCache(
+    auth.id,
+    scope.id,
+    descendants,
+    options.previous,
+  );
+  const contents = await traverse(root, get, cache);
   return {
     ...contents,
     descendants,

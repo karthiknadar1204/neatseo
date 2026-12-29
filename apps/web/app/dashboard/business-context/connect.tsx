@@ -16,12 +16,6 @@ import { useMutation } from "../mutation";
 import { type ContextActions, providerNames } from "./shared";
 
 export const permissions = {
-  slack: {
-    location: "Channel or thread",
-    description: "Read a public channel or a single thread with its replies.",
-    access:
-      "A channel link includes its accessible history and replies. To read just one discussion, paste its thread link. Private channels and direct messages are excluded.",
-  },
   notion: {
     location: "Page or database",
     description: "Read shared pages and keep comments separate as feedback.",

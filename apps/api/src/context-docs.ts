@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { ContextRead } from "@repo/contracts";
 import { z } from "zod/mini";
 import { ReadError, type Client, type ReadOptions } from "./context-readers";
@@ -14,6 +15,11 @@ const identity = z.object({
   name: z.nullish(z.string()),
 });
 const accepted = "PREVIEW_WITHOUT_SUGGESTIONS";
+const documentMetadata = z.object({
+  documentId: id,
+  title: z.string(),
+  revisionId: z.nullish(z.string()),
+});
 const contents = z.array(z.unknown());
 const noSuggestions = {
   suggestedInsertionIds: z.optional(z.array(id).check(z.maxLength(0))),
@@ -272,7 +278,7 @@ export function googleDocument(
 ):
   | Pick<Snapshot, "status" | "title" | "passages" | "issues">
   | { status: "denied" } {
-  const base = z.object({ documentId: id, title: z.string() }).parse(raw);
+  const base = documentMetadata.parse(raw);
   if (base.documentId !== scope.id) return { status: "denied" } as const;
   const title = base.title || "Untitled document";
   const passages: Passage[] = [];
@@ -392,6 +398,62 @@ export function selectedDriveFile(raw: unknown, documentId: string) {
   return { status: "ok", modifiedAt: file.modifiedTime } as const;
 }
 
+export function documentCheckpoint(
+  accountId: string,
+  raw: unknown,
+  at: number,
+) {
+  const { documentId, title, revisionId } = documentMetadata.parse(raw);
+  if (!revisionId) return null;
+  const digest = createHash("sha256")
+    .update(JSON.stringify([accountId, documentId, title, revisionId]))
+    .digest("hex");
+  return "doc:" + at + ":" + digest;
+}
+
+export function documentSync(
+  accountId: string,
+  documentId: string,
+  options: ReadOptions,
+  now: number,
+) {
+  const { previous, cursor } = options;
+  if (!previous) return { kind: "full" } as const;
+  if (previous.accountId !== accountId || previous.externalId !== documentId)
+    return { kind: "denied" } as const;
+  if (!cursor) return { kind: "full" } as const;
+  if (options.drive && previous.modifiedAt && !cursor.startsWith("doc:"))
+    return { kind: "drive", cursor, modifiedAt: previous.modifiedAt } as const;
+  const [prefix, timestamp, digest] = cursor.split(":");
+  const at = Number(timestamp);
+  if (
+    !options.drive &&
+    !previous.modifiedAt &&
+    prefix === "doc" &&
+    digest &&
+    Number.isSafeInteger(at) &&
+    at <= now &&
+    now - at < 24 * 60 * 60 * 1000
+  )
+    return { kind: "revision", cursor, at } as const;
+  return { kind: "full" } as const;
+}
+
+export function driveSync(
+  raw: unknown,
+  documentId: string,
+  changed: boolean,
+  previous: string | null,
+) {
+  const metadata = selectedDriveFile(raw, documentId);
+  if (metadata.status !== "ok" || !previous) return metadata;
+  const difference = Date.parse(metadata.modifiedAt) - Date.parse(previous);
+  if (difference < 0) return { status: "retry" } as const;
+  if (!changed && difference === 0)
+    return { status: "unchanged", modifiedAt: previous } as const;
+  return metadata;
+}
+
 export async function readDocs(
   scope: Selection,
   get: Client,
@@ -400,63 +462,91 @@ export async function readDocs(
   const user = identity.parse(
     await get("https://openidconnect.googleapis.com/v1/userinfo"),
   );
+  const sync = documentSync(user.sub, scope.id, options, Date.now());
+  if (sync.kind === "denied") return { status: "denied" };
+  const selected = { accountId: user.sub, externalId: scope.id };
+  const endpoint = "https://docs.googleapis.com/v1/documents/" + scope.id;
   const query = new URLSearchParams({
     includeTabsContent: "true",
     suggestionsViewMode: accepted,
   });
-  const read = async (): Promise<ContextRead> => {
-    const metadata = options.drive
-      ? selectedDriveFile(
-          await get(
-            drive +
-              "files/" +
-              scope.id +
-              "?supportsAllDrives=true&fields=id,mimeType,trashed,modifiedTime",
-          ),
-          scope.id,
-        )
-      : null;
-    if (metadata && metadata.status !== "ok") return metadata;
-    const doc = googleDocument(
-      scope,
-      await get(
-        "https://docs.googleapis.com/v1/documents/" + scope.id + "?" + query,
-      ),
-    );
+  const read = async (
+    modifiedAt: string | null,
+    cursor: string | null,
+  ): Promise<ContextRead> => {
+    const at = Date.now();
+    const raw = await get(endpoint + "?" + query);
+    const doc = googleDocument(scope, raw);
     if (doc.status === "denied") return doc;
     return {
       ...doc,
+      ...selected,
       url: scope.url,
-      accountId: user.sub,
       account: user.email || user.name || user.sub,
-      externalId: scope.id,
       author: null,
-      cursor: null,
-      modifiedAt: metadata?.modifiedAt ?? null,
+      cursor:
+        doc.status === "ok"
+          ? (cursor ?? documentCheckpoint(user.sub, raw, at))
+          : null,
+      modifiedAt,
     };
   };
-  if (!options.drive) return read();
-  let checkpoint = options.cursor;
-  for (;;) {
-    const cursor =
-      checkpoint ??
-      z
-        .object({ startPageToken: token })
-        .parse(
-          await get(
-            drive + "changes/startPageToken?supportsAllDrives=true",
-          ).catch((error) => driveCheckpointFailure(error, false)),
-        ).startPageToken;
-    const snapshot = await read();
-    if (snapshot.status !== "ok") return snapshot;
-    const tracked = await trackChanges(get, scope.id, cursor).catch((error) =>
-      driveCheckpointFailure(error, !!checkpoint),
+  if (sync.kind === "revision") {
+    const metadata = documentMetadata.parse(
+      await get(endpoint + "?fields=documentId,title,revisionId"),
     );
-    if (!tracked) {
-      checkpoint = null;
-      continue;
-    }
-    const final = tracked.changed ? await read() : snapshot;
-    return final.status === "ok" ? { ...final, cursor: tracked.cursor } : final;
+    if (metadata.documentId !== scope.id) return { status: "denied" };
+    if (documentCheckpoint(user.sub, metadata, sync.at) === sync.cursor)
+      return {
+        status: "unchanged",
+        ...selected,
+        cursor: sync.cursor,
+        modifiedAt: null,
+      };
   }
+  if (!options.drive) return read(null, null);
+  const readDrive = async (
+    cursor: string,
+    changed: boolean,
+    previous: string | null,
+  ): Promise<ContextRead> => {
+    const metadata = driveSync(
+      await get(
+        drive +
+          "files/" +
+          scope.id +
+          "?supportsAllDrives=true&fields=id,mimeType,trashed,modifiedTime",
+      ),
+      scope.id,
+      changed,
+      previous,
+    );
+    if (metadata.status === "unchanged")
+      return { ...metadata, ...selected, cursor };
+    if (metadata.status !== "ok") return metadata;
+    return read(metadata.modifiedAt, cursor);
+  };
+  if (sync.kind === "drive") {
+    const tracked = await trackChanges(get, scope.id, sync.cursor).catch(
+      (error) => driveCheckpointFailure(error, true),
+    );
+    if (tracked)
+      return readDrive(tracked.cursor, tracked.changed, sync.modifiedAt);
+  }
+  const { startPageToken } = z
+    .object({ startPageToken: token })
+    .parse(
+      await get(drive + "changes/startPageToken?supportsAllDrives=true").catch(
+        (error) => driveCheckpointFailure(error, false),
+      ),
+    );
+  const snapshot = await readDrive(startPageToken, true, null);
+  if (snapshot.status !== "ok") return snapshot;
+  const tracked = await trackChanges(get, scope.id, startPageToken).catch(
+    (error) => driveCheckpointFailure(error, false),
+  );
+  if (!tracked) return { status: "retry" };
+  if (tracked.changed)
+    return readDrive(tracked.cursor, true, snapshot.modifiedAt);
+  return { ...snapshot, cursor: tracked.cursor };
 }

@@ -123,18 +123,7 @@ test("Notion listings reject partial provider results, missing cursors and repea
 test("canonical selections can be checked again without sharing query strings or fragments", () => {
   const doc = "https://docs.google.com/document/d/1abCD_ef0123-xx/edit";
   const page = "https://www.notion.so/96b0b292ea544958b30314e605ee2567";
-  const root = "https://acme.slack.com/archives/CAB0123/p1701234567654321";
   const selections = [
-    [
-      "slack",
-      "https://acme.slack.com/archives/C123456/",
-      "https://acme.slack.com/archives/C123456",
-    ],
-    [
-      "slack",
-      "https://app.slack.com/client/T1234/C123456",
-      "https://app.slack.com/client/T1234/C123456",
-    ],
     [
       "google-docs",
       "https://docs.google.com/document/u/2/d/1abCD_ef0123-xx/edit?usp=sharing#heading=h.chapter",
@@ -145,11 +134,6 @@ test("canonical selections can be checked again without sharing query strings or
       "https://acme.notion.site/Handbook-96B0B292-EA54-4958-B303-14E605EE2567?source=copy_link",
       page,
     ],
-    [
-      "slack",
-      "https://acme.slack.com/archives/CAB0123/p1701234900000001?thread_ts=1701234567.654321&cid=CAB0123",
-      root,
-    ],
   ] as const;
   for (const [provider, input, canonical] of selections) {
     const selected = contextLocation(provider, input);
@@ -158,7 +142,7 @@ test("canonical selections can be checked again without sharing query strings or
   }
 });
 
-test("invalid hosts, credentials, channel scopes and unsupported Google files never start a provider read", async () => {
+test("invalid hosts, credentials, unsupported sources and unsupported Google files never start a provider read", async () => {
   const token = crypto.randomUUID();
   const unsafe = [
     [
@@ -178,21 +162,8 @@ test("invalid hosts, credentials, channel scopes and unsupported Google files ne
       "google-docs",
       "https://docs.google.com.attacker.invalid/document/d/123456789012345/edit",
     ],
-    ["slack", "https://acme.slack.com/archives/D123456/p1701234567654321"],
-    ["slack", "https://acme.slack.com/archives/G123456/p1701234567654321"],
-    [
-      "slack",
-      "https://acme.slack.com/archives/C123456/p1701234567654321?cid=C567897",
-    ],
-    [
-      "slack",
-      "https://acme.slack.com/archives/C123456/p1701234567654321?thread_ts=not-a-time",
-    ],
-    ["slack", "https://acme.slack.com/archives/C123456?thread_ts=123"],
-    [
-      "slack",
-      "https://acme.slack.com.evil.invalid/archives/C123456/p1701234567654321",
-    ],
+    ["notion", "https://acme.slack.com/archives/C123456/p1701234567654321"],
+    ["google-docs", "https://acme.slack.com/archives/C123456"],
     ["notion", "http://notion.so/96b0b292ea544958b30314e605ee2567"],
     ["notion", "https://othernotion.so/96b0b292ea544958b30314e605ee2567"],
     [
@@ -255,17 +226,8 @@ test("temporary provider errors and rate limits cannot retire a selection", () =
 test("definitive access failures and removed selections are distinguished", () => {
   for (const status of [401, 403])
     expect(contextReadFailure(status, "", null)).toEqual({ status: "denied" });
-  for (const reason of [
-    "token_revoked",
-    "missing_scope",
-    "channel_not_found",
-    "not_in_channel",
-  ])
-    expect(contextReadFailure(200, reason, null)).toEqual({ status: "denied" });
-  expect(contextReadFailure(200, "thread_not_found", null)).toEqual({
-    status: "missing",
-  });
-  expect(contextReadFailure(404, "NOT_FOUND", null)).toEqual({
-    status: "missing",
-  });
+  for (const status of [404, 410])
+    expect(contextReadFailure(status, "NOT_FOUND", null)).toEqual({
+      status: "missing",
+    });
 });
