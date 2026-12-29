@@ -1,0 +1,444 @@
+import { useEffect, useState } from "react";
+import Link from "next/link";
+import {
+  canRunManualQuote,
+  canRunQuote,
+  checkSettings,
+  collectionEligible,
+  projectHref,
+  providerState,
+  quoteInput,
+  spendQuote,
+  supportsTarget,
+  type CheckSettings,
+  type ProviderState,
+  type QuestionSet,
+  type SpendQuote,
+} from "@repo/contracts";
+import { Button } from "@/components/ui/button";
+import { Badge } from "@/components/ui/badge";
+import { Checkbox } from "@/components/ui/checkbox";
+import { Input } from "@/components/ui/input";
+import { Skeleton } from "@/components/ui/skeleton";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
+import { observations, route, time, usd } from "../dashboard/providers/format";
+import { useMutation } from "../dashboard/mutation";
+import { Choice } from "./planner-fields";
+import { Recurring } from "./planner-schedules";
+
+import { loadPlan, searchLabel, QuotedRoutes } from "./planner-quote";
+type Props = {
+  base: string;
+  path: string;
+  set: QuestionSet;
+  scheduled: boolean;
+  onSaved: () => void;
+  done: (recurring: boolean) => void;
+};
+type Data = { access: ProviderState; settings: CheckSettings };
+export function ChannelPlan(props: Props) {
+  const [data, update] = useState<Data>();
+  const [failed, setFailed] = useState(false);
+  const [attempt, retry] = useState(0);
+  useEffect(() => {
+    const c = new AbortController();
+    Promise.all(
+      ["/providers", "/check-settings"].map((path) =>
+        loadPlan(props.path + path, c.signal),
+      ),
+    )
+      .then(([access, settings]) => {
+        if (!c.signal.aborted)
+          update({
+            access: providerState.parse(access),
+            settings: checkSettings.parse(settings),
+          });
+      })
+      .catch(() => {
+        if (!c.signal.aborted) setFailed(true);
+      });
+    return () => c.abort();
+  }, [props.path, attempt]);
+  if (failed)
+    return (
+      <div role="alert">
+        Could not load verified connections.{" "}
+        <Button
+          variant="outline"
+          onClick={() => {
+            setFailed(false);
+            retry((n) => n + 1);
+          }}
+        >
+          Retry
+        </Button>
+      </div>
+    );
+  if (!data)
+    return (
+      <>
+        <Skeleton className="h-20" />
+        <Skeleton className="h-36" />
+      </>
+    );
+  return <Channels {...data} {...props} />;
+}
+
+function Channels({
+  path,
+  set,
+  settings,
+  access,
+  base,
+  scheduled,
+  onSaved,
+  done,
+}: Props & Data) {
+  const [markets, setMarkets] = useState([
+    ...new Set(set.questions.map((q) => q.market)),
+  ]);
+  const [selected, select] = useState<string[]>([]);
+  const [keys, setKeys] = useState<Record<string, string>>({});
+  const [repeats, setRepeats] = useState("1");
+  const [price, setPrice] = useState<{
+    quote: SpendQuote;
+    requestKey: string;
+  }>();
+  const [mode, setMode] = useState("once");
+  const [error, problem] = useState("");
+  const mutation = useMutation();
+  const lang = new Intl.Locale(set.questions[0]!.language).language;
+  const options = access.targets.map((target) => {
+    const compatible = access.connections.filter((c) =>
+      supportsTarget(c, target),
+    );
+    const key =
+      compatible.find((c) => c.id === keys[target.id]) ?? compatible[0];
+    const reason = !settings.customerReady
+      ? "Provider keys are unavailable."
+      : !key
+        ? "Verify a compatible project key."
+        : (target.unavailable ??
+          (!target.price
+            ? "Current pricing unavailable."
+            : lang !== "en" || !target.languages.includes(lang)
+              ? "Question language unsupported."
+              : target.channel === "app" &&
+                  set.questions.some(
+                    (q) => !collectionEligible(target.id, q.text),
+                  )
+                ? "Question exceeds the collector’s limits."
+                : !markets.some(
+                      (m) =>
+                        target.markets.includes(m) &&
+                        !target.disabledMarkets.includes(m),
+                    )
+                  ? "Unavailable in the selected markets."
+                  : null));
+    return { target, key, compatible, reason };
+  });
+  const eligible = options.filter((o) => !o.reason);
+  const chosen = eligible.filter((o) => selected.includes(o.target.id));
+  const blocked = options.filter((o) => o.reason);
+  const locales = [
+    ...new Set([...markets, ...access.targets.flatMap((t) => t.markets)]),
+  ];
+  function preview() {
+    const connectionId = chosen[0]?.key?.id;
+    const overrides = chosen
+      .filter((o) => o.key?.id !== connectionId)
+      .map((o) => [o.target.id, o.key!.id]);
+    const result = quoteInput.safeParse({
+      setId: set.id,
+      connectionId,
+      targetIds: chosen.map((o) => o.target.id),
+      ...(overrides.length && {
+        targetConnections: Object.fromEntries(overrides),
+      }),
+      markets,
+      language: lang,
+      repeats: Number(repeats),
+      inputTokens: 2048,
+      outputTokens: 2048,
+      retries: 0,
+      judgment: false,
+      rendering: false,
+    });
+    if (!result.success) {
+      problem(
+        "Choose one to eight markets, a channel and one to thirteen repeats.",
+      );
+      return;
+    }
+    problem("");
+    mutation.run(async (send) => {
+      const response = await send(path + "/quotes", "POST", result.data, {
+        CONNECTION_UNAVAILABLE:
+          "Verify the selected project key and try again.",
+      });
+      setPrice({
+        quote: spendQuote.parse(await response.json()),
+        requestKey: crypto.randomUUID(),
+      });
+    });
+  }
+  function runOnce() {
+    if (!price) return;
+    const { quote, requestKey } = price;
+    mutation.run(async (send) => {
+      await send(
+        path + "/checks",
+        "POST",
+        {
+          quoteId: quote.id,
+          setVersion: set.version,
+          requestKey,
+          approvedEligible: quote.eligible,
+        },
+        {
+          QUOTE_CHANGED: "The plan changed. Review a fresh quote.",
+          QUOTE_EXPIRED: "This quote expired. Review a fresh quote.",
+          PROVIDER_UNAVAILABLE:
+            "This connection is no longer available. Check your project keys.",
+        },
+      );
+      done(false);
+    });
+  }
+  if (price) {
+    const { quote } = price;
+    const ready =
+      mode === "once" ? canRunManualQuote(quote) : canRunQuote(quote);
+    return (
+      <>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-medium">
+            Review set {set.version} · {lang.toUpperCase()}
+          </h3>
+          <Button
+            size="sm"
+            variant="outline"
+            disabled={mutation.pending}
+            onClick={() => {
+              setPrice(undefined);
+              mutation.clearError();
+            }}
+          >
+            Edit channels
+          </Button>
+        </div>
+        <QuotedRoutes quote={quote} set={set} />
+        <p className="text-xs text-muted-foreground">
+          Quote valid until {time(quote.expiresAt)}. Model requests allow{" "}
+          {quote.plan.inputTokens.toLocaleString()} input tokens and{" "}
+          {quote.plan.outputTokens.toLocaleString()} output tokens each.
+        </p>
+        <Choice
+          label="Frequency"
+          value={mode}
+          options={[
+            { value: "once", label: "One time" },
+            { value: "schedule", label: "Recurring" },
+          ]}
+          change={(value) => {
+            setMode(value);
+            mutation.clearError();
+          }}
+        />
+        {!ready ? (
+          <p role="alert">
+            Choose fewer observations or remove unsupported combinations.
+            Recurring checks require all selected combinations to be available.
+          </p>
+        ) : mode === "once" ? (
+          <>
+            {mutation.error && (
+              <p role="alert" className="text-destructive">
+                {mutation.error}
+              </p>
+            )}
+            <Button disabled={mutation.pending} onClick={runOnce}>
+              {mutation.pending
+                ? "Queueing…"
+                : "Approve " +
+                  observations(quote.eligible) +
+                  " · " +
+                  usd(quote.cost.total)}
+            </Button>
+          </>
+        ) : (
+          <Recurring
+            requestKey={price.requestKey}
+            path={path}
+            quote={quote}
+            settings={settings}
+            scheduled={scheduled}
+            onSaved={onSaved}
+            done={() => done(true)}
+          />
+        )}
+      </>
+    );
+  }
+  return (
+    <>
+      <Accordion>
+        <AccordionItem>
+          <AccordionTrigger>
+            Set {set.version} · {set.count}{" "}
+            {set.count === 1 ? "question" : "questions"} · {lang.toUpperCase()}
+          </AccordionTrigger>
+          <AccordionContent>
+            <p>
+              {set.context.company} · {set.context.hostname} ·{" "}
+              {set.context.competitors.length} competitors
+            </p>
+            <ol className="grid list-decimal gap-1 pl-5">
+              {set.questions.map((q) => (
+                <li key={q.id}>{q.text}</li>
+              ))}
+            </ol>
+          </AccordionContent>
+        </AccordionItem>
+      </Accordion>
+      <fieldset className="grid gap-2">
+        <legend className="mb-2 font-medium">Markets</legend>
+        <div className="flex flex-wrap gap-3">
+          {locales.map((m) => (
+            <label className="flex items-center gap-2" key={m}>
+              <Checkbox
+                checked={markets.includes(m)}
+                onCheckedChange={(enabled) => {
+                  select([]);
+                  setMarkets(
+                    enabled
+                      ? [...markets, m]
+                      : markets.filter((name) => name !== m),
+                  );
+                }}
+              />
+              {m}
+            </label>
+          ))}
+        </div>
+      </fieldset>
+      {["app", "api"].map((channel) => {
+        const list = eligible.filter(
+          ({ target }) => (target.channel === "app") === (channel === "app"),
+        );
+        if (!list.length) return null;
+        return (
+          <fieldset key={channel}>
+            <legend className="mb-1 font-medium">
+              {channel === "app" ? "Assistant apps" : "API experiments"}
+            </legend>
+            <p className="mb-3 text-xs text-muted-foreground">
+              {channel === "app"
+                ? "Samples captured through a connected provider."
+                : "Direct and routed API responses are tracked separately from the apps."}
+            </p>
+            <div className="divide-y rounded-xl border px-3">
+              {list.map(({ target: t, key, compatible }) => (
+                <div key={t.id} className="grid gap-2 py-3">
+                  <label className="flex items-start gap-3">
+                    <Checkbox
+                      className="mt-1"
+                      checked={selected.includes(t.id)}
+                      onCheckedChange={(enabled) =>
+                        select(
+                          enabled
+                            ? [...selected, t.id]
+                            : selected.filter((id) => id !== t.id),
+                        )
+                      }
+                    />
+                    <span className="grid min-w-0 gap-1">
+                      <span className="flex flex-wrap items-center gap-2 font-medium">
+                        {t.assistant}
+                        <Badge variant="secondary">{searchLabel(t)}</Badge>
+                      </span>
+                      <span className="text-xs text-muted-foreground">
+                        {route(t)} · {t.model} · {key?.masked}
+                      </span>
+                    </span>
+                  </label>
+                  {selected.includes(t.id) && compatible.length > 1 && (
+                    <Choice
+                      label="Project key"
+                      value={key!.id}
+                      options={compatible.map((k) => ({
+                        label: k.masked + " · v" + k.version,
+                        value: k.id,
+                      }))}
+                      change={(id) => setKeys({ ...keys, [t.id]: id })}
+                    />
+                  )}
+                </div>
+              ))}
+            </div>
+          </fieldset>
+        );
+      })}
+      {!eligible.length && (
+        <p>
+          Check the market and language or{" "}
+          <Link
+            className="text-primary underline"
+            href={projectHref(base, "/settings/connections")}
+          >
+            verify a provider key
+          </Link>{" "}
+          to run a check.
+        </p>
+      )}
+      {!!blocked.length && (
+        <Accordion>
+          <AccordionItem>
+            <AccordionTrigger>
+              Unavailable channels ({blocked.length})
+            </AccordionTrigger>
+            <AccordionContent>
+              <ul className="grid gap-2">
+                {blocked.map(({ target, reason }) => (
+                  <li key={target.id}>
+                    {target.assistant} · {searchLabel(target)} · {target.model}
+                    <span className="block text-xs text-muted-foreground">
+                      {route(target)} · {reason}
+                    </span>
+                  </li>
+                ))}
+              </ul>
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
+      <label className="grid gap-1.5">
+        Repeats per question and channel
+        <Input
+          type="number"
+          min={1}
+          max={13}
+          value={repeats}
+          onChange={(e) => setRepeats(e.target.value)}
+        />
+        <span className="text-xs text-muted-foreground">
+          Each repeat buys another answer in each eligible market. Multiple
+          answers show how consistent a result is.
+        </span>
+      </label>
+      {(error || mutation.error) && (
+        <p role="alert" className="text-destructive">
+          {error || mutation.error}
+        </p>
+      )}
+      <Button disabled={!chosen.length || mutation.pending} onClick={preview}>
+        {mutation.pending ? "Calculating…" : "Preview cost"}
+      </Button>
+    </>
+  );
+}

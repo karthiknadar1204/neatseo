@@ -634,6 +634,74 @@ test("visibility preview works before a library exists and freezes separate appr
       id: fixed.questions[0]?.id,
       revision: 2,
     });
+    const sameQuestion = {
+      ...initial.questions[0]!,
+      id: changed.questions[0]!.id,
+      text: changed.questions[0]!.text,
+    };
+    const draft = async () => {
+      const { catalog, revision } = await service.visibilitySetup();
+      return {
+        ...initial,
+        revision,
+        company: catalog.company,
+        brandNames: catalog.brandNames!,
+        competitors: catalog.competitors,
+      };
+    };
+    const page = "https://" + p + ".invalid/help";
+    const targeted = await service.saveVisibilitySet({
+      ...(await draft()),
+      questions: [{ ...sameQuestion, targetUrl: page }],
+    });
+    expect(targeted.questions[0]).toMatchObject({
+      revision: 3,
+      targetUrl: page,
+    });
+    const differentMarket = await service.saveVisibilitySet({
+      ...(await draft()),
+      questions: [{ ...sameQuestion, targetUrl: page, market: "Germany" }],
+    });
+    expect(differentMarket.questions[0]).toMatchObject({
+      revision: 4,
+      targetUrl: page,
+      market: "Germany",
+    });
+    const identityRevision = await draft();
+    const correction = {
+      revision: identityRevision.revision,
+      company: identityRevision.company,
+      brandNames: {
+        aliases: ["Birch Work", "Birch Cloud"],
+        exclusions: ["Birch tree"],
+      },
+      competitors: identityRevision.competitors.map((rival) => ({
+        ...rival,
+        confirmed: false,
+      })),
+    };
+    await service.saveVisibilityIdentity(correction);
+    await expect(
+      service.saveVisibilityIdentity(correction),
+    ).rejects.toMatchObject({ code: "STALE_REVISION" });
+    const updated = await draft();
+    expect(updated.brandNames).toEqual(correction.brandNames);
+    expect(updated.competitors[0]?.confirmed).toBe(false);
+    expect(
+      (await service.getSet(differentMarket.id)).context.competitors,
+    ).toHaveLength(1);
+    expect((await service.getSet(fixed.id)).context.brandNames).toEqual(
+      initial.brandNames,
+    );
+    const newSet = await service.saveVisibilitySet({
+      ...updated,
+      questions: [{ ...sameQuestion, targetUrl: page, market: "Germany" }],
+    });
+    expect(newSet.context.competitors).toHaveLength(0);
+    expect(newSet.questions[0]?.revision).toBe(4);
+    expect((await service.getSet(targeted.id)).questions[0]?.market).toEqual(
+      initial.questions[0]?.market,
+    );
     expect((await service.getSet(fixed.id)).questions).toEqual(fixed.questions);
     expect((await service.getSet(exp.id)).questions).toEqual(exp.questions);
   } finally {

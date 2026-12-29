@@ -9,6 +9,7 @@ import {
   contentService,
   dueKeywordProjects,
   googleService,
+  libraryService,
   keywordService,
   openDatabase,
   runKeywordJobs,
@@ -249,10 +250,25 @@ test("ranking suggestions match the current site before limiting by impressions 
     "private tutoring",
     "studio prices",
   ]);
+  await db`update site_profiles set market='India',language='en' where project_id=${projectId}`;
+  const library = libraryService(api, owner, workspaceId, projectId);
+  const { suggestions } = await library.visibilitySetup();
+  expect(
+    suggestions.some((q) => q.evidence === "Search Console · languages online"),
+  ).toBe(true);
+  expect(
+    suggestions.some((q) => q.evidence === "Keyword research · classes"),
+  ).toBe(true);
+  expect(JSON.stringify(suggestions)).not.toContain("free tutoring");
   await db`update site_inventories set url=url||'old' where project_id=${projectId}`;
   expect((await read()).queries).toEqual(["studio prices"]);
   await google.unlink(link);
   expect((await read()).queries).toEqual([]);
+  expect(
+    (await library.visibilitySetup()).suggestions.some((q) =>
+      q.evidence.startsWith("Search Console"),
+    ),
+  ).toBe(false);
 });
 
 test("concurrent recovery retains paid IDs, expires stale polls and leaves interrupted POSTs for explicit review", async () => {

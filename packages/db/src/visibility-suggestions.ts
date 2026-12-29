@@ -9,7 +9,9 @@ import {
   type LibraryContext,
   type VisibilityQuestion,
 } from "@repo/contracts";
-import { publicContextFacts, contextRoute } from "./context-public";
+import { contextRoute } from "./context-public";
+import { contextLocale, permittedContext } from "./context-selection";
+import { matchesBlockedTopic } from "./research-choices-math";
 import { type Site } from "./inventory";
 import { inventories } from "./inventory-schema";
 import { defaultMarket } from "./keyword-rules";
@@ -75,10 +77,13 @@ export async function suggestVisibilityQuestions(
   const { company, market, language } = catalog;
   const locale = defaultMarket(market, language);
   const stored = await marketFor(tx, scope, locale);
-  const queries = await querySeeds(tx, scope, []);
+  const blocked = stored?.research?.blockedTopics ?? [];
+  const queries = await querySeeds(tx, scope, blocked);
   const route = await contextRoute(tx, scope);
   const facts = route
-    ? await publicContextFacts(tx, scope, new Date(), route)
+    ? (await permittedContext(tx, scope, new Date(), [route])).filter(
+        contextLocale(locale).eligible,
+      )
     : [];
   const [scan] = await tx
     .select({ snapshot: inventories.snapshot })
@@ -137,6 +142,7 @@ export async function suggestVisibilityQuestions(
     targetUrl: string,
     overrides: Partial<VisibilityQuestion>,
   ) {
+    if (matchesBlockedTopic(text, blocked)) return;
     const parsed = visibilityQuestion.safeParse({
       text,
       topic,
@@ -162,7 +168,17 @@ export async function suggestVisibilityQuestions(
       `What are the best options for ${phrase(category)}?`,
       category,
       "Find options",
-      "Website category or search topic · " + category,
+      (profile?.categories[0]
+        ? "Website category"
+        : catalog.topics[0]?.name
+          ? "Saved topic"
+          : terms.includes(category)
+            ? "Keyword research"
+            : queries.includes(category)
+              ? "Search Console"
+              : "Website tag") +
+        " · " +
+        category,
       "",
       { journey: "awareness" },
     );
@@ -212,7 +228,9 @@ export async function suggestVisibilityQuestions(
   if (english) {
     for (const problem of profile?.problems.slice(0, 3) ?? []) {
       add(
-        `What can help me address this problem? ${problem}`,
+        problem.endsWith("?")
+          ? problem
+          : `What are some ways to solve this problem? ${problem}`,
         category ?? problem,
         "Solve a problem",
         "Website audience needs · " + problem,
@@ -221,9 +239,16 @@ export async function suggestVisibilityQuestions(
       );
     }
     for (const fact of facts.slice(0, 5)) {
-      const audience = first([fact.audience, buyer])!;
-      const offering = first([fact.product, product])!;
-      const focus = first([category, offering])!;
+      const publicLabel = (value: string | undefined) =>
+        value && fact.text.includes(value) ? value : undefined;
+      const audience = first([publicLabel(fact.audience), buyer])!;
+      const offering = first([publicLabel(fact.product), product])!;
+      const focus = first([
+        publicLabel(fact.plan),
+        publicLabel(fact.product),
+        category,
+        offering,
+      ])!;
       add(
         `What should ${audience} consider when evaluating ${phrase(focus)}?`,
         focus,

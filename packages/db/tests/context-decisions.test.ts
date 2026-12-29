@@ -18,6 +18,7 @@ import {
   dueContext,
   finishContext,
   openDatabase,
+  libraryService,
   siteService,
   workspaceService,
 } from "../src";
@@ -772,6 +773,16 @@ test("Private decisions, public paraphrases, read-only viewers and revocation st
   ).rejects.toMatchObject({ status: 403 });
   const privateOnly = byText(await service.review(fact.id, "approve"), text);
   expect(await visible(new Date(), route)).toHaveLength(0);
+  const suggestions = async () =>
+    (
+      await libraryService(
+        db,
+        owner,
+        scope.workspaceId,
+        scope.projectId,
+      ).visibilitySetup()
+    ).suggestions;
+  expect(JSON.stringify(await suggestions())).not.toContain("Northwind");
   await expect(
     service.review(privateOnly.id, "approve", {
       route: defaultUtilityModel,
@@ -783,6 +794,11 @@ test("Private decisions, public paraphrases, read-only viewers and revocation st
   expect(result.map((f) => f.text)).toEqual([publicText]);
   expect(JSON.stringify(result)).not.toContain("Northwind");
   expect(JSON.stringify(result)).not.toContain(item.url);
+  const preview = await suggestions();
+  expect(preview.some((q) => q.evidence.includes(publicText))).toBe(true);
+  expect(preview.some((q) => q.text.includes(publicText))).toBe(false);
+  expect(JSON.stringify(preview)).not.toContain("Northwind");
+  expect(JSON.stringify(preview)).not.toContain(item.url);
   expect(await visible(new Date(), defaultUtilityModel)).toHaveLength(0);
   const other = await project();
   await expect(
@@ -795,6 +811,7 @@ test("Private decisions, public paraphrases, read-only viewers and revocation st
   await finishContext(db, lease, item);
   expect(await visible(new Date(), route)).toHaveLength(0);
   expect(JSON.stringify(await service.get())).not.toContain("Northwind");
+  expect(JSON.stringify(await suggestions())).not.toContain(publicText);
   await service.connect("google-docs", connection(), [item]);
   expect(byText(await service.get(), text).status).toBe("suggested");
   expect(await visible(new Date(), route)).toHaveLength(0);

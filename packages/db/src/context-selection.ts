@@ -109,12 +109,7 @@ export async function selectContext(
   return { routes, facts: await rankContext(tx, scope, task, permitted) };
 }
 
-export async function rankContext(
-  tx: Tx,
-  scope: ProviderScope,
-  { text, market }: Task,
-  permitted: PublicContextFact[],
-) {
+export function contextLocale(market: Market) {
   const { country, language } = market;
   const locale = keywordLocations[country];
   const markets = [country, locale.country, locale.label].map(normalized);
@@ -123,11 +118,23 @@ export async function rankContext(
   const languages = [language, language + "-" + country, languageName].map(
     normalized,
   );
+  const eligible = (f: PublicContextFact) =>
+    (!f.market || markets.includes(normalized(f.market))) &&
+    (!f.language || languages.includes(normalized(f.language)));
+  return { eligible, languageName };
+}
+
+export async function rankContext(
+  tx: Tx,
+  scope: ProviderScope,
+  { text, market }: Task,
+  permitted: PublicContextFact[],
+) {
+  const { eligible, languageName } = contextLocale(market);
   const subject = " " + normalized(text) + " ";
   const candidates = permitted.filter(
     (f) =>
-      (!f.market || markets.includes(normalized(f.market))) &&
-      (!f.language || languages.includes(normalized(f.language))) &&
+      eligible(f) &&
       [f.product, f.plan, f.audience].every(
         (v) => !v || subject.includes(" " + normalized(v) + " "),
       ),
