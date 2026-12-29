@@ -1,5 +1,12 @@
+import { execFileSync } from "node:child_process";
 import { expect, test, type Page } from "@playwright/test";
-import { baseURL, startApi, withSession } from "./api.js";
+import {
+  apiEnv,
+  baseURL,
+  connectOpenAI,
+  startApi,
+  withSession,
+} from "./api.js";
 import { fitsPhone, fixture, project } from "./traffic-fixtures.js";
 
 const headers = { Origin: baseURL };
@@ -407,5 +414,101 @@ test("An owner schedules future wording and withdraws it with a reason without a
     await expect(row).toContainText("Withdrawn");
     await row.click();
     await expect(page.getByRole("dialog")).toContainText("Contrat annulé.");
+  });
+});
+
+test("AI permission checks the saved route after a lost response and closes stale consent without submitting twice", async ({
+  page,
+}) => {
+  await withSession(page.context(), async ({ user }) => {
+    const { api, path, endpoint, workspaceId, projectId } = await website(
+      page,
+      user.id,
+    );
+    await connectOpenAI(page.request, api, false);
+    execFileSync(
+      "bun",
+      [
+        "--no-env-file",
+        "-e",
+        `
+      import { randomBytes, randomUUID } from "node:crypto";
+      import { readDatabaseConfig } from "@repo/config";
+      import { businessContext, openDatabase } from "./src";
+      const config=readDatabaseConfig(process.env);
+      if(!["localhost","127.0.0.1"].includes(new URL(config.DATABASE_URL).hostname)) throw new Error("Local fixture only");
+      const {user,workspaceId,projectId}=JSON.parse(await Bun.stdin.text());
+      const db=openDatabase(config);
+      try {
+        const context=businessContext(db,user,{workspaceId,projectId},randomBytes(32).toString("base64"));
+        const accountId=randomUUID();
+        const externalId=randomUUID();
+        await context.connect("google-docs",{userId:randomUUID(),accountId},[{
+          status:"ok",account:user.email,accountId,externalId,title:"Course facts",
+          url:"https://docs.google.com/document/d/"+externalId,
+          modifiedAt:null,author:user.name,cursor:null,
+          passages:[{location:"Course",text:"The plan includes workshops."}]
+        }]);
+      } finally { await db.close(); }
+    `,
+      ],
+      {
+        cwd: new URL("../../packages/db/", import.meta.url),
+        env: { PATH: apiEnv.PATH, DATABASE_URL: apiEnv.DATABASE_URL },
+        input: JSON.stringify({ user, workspaceId, projectId }),
+      },
+    );
+    const stale = await page.context().newPage();
+    try {
+      for (const tab of [stale, page]) {
+        await tab.goto(path + "&tab=sources");
+        await tab.getByRole("button", { name: "Set up AI" }).click();
+        await expect(
+          tab.getByRole("button", { name: "Allow extraction" }),
+        ).toBeEnabled();
+      }
+      let writes = 0;
+      await page.route(baseURL + endpoint, async (route) => {
+        const request = route.request();
+        if (
+          request.method() !== "POST" ||
+          request.postDataJSON().action !== "processing"
+        )
+          return route.continue();
+        writes++;
+        if (writes === 1) await expect(await route.fetch()).toBeOK();
+        await route.abort("connectionclosed");
+      });
+      await page.getByRole("button", { name: "Allow extraction" }).click();
+      const disable = page.getByRole("button", { name: "Turn off AI" });
+      await expect(disable).toBeEnabled();
+      await expect(page.getByText("AI permission updated.")).toBeVisible();
+      await expect(
+        page
+          .getByRole("alert")
+          .filter({
+            hasText:
+              /Could not save|Could not connect|Couldn’t confirm|permission differs/,
+          }),
+      ).toHaveCount(0);
+      await stale.evaluate(() => window.dispatchEvent(new Event("focus")));
+      await expect(
+        stale.getByRole("button", { name: "Turn off AI" }),
+      ).toBeVisible();
+      await expect(
+        stale.getByRole("button", { name: "Allow extraction" }),
+      ).toHaveCount(0);
+      expect(writes).toBe(1);
+      await disable.click();
+      await expect(
+        page
+          .getByRole("alert")
+          .filter({ hasText: "The saved AI permission differs" }),
+      ).toBeVisible();
+      await expect(disable).toBeEnabled();
+      expect(writes).toBe(2);
+    } finally {
+      await stale.close();
+    }
   });
 });

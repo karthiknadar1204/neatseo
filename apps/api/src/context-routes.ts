@@ -350,13 +350,11 @@ export function contextRoutes(
       return c.json({ ...data, skipped: results.length - saved.length });
     }
     const { id, action } = command;
-    if (action === "processing") await store.processing(id, command.route);
+    let dispatch = action === "resume" || action === "sync";
+    if (action === "processing")
+      dispatch = await store.processing(id, command.route);
     else await release(await store.control(id, action));
-    if (
-      action === "resume" ||
-      action === "sync" ||
-      (action === "processing" && command.route)
-    ) {
+    if (dispatch) {
       await workflows
         ?.context?.(id)
         .catch(() =>

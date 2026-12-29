@@ -411,7 +411,13 @@ function Source({
       </div>
       {provider && (
         <Processing
-          key={[source.id, route?.supplier, route?.model].join("-")}
+          key={[
+            source.id,
+            route?.supplier,
+            route?.model,
+            source.ai?.supplier,
+            source.ai?.model,
+          ].join("-")}
           source={source}
           route={route}
           actions={actions}

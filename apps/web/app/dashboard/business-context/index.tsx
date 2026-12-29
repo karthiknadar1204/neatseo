@@ -44,6 +44,18 @@ const notices = {
   disconnect: "Source disconnected.",
 } satisfies Record<ContextCommand["action"], string>;
 
+type Processing = Extract<ContextCommand, { action: "processing" }>;
+
+function matchesPermission(data: BusinessContext, { id, route }: Processing) {
+  const source = data.sources.find((s) => s.id === id);
+  return (
+    !!source &&
+    data.canManage &&
+    source.ai?.supplier === route?.supplier &&
+    source.ai?.model === route?.model
+  );
+}
+
 function Loading() {
   return (
     <div
@@ -79,6 +91,7 @@ export function BusinessContextPage({
   const [notice, setNotice] = useState("");
   const [partialImport, setPartialImport] = useState("");
   const [operation, setOperation] = useState<ContextCommand["action"]>();
+  const [checking, check] = useState<Processing>();
   const { run, error, pending, clearError } = useMutation();
   const syncing = data?.sources.some(
     (s) =>
@@ -108,6 +121,7 @@ export function BusinessContextPage({
         if (signal.aborted) return;
         if ([401, 403, 404].includes(response.status)) {
           setData(null);
+          check(undefined);
           setFailure(
             "Sign in with an account that has access to this project.",
           );
@@ -118,18 +132,29 @@ export function BusinessContextPage({
         if (!signal.aborted) {
           setData(next);
           setFailure("");
+          if (checking) {
+            check(undefined);
+            if (matchesPermission(next, checking))
+              setNotice(notices.processing);
+            else
+              setFailure(
+                "The saved AI permission differs from your request. Review the current source and model before trying again.",
+              );
+          }
         }
       } catch {
         if (!signal.aborted)
           setFailure(
-            "Couldn’t load the latest business context. Check your connection and try again.",
+            checking
+              ? "Couldn’t confirm the saved AI permission. Try again to check the current setting."
+              : "Couldn’t load the latest business context. Check your connection and try again.",
           );
       } finally {
         loading = false;
         if (!signal.aborted) retry(false);
       }
     }
-    if (reload || error) void load();
+    if (reload || error || checking) void load();
     const timer = syncing ? window.setInterval(load, 5000) : undefined;
     window.addEventListener("focus", load);
     return () => {
@@ -137,23 +162,40 @@ export function BusinessContextPage({
       window.clearInterval(timer);
       controller.abort();
     };
-  }, [path, pending, syncing, reload, error]);
+  }, [path, pending, syncing, reload, error, checking]);
 
   function submit(command: ContextCommand, done?: () => void) {
+    if (pending || checking) return;
+    if (
+      command.action === "processing" &&
+      data &&
+      matchesPermission(data, command)
+    ) {
+      done?.();
+      return;
+    }
     setOperation(command.action);
     setNotice("");
     run(async (send) => {
-      const response = await send(path, "POST", command, {
-        CONTEXT_CHANGED:
-          "This selection changed. Review the latest version before saving again.",
-        CONTEXT_CONSENT_REQUIRED:
-          "Review the latest AI permissions for this source.",
-        CONTEXT_PREVIEW_EXPIRED:
-          "This connection expired. Cancel and connect again.",
-        CONTEXT_UNAVAILABLE:
-          "This source is unavailable. Check its access and try again.",
-      });
-      const next: BusinessContext = await response.json();
+      let next: BusinessContext;
+      try {
+        const response = await send(path, "POST", command, {
+          CONTEXT_CHANGED:
+            "This selection changed. Review the latest version before saving again.",
+          CONTEXT_CONSENT_REQUIRED:
+            "Review the latest AI permissions for this source.",
+          CONTEXT_PREVIEW_EXPIRED:
+            "This connection expired. Cancel and connect again.",
+          CONTEXT_UNAVAILABLE:
+            "This source is unavailable. Check its access and try again.",
+        });
+        next = await response.json();
+      } catch (cause) {
+        if (command.action !== "processing") throw cause;
+        check(command);
+        done?.();
+        return;
+      }
       if (
         command.action === "review" &&
         new URL(location.href).searchParams.get("compare") === command.id
@@ -177,7 +219,13 @@ export function BusinessContextPage({
       done?.();
     });
   }
-  const actions = { path, pending, error, clear: clearError, submit };
+  const actions = {
+    path,
+    pending: pending || !!checking,
+    error,
+    clear: clearError,
+    submit,
+  };
   const proposed = data?.facts.filter(needsReview).length;
   return (
     <div className="@container grid min-w-0 grid-cols-1 gap-5 text-sm wrap-anywhere">
@@ -192,7 +240,7 @@ export function BusinessContextPage({
         {data?.canManage && (
           <Button
             variant="outline"
-            disabled={pending}
+            disabled={actions.pending}
             onClick={() => submit({ action: "refresh" })}
           >
             <RefreshCw
@@ -208,7 +256,7 @@ export function BusinessContextPage({
         className="pointer-events-none fixed bottom-5 left-1/2 z-50 max-w-[calc(100%-2rem)] -translate-x-1/2 rounded-lg bg-popover px-4 py-2 text-center text-sm text-primary shadow-md ring-1 ring-border empty:hidden"
         role="status"
       >
-        {notice}
+        {checking && !failure ? "Checking saved AI permission…" : notice}
       </p>
       {data?.canManage && tab === "sources" && partialImport && (
         <div

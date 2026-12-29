@@ -464,6 +464,25 @@ test("Removing one of several equivalent sources drops its private quotation fro
   expect(await visible(new Date(), route)).toHaveLength(0);
 });
 
+test("Repeating consent after a lost response preserves the active import and requests no second job", async () => {
+  const p = await project();
+  const { service, route } = p;
+  const { source, item } = await attach(
+    p,
+    "notion",
+    "An annual plan is available.",
+  );
+  expect(await service.processing(source.id, route)).toBe(true);
+  const lease = await start(source.id);
+  expect(await service.processing(source.id, route)).toBe(false);
+  await finishContext(db, lease, item, vault);
+  expect(await service.processing(source.id, route)).toBe(false);
+  expect(await dueContext(db, source.id)).toHaveLength(0);
+  expect(
+    (await service.get()).sources.find((s) => s.id === source.id)?.status,
+  ).toBe("current");
+});
+
 test("Revoking the project model key prevents reopening an old grant and reusing a cached public projection", async () => {
   const p = await project();
   const { route, credential, service, visible } = p;

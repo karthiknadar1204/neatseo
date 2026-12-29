@@ -239,10 +239,10 @@ export function businessContext(
             !sameRoute(route, await contextRoute(tx, scope)))
         )
           rejectChange();
-        if (!route && !source.sync?.ai) return;
+        if (route ? sameRoute(source.sync?.ai, route) : !source.sync?.ai)
+          return false;
         const until = source.sync?.retryUntil;
         const waiting = until && until > Date.now();
-        const changed = !sameRoute(source.sync?.ai, route ?? undefined);
         const existing = source.sync?.analysis;
         await tx
           .update(sources)
@@ -254,19 +254,18 @@ export function businessContext(
               ...source.sync,
               ai: route ?? undefined,
               checkpoint: undefined,
-              analysis:
-                existing && changed ? { ...existing, results: {} } : existing,
+              analysis: existing && { ...existing, results: {} },
               analysisRetry: !!route,
             },
           })
           .where(eq(sources.id, id));
-        if (changed)
-          await reconcileFacts(
-            tx,
-            scope,
-            await readSources(tx, scope),
-            await localContext(tx, scope),
-          );
+        await reconcileFacts(
+          tx,
+          scope,
+          await readSources(tx, scope),
+          await localContext(tx, scope),
+        );
+        return !!route && !waiting;
       }),
     connect: (
       provider: ContextProvider,
