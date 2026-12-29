@@ -188,7 +188,15 @@ function nextVersion(
     uses,
     createdAt: now,
     retiredAt: null,
-    detail: retained?.detail ?? group?.detail ?? null,
+    detail: retained?.detail
+      ? {
+          ...retained.detail,
+          proposal:
+            retained.detail.decision === "correct"
+              ? retained.detail.proposal
+              : group?.detail?.proposal,
+        }
+      : (group?.detail ?? null),
     reviewerId: retained?.reviewerId ?? null,
     reviewer: retained?.reviewer ?? null,
     decidedAt: retained?.decidedAt ?? null,
@@ -292,7 +300,9 @@ function present(
   affected: Map<string, ContextReference[]>,
   now: Date,
 ) {
-  const activity: Omit<BusinessContext["activity"][number], "id">[] = [];
+  const activity: (Omit<BusinessContext["activity"][number], "id"> & {
+    identity?: string;
+  })[] = [];
   const counts = new Map<string, number>();
   for (const doc of byDoc.values()) {
     const source = bySource.get(doc.sourceId);
@@ -357,6 +367,7 @@ function present(
     if (analysis && visible(s))
       for (const receipt of analysis.receipts)
         activity.push({
+          identity: receipt.id,
           at: receipt.at,
           status: receipt.status,
           title: "Claim extraction · " + title,
@@ -372,7 +383,34 @@ function present(
   }
   const output: ContextFact[] = [];
   const versions = new Map<string, ContextVersion[]>();
+  const replaced = new Set<string>();
   for (const row of rows) {
+    if (
+      row.retiredAt ||
+      row.status !== "withdrawn" ||
+      row.detail?.decision ||
+      row.uses.length
+    )
+      continue;
+    const original = rows.find((r) => r.id === row.previous);
+    if (!original || original.decidedAt || original.detail?.proposal) continue;
+    if (
+      row.proofs.every((p) => {
+        const doc = byDoc.get(p.documentId);
+        const source = doc && bySource.get(doc.sourceId);
+        const passage = doc?.passages[p.index];
+        return (
+          source &&
+          passage &&
+          !doc?.retiredAt &&
+          contextClaims(source, passage) !== undefined
+        );
+      })
+    )
+      replaced.add(row.key);
+  }
+  for (const row of rows) {
+    if (replaced.has(row.key)) continue;
     const evidence: ContextEvidence[] = [];
     let passage: ContextPassage | undefined;
     for (const proof of row.proofs) {
@@ -409,6 +447,12 @@ function present(
       ...row.detail,
       ...relation,
     };
+    if (
+      detail.proposal &&
+      detail.decision !== "correct" &&
+      !evidence.some((e) => e.text.includes(detail.proposal!))
+    )
+      detail.proposal = undefined;
     const version: ContextVersion = {
       id: row.id,
       text: detail.proposal ?? passage.claim ?? passage.text,
@@ -460,6 +504,7 @@ function present(
         articles.push(a);
     for (const a of articles)
       activity.push({
+        identity: a.articleId,
         at: version.at,
         title: "Linked to " + a.title,
         detail: a.section + " · Revision " + a.revision,
@@ -480,14 +525,15 @@ function present(
     facts: output,
     sources: sources.sort((a, b) => a.title.localeCompare(b.title)),
     activity: activity
-      .map((e) => ({
+      .map(({ identity, ...e }) => ({
         ...e,
         id: contextDigest([
           e.at,
           e.factId,
           e.sourceId,
           e.documentId,
-          e.factId ? e.detail : null,
+          identity,
+          identity && e.factId ? e.detail : null,
         ]),
       }))
       .sort((a, b) => b.at.localeCompare(a.at)),

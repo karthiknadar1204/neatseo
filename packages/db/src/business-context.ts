@@ -16,7 +16,7 @@ import {
   type SourceRow,
 } from "./context-schema";
 import { localContext } from "./context-local";
-import { executionPlan } from "./automation";
+import { contextRoute } from "./context-public";
 import { rejectChange, sameRoute } from "./context-relations";
 import { recheckContextArticles } from "./context-dependencies";
 import {
@@ -78,23 +78,6 @@ export function businessContext(
 ) {
   const { workspaceId, projectId } = scope;
   const { scoped } = tenant(database, actor);
-  async function extractor(tx: Tx) {
-    const selected = await executionPlan(tx, scope, "extractor").catch(
-      (error: unknown) => {
-        if (
-          error instanceof WorkspaceError &&
-          error.code === "CONNECTION_UNAVAILABLE"
-        )
-          return null;
-        throw error;
-      },
-    );
-    if (selected)
-      return {
-        supplier: selected.primary.supplier,
-        model: selected.primary.model,
-      };
-  }
   const write = <T>(run: (tx: Tx) => Promise<T>) =>
     scoped(workspaceId, projectId, "write", async (tx, role) => {
       owner(role);
@@ -113,7 +96,7 @@ export function businessContext(
       refresh,
     });
     const { site, company, description, products, audiences, verified } = local;
-    const route = await extractor(tx);
+    const route = await contextRoute(tx, scope);
     const data = await reconcileFacts(
       tx,
       scope,
@@ -253,7 +236,7 @@ export function businessContext(
           (!source.sealed ||
             source.sync?.withhold ||
             ["paused", "reconnect"].includes(source.status) ||
-            !sameRoute(route, await extractor(tx)))
+            !sameRoute(route, await contextRoute(tx, scope)))
         )
           rejectChange();
         if (!route && !source.sync?.ai) return;

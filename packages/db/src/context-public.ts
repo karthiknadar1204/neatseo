@@ -1,3 +1,5 @@
+import { executionPlan } from "./automation";
+import { WorkspaceError } from "./tenant";
 import type { ContextClaim, ContextKind, ModelRoute } from "@repo/contracts";
 import { and, isNull } from "drizzle-orm";
 import { contextClaims } from "./context-analysis-claims";
@@ -69,6 +71,24 @@ export function proofSet(
   return { claims, available };
 }
 
+export async function contextRoute(tx: Tx, scope: ProviderScope) {
+  const selected = await executionPlan(tx, scope, "extractor").catch(
+    (error: unknown) => {
+      if (
+        error instanceof WorkspaceError &&
+        error.code === "CONNECTION_UNAVAILABLE"
+      )
+        return null;
+      throw error;
+    },
+  );
+  if (selected)
+    return {
+      supplier: selected.primary.supplier,
+      model: selected.primary.model,
+    };
+}
+
 export async function publicContextFacts(
   tx: Tx,
   scope: ProviderScope,
@@ -86,7 +106,8 @@ export async function publicContextFacts(
       sameRoute(r.detail.route, route) &&
       validStatus(r, at) === "approved",
   );
-  if (!eligible.length) return result;
+  if (!eligible.length || !sameRoute(route, await contextRoute(tx, scope)))
+    return result;
   const bySource = new Map(
     (await readSources(tx, scope)).map((s) => [s.id, s]),
   );
