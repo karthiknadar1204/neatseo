@@ -215,6 +215,29 @@ test("Overview availability counts observed answer surfaces before extraction an
   expect(result.eligible).toBe(1);
 });
 
+test("Google AI Mode citations count independently of Overview appearances and trends", () => {
+  const overview = reportRecord.parse({
+    ...question,
+    model: "Google Search",
+    login: "unknown",
+    market: "United States",
+  });
+  const mode = reportRecord.parse({
+    ...overview,
+    target: "google-mode",
+    assistant: "Google AI Mode",
+    owned: true,
+    exact: true,
+  });
+  const metrics = calculateMetrics([mode, absent("no_overview")]);
+  expect(metrics.overview).toMatchObject({ numerator: 0, denominator: 1 });
+  expect(metrics.exactPage).toMatchObject({ numerator: 1, denominator: 1 });
+  expect(comparePeriods([overview], [mode])).toMatchObject({
+    matchedQuestions: 0,
+    reasons: { access: 2 },
+  });
+});
+
 test("the topic mean gives a question with two answers equal weight to one with ten", () => {
   const records = [
     ...series(question.promptId, 10, 9),

@@ -380,7 +380,7 @@ test("an unavailable app cannot be replaced by a model API or bought as partial 
     expect(app).toMatchObject({
       channel: "app",
       supplier: "dataforseo",
-      login: id === "google-mode" ? "signed-out" : "unknown",
+      login: "unknown",
       price: null,
     });
     expect(app?.unavailable).toBeTruthy();
@@ -1426,6 +1426,7 @@ for (const [supplier, target, model, amount] of [
   ["dataforseo", "app", "Web app", 4000],
   ["dataforseo", "gemini-app", "Web app", 4000],
   ["dataforseo", "google-overview", "Google Search", 4000],
+  ["dataforseo", "google-mode", "Google Search", 4000],
 ] as const) {
   test(
     "verified project keys unlock " + target + " only for the paying project",
@@ -1469,8 +1470,7 @@ for (const [supplier, target, model, amount] of [
             .eligible,
         ).toBe(0);
         expect(
-          (await spending.preview({ ...customer, targetIds: ["google-mode"] }))
-            .eligible,
+          (await spending.preview({ ...customer, language: "fr" })).eligible,
         ).toBe(0);
       }
       const { quote, input } = await request(customer);
@@ -1515,6 +1515,89 @@ for (const [supplier, target, model, amount] of [
     30000,
   );
 }
+
+test("one-off Google checks work before verification and keep an absent Overview separate from AI Mode", async () => {
+  const { w, p, checks, spending, plan } = await setup();
+  const key = await projectCredential(api, owner, w, p, "dataforseo", vault);
+  const market = "United States";
+  const quote = await spending.preview({
+    ...plan,
+    connectionId: key.id,
+    targetIds: ["google-overview", "google-mode"],
+    markets: [market],
+  });
+  expect(quote).toMatchObject({ eligible: 2, cost: { total: 8000 } });
+  const consent = {
+    quoteId: quote.id,
+    setVersion: quote.setVersion!,
+    requestKey: crypto.randomUUID(),
+  };
+  await expect(
+    checks.createSchedule({
+      ...consent,
+      timing: {
+        time: "10:30",
+        timeZone: "UTC",
+        weekday: null,
+        cadence: "daily",
+      },
+      missed: "skip",
+      monthlyLimitMicros: quote.cost.total,
+    }),
+  ).rejects.toMatchObject({ code: "SITE_VERIFICATION_REQUIRED" });
+  const { id } = await checks.start(consent);
+  const rows = await checks.comparison(id);
+  expect(rows.map((r) => r.route.id)).toEqual(quote.plan.targetIds);
+  for (const row of rows) {
+    const job = (await runner.claim(row.id))!;
+    expect(job.credential?.id).toBe(key.id);
+    const receipt = crypto.randomUUID();
+    await runner.record(row.id, job.lease, {
+      state: "final",
+      id: receipt,
+      raw: JSON.stringify({ id: receipt }),
+    });
+    await db`update checks set due_at=now()-interval '1 second' where id=${row.id}`;
+    const received = (await runner.claim(row.id))!;
+    const mode = row.route.id === "google-mode";
+    expect(
+      await runner.complete(row.id, received.lease, {
+        outcome: mode ? "answered" : "no_overview",
+        error: null,
+        costMicros: 4000,
+        proposals: null,
+        capture: {
+          observedMarket: market,
+          observedLogin: null,
+          searchRan: true,
+          citationsComplete: mode ? true : null,
+          queriesCaptured: null,
+          domains: [],
+        },
+        answer: mode ? answerData("Use an accounting journal.") : null,
+      }),
+    ).toBe(true);
+  }
+  await analyzeRetained(1);
+  expect(await checks.progress(id)).toMatchObject({
+    pending: 0,
+    spentMicros: 8000,
+  });
+  const reports = reportService(api, owner, w, p);
+  const overview = await reports.visibility({
+    target: "google-overview",
+    market,
+  });
+  const mode = await reports.visibility({ target: "google-mode", market });
+  expect(overview.metrics).toMatchObject({
+    eligible: 0,
+    overview: { numerator: 0, denominator: 1 },
+  });
+  expect(mode.metrics).toMatchObject({
+    eligible: 1,
+    overview: { denominator: 0 },
+  });
+});
 
 function answerData(text: string) {
   return {

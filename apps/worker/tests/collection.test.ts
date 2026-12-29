@@ -5,7 +5,10 @@ import { completeCollection, submitCollection } from "../src/collection";
 type Request = Parameters<typeof completeCollection>[1];
 
 function request(id: string): Request {
-  const model = id === "google-overview" ? "Google Search" : "Web app";
+  const model =
+    id === "google-overview" || id === "google-mode"
+      ? "Google Search"
+      : "Web app";
   return {
     route: {
       id,
@@ -234,7 +237,7 @@ test("Google credits resolved publishers and leaves redirect-only references una
 test("unknown sessions are limited to approved US customer routes", async () => {
   const input = request("app");
   for (const blocked of [
-    request("google-mode"),
+    { ...request("google-mode"), market: "India" },
     { ...input, market: "India" },
     { ...input, funding: "trial" as const },
     {
@@ -302,7 +305,17 @@ test("AI Mode requires its own verified route, result and search parameters", ()
       citations: [{ url: source.url }],
     },
   });
-  expect(completeCollection(raw, base).answer).toBeNull();
+  expect(completeCollection(raw, base)).toMatchObject({
+    outcome: "answered",
+    capture: { observedLogin: null, citationsComplete: true },
+  });
+  expect(
+    completeCollection(raw, {
+      ...base,
+      model: "Other",
+      route: { ...base.route, model: "Other" },
+    }).answer,
+  ).toBeNull();
   expect(
     completeCollection(raw, {
       ...input,

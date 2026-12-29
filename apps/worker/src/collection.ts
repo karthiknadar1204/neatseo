@@ -26,7 +26,9 @@ function target(input: RequestSpec) {
         route.login === "unknown" &&
         market === "United States" &&
         input.funding === "customer" &&
-        ["app", "gemini-app", "google-overview"].includes(route.id)
+        ["app", "gemini-app", "google-overview", "google-mode"].includes(
+          route.id,
+        )
       )) ||
     input.purpose !== "measurement" ||
     route.search !== input.search ||
@@ -52,11 +54,13 @@ function target(input: RequestSpec) {
     case "gemini-app":
       return { path: "ai_optimization/gemini/llm_scraper", body: fields };
     case "google-mode":
+      if (route.model !== "Google Search" || !input.search) return null;
       return {
         path: "serp/google/ai_mode",
         body: { ...fields, device: "desktop", resolve_goto_urls: true },
       };
     case "google-overview":
+      if (route.model !== "Google Search" || !input.search) return null;
       return {
         path: "serp/google/organic",
         body: {
