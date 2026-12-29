@@ -177,7 +177,7 @@ export async function storeDocuments(
           JSON.stringify(batch.connection),
           batch.key,
         );
-      record.nextAt = new Date(now.getTime() + 86400000);
+      record.nextAt = new Date(now.getTime() + 3_600_000);
     }
     updates.push(record);
     if (existing?.hash === hash) {

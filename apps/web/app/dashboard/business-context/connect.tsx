@@ -175,7 +175,7 @@ export function Connect({
           <p className="text-xs text-muted-foreground">
             {drive
               ? "Drive change tracking is on. Neatseo checks changes against your selected document IDs."
-              : "Neatseo checks each selected document daily without Drive change tracking."}
+              : "Neatseo checks each selected document hourly without Drive change tracking."}
           </p>
         )}
         {preview ? (

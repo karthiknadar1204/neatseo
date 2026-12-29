@@ -195,7 +195,7 @@ function SourceControls({
 function scopeLabel(source: ContextSource) {
   switch (source.provider) {
     case "google-docs":
-      return source.drive ? "Drive change tracking" : "Daily document check";
+      return source.drive ? "Drive change tracking" : "Hourly document check";
     case "notion":
       return source.descendants
         ? "Includes child pages and database entries"

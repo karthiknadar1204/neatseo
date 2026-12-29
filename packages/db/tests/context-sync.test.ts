@@ -84,6 +84,28 @@ async function start(sourceId: string) {
   return lease;
 }
 
+test("Each connected source schedules its next check one hour after import and each successful sync", async () => {
+  const service = await project();
+  for (const provider of ["slack", "notion", "google-docs"] as const) {
+    const item = snapshot(provider, "The studio offers training.");
+    await service.connect(provider, connection(), [item]);
+    const checkSchedule = async () => {
+      const { id, nextAt, succeededAt } = required(
+        (await service.get()).sources.find((s) => s.provider === provider),
+      );
+      const delay =
+        Date.parse(required(nextAt)) - Date.parse(required(succeededAt));
+      expect(delay).toBe(3_600_000);
+      expect(await dueContext(api, id)).toEqual([]);
+      return id;
+    };
+    const id = await checkSchedule();
+    await service.control(id, "sync");
+    await finishContext(api, await start(id), item);
+    await checkSchedule();
+  }
+});
+
 test("A changed price replaces one proof and preserves the other origin, decision and project boundary", async () => {
   const projectA = await project(),
     projectB = await project();
