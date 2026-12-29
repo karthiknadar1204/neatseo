@@ -2,6 +2,8 @@
 import {
   can,
   projectHref,
+  supplier,
+  supplierLabels,
   type VisibilityData,
   type VisibilityQuery,
   type VisibilitySample,
@@ -19,6 +21,22 @@ import { Choice } from "./planner-fields";
 import { SearchEvidence } from "./search-evidence";
 import { Evidence } from "./evidence";
 import { Summary, ChannelList, Results, Decisions } from "./results";
+
+function channelOption({
+  target,
+  assistant,
+  channel,
+  supplier: id,
+}: VisibilityData["options"][number]) {
+  const parsed = supplier.safeParse(id);
+  const provider = parsed.success ? supplierLabels[parsed.data] : id;
+  const detail = {
+    app: "App via " + provider,
+    api: provider + " API",
+    router: "Routed via " + provider,
+  }[channel];
+  return { value: target, label: assistant, detail };
+}
 
 const tabs = ["Overview", "Questions", "Competitors", "Citations"];
 type Props = {
@@ -96,26 +114,15 @@ export function Visibility({
     samples.find((s) => s.checkId === check) ??
     data.gapSamples?.find((s) => s.checkId === check);
   const channels = Array.from(
-    new Map(
-      data.options.map((o) => [
-        o.target,
-        {
-          value: o.target,
-          label:
-            o.assistant +
-            " · " +
-            (o.channel === "app"
-              ? "App"
-              : o.channel === "router"
-                ? "Router"
-                : "API"),
-        },
-      ]),
-    ).values(),
+    new Map(data.options.map((o) => [o.target, channelOption(o)])).values(),
   );
   const appOptions = data.options.filter((o) => o.channel === "app");
   if (citations && appOptions.length)
-    channels.unshift({ value: "all-apps", label: "All assistant apps" });
+    channels.unshift({
+      value: "all-apps",
+      label: "All assistant apps",
+      detail: "",
+    });
   const dimensions = allApps ? appOptions : data.options;
   const markets = Array.from(
     new Set(dimensions.map((o) => o.market)),

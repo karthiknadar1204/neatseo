@@ -33,6 +33,8 @@ type Props = {
   market?: string;
 };
 type Overviews = GoogleSearchEvidence["overviews"];
+const panel =
+  "grid min-w-0 content-start gap-2 p-5 leading-relaxed text-muted-foreground";
 const amounts = new Intl.NumberFormat("en", { maximumFractionDigits: 2 });
 const percents = new Intl.NumberFormat("en", {
   style: "percent",
@@ -116,8 +118,8 @@ function Results({
     ...(keywordCountry ? { keywordCountry } : {}),
   });
   return (
-    <Card className="grid grid-cols-1 gap-0 divide-y p-0 text-sm leading-relaxed text-muted-foreground xl:grid-cols-3 xl:divide-x xl:divide-y-0">
-      <div className="grid content-start gap-2 p-5">
+    <div className="grid grid-cols-1 gap-3 sm:gap-4 xl:grid-cols-3">
+      <Card className={panel}>
         <h3 className="flex items-center gap-2 font-medium text-foreground">
           <Globe className="size-4" />
           Google AI Overviews
@@ -162,8 +164,8 @@ function Results({
             <ArrowRight />
           </Link>
         </div>
-      </div>
-      <div className="grid content-start gap-2 p-5">
+      </Card>
+      <Card className={panel}>
         <h3 className="flex items-center gap-2 font-medium text-foreground">
           <FileSearch className="size-4" />
           Google AI search
@@ -201,8 +203,8 @@ function Results({
           Search Console
           <ArrowRight />
         </Link>
-      </div>
-      <div className="grid min-w-0 content-start gap-2 p-5">
+      </Card>
+      <Card className={panel}>
         <h3 className="flex items-center gap-2 font-medium text-foreground">
           <UsersRound className="size-4" />
           AI referrals in GA4
@@ -251,8 +253,8 @@ function Results({
           Traffic
           <ArrowRight />
         </Link>
-      </div>
-    </Card>
+      </Card>
+    </div>
   );
 }
 

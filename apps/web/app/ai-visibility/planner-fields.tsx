@@ -17,7 +17,7 @@ export function Choice({
   label: string;
   value: string;
   compact?: boolean;
-  options: { value: string; label: string }[];
+  options: { value: string; label: string; detail?: string }[];
   change: (v: string) => void;
 }) {
   return (
@@ -25,7 +25,10 @@ export function Choice({
       {!compact && label}
       <Select
         value={value}
-        items={options}
+        items={options.map(({ value, label, detail }) => ({
+          value,
+          label: detail ? label + " · " + detail : label,
+        }))}
         onValueChange={(v) => v && change(v)}
       >
         <SelectTrigger className="w-full text-foreground" aria-label={label}>
@@ -33,8 +36,21 @@ export function Choice({
         </SelectTrigger>
         <SelectContent alignItemWithTrigger={false}>
           {options.map((opt) => (
-            <SelectItem key={opt.value} value={opt.value}>
-              {opt.label}
+            <SelectItem
+              key={opt.value}
+              value={opt.value}
+              className={opt.detail ? "py-2" : undefined}
+            >
+              {opt.detail ? (
+                <span className="flex flex-1 flex-wrap items-baseline justify-between gap-x-5 gap-y-0.5">
+                  <span>{opt.label}</span>
+                  <span className="text-xs text-muted-foreground">
+                    {opt.detail}
+                  </span>
+                </span>
+              ) : (
+                opt.label
+              )}
             </SelectItem>
           ))}
         </SelectContent>

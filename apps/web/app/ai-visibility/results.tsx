@@ -50,7 +50,7 @@ function Measure({
   reason: string;
 }) {
   return (
-    <div className="flex min-w-0 flex-col gap-2 p-4">
+    <Card className="min-w-0 gap-2 p-4">
       <span className="text-sm text-muted-foreground">{label}</span>
       <strong
         className={
@@ -64,7 +64,7 @@ function Measure({
       <span className="mt-auto text-xs text-muted-foreground">
         {m.denominator ? m.numerator + " of " + m.denominator : reason}
       </span>
-    </div>
+    </Card>
   );
 }
 export function Summary({ data }: Props) {
@@ -76,7 +76,7 @@ export function Summary({ data }: Props) {
       aria-label="Visibility measurements"
       className="grid gap-4 text-sm tabular-nums"
     >
-      <Card className="grid grid-cols-2 gap-px overflow-hidden bg-border py-0 shadow-none *:bg-card lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
         <Measure
           label="Brand mentions"
           m={m.mentionRate}
@@ -97,7 +97,7 @@ export function Summary({ data }: Props) {
           m={m.exactPage}
           reason="Needs a target and complete capture"
         />
-      </Card>
+      </div>
       <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground">
         <span>
           Observed{" "}

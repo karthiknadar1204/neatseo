@@ -49,6 +49,26 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
     await expect(
       page.getByRole("region", { name: "Visibility measurements" }),
     ).toContainText("Brand mentions");
+    const measurements = page
+      .getByRole("region", { name: "Visibility measurements" })
+      .locator('[data-slot="card"]');
+    await expect(measurements).toHaveCount(4);
+    const gap = await measurements.evaluateAll(
+      ([first, second]) =>
+        second!.getBoundingClientRect().left -
+        first!.getBoundingClientRect().right,
+    );
+    expect(gap).toBeGreaterThanOrEqual(12);
+    const channel = page.getByRole("combobox", {
+      name: "Channel",
+      exact: true,
+    });
+    await expect(channel).toContainText("OpenAI API");
+    await channel.click();
+    await expect(
+      page.getByRole("option", { name: /nano.*OpenAI API/ }),
+    ).toBeVisible();
+    await page.keyboard.press("Escape");
     await page.getByRole("tab", { name: "Site citations" }).click();
     await expect(
       page.getByRole("slider", { name: "Site citations by date" }),
@@ -156,7 +176,14 @@ test("59C · AI visibility keeps filters across sections and opens the saved ans
     await page.keyboard.press("Escape");
     await expect(evidence).toBeHidden();
     await page.setViewportSize({ width: 390, height: 844 });
+    await tabs.getByRole("link", { name: "Overview" }).click();
+    await expect(measurements).toHaveCount(4);
+    await channel.click();
+    await expect(
+      page.getByRole("option", { name: /nano.*OpenAI API/ }),
+    ).toBeInViewport();
     await fitsPhone(page);
+    await page.keyboard.press("Escape");
   });
 });
 
