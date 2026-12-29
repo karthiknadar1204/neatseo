@@ -224,6 +224,8 @@ export type ArticleDetail = ArticleSummary & {
   draft: ArticleDraft | null;
   unread: EvidenceUnread[];
   receipts: {
+    startedAt?: string;
+    preview?: string;
     step: string;
     provider: string;
     id: string;

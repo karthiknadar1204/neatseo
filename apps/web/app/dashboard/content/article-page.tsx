@@ -330,6 +330,7 @@ function Review({
     url.searchParams.set("tab", tab);
     window.history.replaceState(null, "", url);
   }, [params, tab]);
+  const [receiptFilter, showReceipts] = useState("");
   const [providers, setProviders] = useState<unknown[]>([]);
   useEffect(() => {
     if (tab !== "activity") return;
@@ -742,7 +743,11 @@ function Review({
               <TabsContent value="activity">
                 {tab === "activity" && (
                   <>
-                    <ArticleActivity article={data} open={change} />
+                    <ArticleActivity
+                      article={data}
+                      open={change}
+                      showReceipts={showReceipts}
+                    />
                     <Revisions
                       data={data}
                       restore={canChange ? confirm : null}
@@ -777,6 +782,8 @@ function Review({
                             {reason && reason !== message && <p>{reason}</p>}
                           </div>
                           <Receipts
+                            key={receiptFilter}
+                            initialFilter={receiptFilter}
                             article={data}
                             tracePath={
                               editable ? path + "/" + id + "/trace" : null

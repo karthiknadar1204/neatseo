@@ -248,7 +248,9 @@ function openRevision() {
 export function ArticleActivity({
   article,
   open,
+  showReceipts,
 }: {
+  showReceipts: (filter: string) => void;
   article: ArticleDetail;
   open: (tab: string) => void;
 }) {
@@ -276,7 +278,7 @@ export function ArticleActivity({
   );
   const receipts = term
     ? article.receipts.filter((r) =>
-        [r.provider, r.status, r.step, stepTitle(r.step), r.id]
+        [r.provider, r.status, r.step, stepTitle(r.step), r.id, r.preview]
           .join(" ")
           .toLowerCase()
           .includes(term),
@@ -303,15 +305,17 @@ export function ArticleActivity({
               ].join(" · ")}
         </p>
       )}
-      {receipts.length > 0 && (
+      {(!term ? article.receipts.length > 0 : receipts.length > 0) && (
         <a
           className="text-sm text-primary hover:underline"
           href="#provider-activity"
+          onClick={() => showReceipts(query.trim())}
         >
           View provider activity ·{" "}
-          {Array.from(new Set(receipts.map((r) => stepTitle(r.step)))).join(
-            ", ",
-          )}
+          {term
+            ? receipts.length + (receipts.length === 1 ? " match" : " matches")
+            : article.receipts.length +
+              (article.receipts.length === 1 ? " request" : " requests")}
         </a>
       )}
       <ol aria-label="Article activity" className="grid min-w-0">

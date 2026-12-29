@@ -1,3 +1,4 @@
+import { articleRequestId, tracePreviews } from "./trace-previews";
 import { articleTrace } from "./provider-trace";
 import { currentReview } from "./article-review-state";
 import { articleState } from "@repo/contracts";
@@ -400,8 +401,12 @@ export function articleService(
           editorial: runs.editorial,
           unread: runs.unread,
           receipts: sql<
-            ArticleDetail["receipts"]
-          >`(select coalesce(jsonb_agg(r),'[]'::jsonb) from jsonb_each(${runs.memo}) m,jsonb_array_elements(m.value->'receipts') r)`,
+            Array<{
+              receipt: ArticleDetail["receipts"][number];
+              key: string;
+              retry: number | null;
+            }>
+          >`(select coalesce(jsonb_agg(jsonb_build_object('receipt', r, 'key',m.key,'retry',m.value->'retry')),'[]'::jsonb) from jsonb_each(${runs.memo}) m,jsonb_array_elements(m.value->'receipts') r)`,
         })
         .from(runs)
         .where(and(forSite(required(site).url), eq(runs.id, id)));
@@ -441,7 +446,22 @@ export function articleService(
           captures: [],
           reason: disabledEditReason,
         });
-      const article = dates(rowData);
+      const keys = data.receipts.map(({ key, receipt, retry }) =>
+        receipt.provider === "DataForSEO"
+          ? receipt.id
+          : articleRequestId(id, receipt.step, key, retry),
+      );
+      const summaries =
+        role === "owner" && requester === actor.id
+          ? await tracePreviews(tx, scope, requester, keys)
+          : null;
+      const article = dates({
+        ...rowData,
+        receipts: data.receipts.map(({ receipt }, i) => ({
+          ...receipt,
+          ...summaries?.get(keys[i]!),
+        })),
+      });
       const preview = articlePreview(article, required(prefs));
       const live = publicationJob?.live;
       const published =

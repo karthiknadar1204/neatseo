@@ -12,6 +12,7 @@ import { keywordTasks } from "./keyword-schema";
 import { modelExecutions } from "./model-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { researchRuns } from "./research-schema";
+import { articleRequestId } from "./trace-previews";
 import { requestId } from "./research-provider";
 import { required, type Tx } from "./tenant";
 import { keywordSections } from "./provider-trace-keyword";
@@ -302,11 +303,7 @@ export async function articleTrace(
   if (receipt.provider === "DataForSEO") return keywordTrace(context, trace);
   if (receipt.status === "recorded" && key === "previous-" + receipt.id)
     return archivedTrace(context, trace);
-  const previous = "previous-" + receipt.step + "-";
-  const number = key.startsWith(previous)
-    ? Number(key.slice(previous.length))
-    : retry;
-  const request = requestId(id, receipt.step + (number ? "." + number : ""));
+  const request = articleRequestId(id, receipt.step, key, retry);
   const extraction =
     pair !== query.step
       ? requestId(id, pair + (extractionRetry ? "." + extractionRetry : ""))

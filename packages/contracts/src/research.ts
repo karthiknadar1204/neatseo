@@ -47,6 +47,7 @@ export type ResearchCandidate = {
 };
 export type ResearchReceipt = {
   preview?: string;
+  startedAt?: string;
   key: string;
   id: string;
   status: string;

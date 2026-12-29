@@ -29,18 +29,26 @@ import {
 import { usd } from "./format";
 import { RequestTrace } from "./trace";
 
+const pageSize = 16;
+
 type Receipt = ResearchReceipt & { label?: string };
 
 function requests(receipts: Receipt[]) {
   const counts = new Map<string, number>();
-  return receipts.map((r) => {
-    const params = new URLSearchParams({ step: r.key, receipt: r.id });
-    const key = params.toString();
-    const attempt = counts.get(key) ?? 0;
-    counts.set(key, attempt + 1);
-    if (attempt) params.set("attempt", String(attempt));
-    return { ...r, title: r.label ?? r.key, ref: params.toString() };
-  });
+  return receipts
+    .map((r) => {
+      const params = new URLSearchParams({ step: r.key, receipt: r.id });
+      const key = params.toString();
+      const attempt = counts.get(key) ?? 0;
+      counts.set(key, attempt + 1);
+      if (attempt) params.set("attempt", String(attempt));
+      return { ...r, title: r.label ?? r.key, ref: params.toString() };
+    })
+    .sort((a, b) => {
+      if (!a.startedAt || !b.startedAt)
+        return Number(!!b.startedAt) - Number(!!a.startedAt);
+      return a.startedAt.localeCompare(b.startedAt);
+    });
 }
 
 function price(r: Receipt) {
@@ -50,13 +58,16 @@ function price(r: Receipt) {
 
 export function ProviderRequests({
   receipts,
+  initialFilter,
   path,
 }: {
   receipts: Receipt[];
+  initialFilter: string;
   path: string | null;
 }) {
   const query = useSearchParams();
-  const [filter, find] = useState("");
+  const [limit, setLimit] = useState(pageSize);
+  const [filter, find] = useState(initialFilter);
   const trigger = useRef<HTMLButtonElement>(null);
   const needle = filter.trim().toLowerCase();
   const rows = requests(receipts).filter((r) =>
@@ -86,14 +97,18 @@ export function ProviderRequests({
             aria-label="Filter provider activity"
             value={filter}
             placeholder="Search requests, providers or IDs"
-            onChange={(event) => find(event.target.value)}
+            onChange={(event) => {
+              find(event.target.value);
+              setLimit(pageSize);
+            }}
           />
           <InputGroupAddon>
             <Search />
           </InputGroupAddon>
         </InputGroup>
         <span className="ml-auto text-xs text-muted-foreground" role="status">
-          {rows.length} of {receipts.length} requests
+          {Math.min(limit, rows.length)} of {rows.length}{" "}
+          {needle ? "matching requests" : "requests"}
         </span>
       </div>
       {!rows.length ? (
@@ -117,7 +132,7 @@ export function ProviderRequests({
             </TableRow>
           </TableHeader>
           <TableBody>
-            {rows.map((r, i) => (
+            {rows.slice(0, limit).map((r, i) => (
               <TableRow
                 key={r.ref}
                 className="group relative focus-within:bg-muted/50"
@@ -127,7 +142,17 @@ export function ProviderRequests({
                   <span className="mt-1 block text-xs text-muted-foreground">
                     <span className="md:hidden">{r.provider} · </span>
                     <span className="capitalize">{r.status}</span>
-                    {r.preview && " · " + r.preview}
+                    {r.startedAt && !r.cached && (
+                      <time dateTime={r.startedAt}>
+                        {" "}
+                        · {r.startedAt.slice(11, 19)} UTC
+                      </time>
+                    )}
+                    {r.preview && (
+                      <span className="mt-0.5 line-clamp-2 text-foreground/80">
+                        {r.preview}
+                      </span>
+                    )}
                     {!path && " · " + r.id}
                   </span>
                 </TableCell>
@@ -164,6 +189,16 @@ export function ProviderRequests({
             ))}
           </TableBody>
         </Table>
+      )}
+      {rows.length > limit && (
+        <Button
+          variant="outline"
+          size="sm"
+          className="justify-self-center"
+          onClick={() => setLimit(limit + pageSize)}
+        >
+          Show {Math.min(pageSize, rows.length - limit)} more requests
+        </Button>
       )}
       <DetailSheet
         open={!!selected}
@@ -211,7 +246,7 @@ export function ProviderRequests({
                 </span>
               </SheetDescription>
             </DetailHeader>
-            <DetailBody key={selected.ref}>
+            <DetailBody key={path + selected.ref}>
               <RequestTrace url={path + "?" + selected.ref} />
             </DetailBody>
           </DetailContent>

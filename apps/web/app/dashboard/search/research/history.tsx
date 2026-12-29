@@ -138,7 +138,11 @@ export function ProviderActivity({
       {!run.receipts.length ? (
         <p className="text-sm text-muted-foreground">No requests recorded.</p>
       ) : (
-        <ProviderRequests receipts={run.receipts} path={tracePath} />
+        <ProviderRequests
+          receipts={run.receipts}
+          path={tracePath}
+          initialFilter=""
+        />
       )}
     </section>
   );

@@ -193,7 +193,9 @@ function Unread({ rows }: { rows: EvidenceUnread[] }) {
 export function Receipts({
   article,
   tracePath,
+  initialFilter,
 }: {
+  initialFilter: string;
   article: ArticleDetail;
   tracePath: string | null;
 }) {
@@ -215,6 +217,7 @@ export function Receipts({
       ) : (
         <ProviderRequests
           path={tracePath}
+          initialFilter={initialFilter}
           receipts={article.receipts.map((r) => ({
             ...r,
             key: r.step,

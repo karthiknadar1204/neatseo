@@ -23,10 +23,9 @@ function Section({ section }: { section: TraceSection }) {
   const [filter, setFilter] = useState("");
   const { title, items, kind } = section;
   const max = Math.max(1, ...items.map((item) => item.durationMs ?? 0));
-  const icon = { input: Search, output: CornerDownRight, attempts: Timer }[
+  const Icon = { input: Search, output: CornerDownRight, attempts: Timer }[
     kind
   ];
-  const Icon = icon;
   const needle = filter.trim().toLowerCase();
   const visible = needle
     ? items.filter((row) =>
@@ -110,7 +109,7 @@ function Section({ section }: { section: TraceSection }) {
             {row.detail && (
               <p className="text-[13px] text-muted-foreground">{row.detail}</p>
             )}
-            {row.durationMs != null && (
+            {row.durationMs != null && items.length > 1 && (
               <div className="mt-1 h-1 rounded-full bg-muted" aria-hidden>
                 <div
                   className="h-full rounded-full bg-primary/75"

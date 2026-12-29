@@ -1,3 +1,5 @@
+import { tracePreviews, type TracePreview } from "./trace-previews";
+import { requestId } from "./research-provider";
 import { researchTrace } from "./provider-trace";
 import { contentState } from "./content-view";
 import { contentIdeas, type Idea } from "./content-schema";
@@ -13,9 +15,9 @@ import type {
   ResearchSchedule,
   TraceQuery,
 } from "@repo/contracts";
-import { and, eq, inArray, isNotNull, desc, sql, lte } from "drizzle-orm";
+import { and, eq, isNotNull, desc, sql, lte } from "drizzle-orm";
 import type { Database } from "./index";
-import { keywordMarkets as markets, keywordTasks } from "./keyword-schema";
+import { keywordMarkets as markets } from "./keyword-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { spendingAccess } from "./provider-access";
 import { WorkspaceError, type Tx } from "./tenant";
@@ -47,7 +49,7 @@ type ReportRow = Pick<
 
 function researchReport(
   row: ReportRow,
-  previews: Map<string, string> | undefined,
+  previews: Map<string, TracePreview> | undefined,
 ): ResearchReport {
   const {
     request,
@@ -86,10 +88,14 @@ function researchReport(
         priority?: unknown;
       }) => candidate,
     ),
-    receipts: Object.values(checkpoints).flatMap((c) =>
+    receipts: Object.entries(checkpoints).flatMap(([key, c]) =>
       c.receipts.map((receipt) => {
-        const preview = previews?.get(receipt.id);
-        return preview ? { ...receipt, preview } : receipt;
+        const id =
+          receipt.provider === "DataForSEO"
+            ? receipt.id
+            : requestId(request.id, key);
+        const preview = c.ids.includes(id) && previews?.get(id);
+        return preview ? { ...receipt, ...preview } : receipt;
       }),
     ),
   };
@@ -123,35 +129,6 @@ function reports(tx: Tx, scope: ProviderScope, runId: string | undefined) {
     .where(and(matches(scope, runs), runId ? eq(runs.id, runId) : undefined));
 }
 
-async function searchPreviews(tx: Tx, scope: ProviderScope, run: ReportRow) {
-  const ids = Object.values(run.checkpoints).flatMap(({ ids, receipts }) =>
-    receipts.flatMap(({ id, provider }) =>
-      provider === "DataForSEO" && ids.includes(id) ? [id] : [],
-    ),
-  );
-  if (!ids.length) return;
-  const rows = await tx
-    .select({
-      id: keywordTasks.id,
-      first: sql<
-        string | null
-      >`coalesce(${keywordTasks.input}#>>'{keywords,0}',${keywordTasks.input}->>'domain')`,
-      count: sql<number>`jsonb_array_length(${keywordTasks.input}->'keywords')`,
-    })
-    .from(keywordTasks)
-    .where(
-      and(
-        matches(scope, keywordTasks),
-        eq(keywordTasks.requesterId, run.requesterId),
-        inArray(keywordTasks.id, ids),
-      ),
-    );
-  const previews = new Map<string, string>();
-  for (const { id, first, count } of rows)
-    if (first) previews.set(id, count > 1 ? first + " +" + (count - 1) : first);
-  return previews;
-}
-
 async function history(
   tx: Tx,
   scope: ProviderScope,
@@ -169,7 +146,12 @@ async function history(
     : rows[0];
   const previews =
     active && active.requesterId === requester
-      ? await searchPreviews(tx, scope, active)
+      ? await tracePreviews(
+          tx,
+          scope,
+          requester,
+          Object.values(active.checkpoints).flatMap((c) => c.ids),
+        )
       : undefined;
   const current = new Map<string, { approved: number; pending: number }>();
   for (const { runId, status } of ideas) {
