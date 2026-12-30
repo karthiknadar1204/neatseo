@@ -136,11 +136,18 @@ for (const provider of ["google-docs", "notion"] as const) {
         service.connect(provider, connection(), [second], original.id),
       ).rejects.toMatchObject(changed);
       await service.control(original.id, "pause");
-      expect(
-        await service.connect(provider, grant, [second], original.id),
-      ).toEqual([]);
+      const linked = await service.connect(
+        provider,
+        grant,
+        [second],
+        original.id,
+      );
+      expect(linked.released).toEqual([]);
       const links = await sources();
       expect(links).toHaveLength(2);
+      expect(linked.sourceIds).toEqual(
+        links.filter((l) => l.id !== original.id).map((l) => l.id),
+      );
       expect(new Set(links.map((l) => l.connectionId)).size).toBe(1);
       expect(links.find((l) => l.id === original.id)?.status).toBe("paused");
       expect(await service.control(original.id, "disconnect")).toEqual([]);
@@ -750,7 +757,7 @@ test("Drive advances only on a complete read and resets the lost grant before re
   const cursor = randomUUID();
   expect(
     await service.connect("google-docs", restored, [{ ...complete, cursor }]),
-  ).toEqual([grant]);
+  ).toEqual({ sourceIds: [id], released: [grant] });
   await finishContext(api, removed, { status: "denied" });
   expect(
     (await service.get()).facts.filter((f) => f.text === text),

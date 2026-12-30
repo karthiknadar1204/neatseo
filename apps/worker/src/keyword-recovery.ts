@@ -1,4 +1,9 @@
-import { dataForSeoTaskId, object, type ObjectFields } from "@repo/contracts";
+import {
+  dataForSeoTaskId,
+  object,
+  partialSerpCode,
+  type ObjectFields,
+} from "@repo/contracts";
 import { organic, rankPlan, type KeywordPlan } from "./keyword-plan";
 import { keywordReceipt } from "./keyword-receipt";
 import { collectionTimeoutMs } from "./timeouts";
@@ -26,21 +31,26 @@ function matches(plan: KeywordPlan, metadata: unknown) {
   );
 }
 
-function single(data: unknown, cost: number): ObjectFields | null {
+function single(
+  data: unknown,
+  cost: number,
+  allowPartial: boolean,
+): ObjectFields | null {
   if (
     !object(data) ||
     data.status_code !== 20000 ||
     data.cost !== cost ||
     data.tasks_count !== 1 ||
-    data.tasks_error !== 0 ||
     !Array.isArray(data.tasks) ||
     data.tasks.length !== 1
   )
     return null;
   const [task] = data.tasks;
+  if (!object(task)) return null;
+  const partial = allowPartial && task.status_code === partialSerpCode;
   if (
-    !object(task) ||
-    task.status_code !== 20000 ||
+    (task.status_code !== 20000 && !partial) ||
+    (data.tasks_error !== 0 && !(partial && data.tasks_error === 1)) ||
     task.cost !== cost ||
     !Array.isArray(task.result) ||
     task.result_count !== task.result.length
@@ -50,7 +60,7 @@ function single(data: unknown, cost: number): ObjectFields | null {
 }
 
 export function snapshotReceipt(plan: KeywordPlan, data: unknown) {
-  const rows = single(data, 0)?.result;
+  const rows = single(data, 0, false)?.result;
   if (
     plan.operation !== "snapshot" ||
     !Array.isArray(rows) ||
@@ -62,7 +72,10 @@ export function snapshotReceipt(plan: KeywordPlan, data: unknown) {
     (row) =>
       object(row.metadata) &&
       row.metadata.tag === plan.tag &&
-      (row.status === 20000 || row.status === "20000"),
+      (row.status === 20000 ||
+        row.status === "20000" ||
+        row.status === partialSerpCode ||
+        row.status === String(partialSerpCode)),
   );
   const [row] = found;
   if (
@@ -83,12 +96,15 @@ export function snapshotReceipt(plan: KeywordPlan, data: unknown) {
     return null;
   const cost = Math.round(row.cost * 1_000_000);
   if (!Number.isSafeInteger(cost) || cost / 1_000_000 !== row.cost) return null;
-  return rankPlan(row.id, cost, true, plan.tag);
+  const lookup = rankPlan(row.id, cost, true, plan.tag);
+  return String(row.status) === String(partialSerpCode)
+    ? { ...lookup, partial: true }
+    : lookup;
 }
 
 export function snapshotResult(
   plan: KeywordPlan,
-  lookup: KeywordPlan,
+  lookup: KeywordPlan & { partial?: boolean },
   data: unknown,
 ) {
   if (lookup.postedMicros === 0) {
@@ -115,11 +131,12 @@ export function snapshotResult(
       ? failure
       : null;
   }
-  const task = single(data, lookup.postedMicros / 1_000_000);
+  const task = single(data, lookup.postedMicros / 1_000_000, true);
   if (!task || !matches(plan, task.data) || task.result_count !== 1)
     return null;
   const result = keywordReceipt(lookup, data);
-  return result.status === "complete" &&
+  if (lookup.partial && result.failure !== "partial") return null;
+  return (result.status === "complete" || result.failure === "partial") &&
     result.id === lookup.id &&
     result.costMicros === lookup.postedMicros
     ? result

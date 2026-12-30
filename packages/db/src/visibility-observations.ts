@@ -31,6 +31,7 @@ export async function visibilityObservations(
   scope: ProviderScope,
   timeZone: string,
   query: VisibilityQuery,
+  comparisonId?: string,
 ) {
   const window = period(timeZone, Number(query.days ?? 30));
   const samples = new Map<string, VisibilitySample>();
@@ -38,10 +39,10 @@ export async function visibilityObservations(
   const sets = await reportDays(
     tx,
     scope,
-    window,
+    comparisonId ? { groupIds: [comparisonId], timeZone } : window,
     false,
     (r, { run, topic, hits, pages, entities, sources }) => {
-      if (r.day < window.from) return;
+      if (!comparisonId && r.day < window.from) return;
       const [company, ...others] = entities;
       const domains = new Set(company?.domains?.map(sourceDomain));
       const confirmed = hits.filter(

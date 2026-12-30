@@ -47,6 +47,15 @@ import { propertyLinks, searchDaily } from "./google-schema";
 
 type Run = typeof runs.$inferSelect;
 type Request = { task: ModelTask; plan: ModelPlan };
+export class ModelBusy extends WorkspaceError {
+  constructor() {
+    super(409, "REQUEST_CONFLICT");
+  }
+  retryAt(attempt: number) {
+    const seconds = [5, 10, 20, 30, 60, 60, 60][attempt];
+    return seconds ? new Date(Date.now() + seconds * 1000) : null;
+  }
+}
 function proof({ task, plan }: Request) {
   return digest([task, plan]);
 }
@@ -368,7 +377,7 @@ export function modelExecution(
               "Waiting for an active provider request",
               new Date(Date.now() + 10000),
             );
-          throw new WorkspaceError(409, "REQUEST_CONFLICT");
+          throw new ModelBusy();
         }
       }
       const input = await build(tx);
@@ -397,7 +406,14 @@ export function modelExecution(
         })
         .onConflictDoNothing()
         .returning();
-      if (!run) throw new WorkspaceError(409, "REQUEST_CONFLICT");
+      if (!run) {
+        const [duplicate] = await tx
+          .select({ key: runs.requestKey })
+          .from(runs)
+          .where(match);
+        if (duplicate) throw new WorkspaceError(409, "REQUEST_CONFLICT");
+        throw new ModelBusy();
+      }
       return { run, start: true as const, key, pending: null };
     });
     const { run } = admission;

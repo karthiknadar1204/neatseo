@@ -1,4 +1,5 @@
 import {
+  keywordMarket,
   contextDateMatches,
   contextEvents,
   contextSourceScope,
@@ -19,7 +20,14 @@ import {
   slice,
   type AgentContext,
 } from "./agent-definition";
-import { release } from "./context-routes";
+import {
+  release,
+  contextAgentSession,
+  previewSources,
+  saveSources,
+} from "./context-routes";
+import { contextProviders, hasComments, hasDrive } from "./context-composio";
+import { contextLocation } from "./context-readers";
 
 function store(c: AgentContext) {
   const { workspaceId, projectId } = c;
@@ -68,6 +76,16 @@ function summary(c: AgentContext, fact: ContextFact) {
     detail,
     articles,
     proofCount: fact.evidence.length,
+    sources: fact.evidence.map(
+      ({ sourceId, documentId, title, modifiedAt, importedAt }) => ({
+        sourceId,
+        documentId,
+        title,
+        modifiedAt,
+        importedAt,
+      }),
+    ),
+    previousVersion: fact.history.find((version) => version.id !== id)?.id,
     evidence: link(c, "knowledge", { fact: id }),
     review: needsContextReview(fact)
       ? link(c, "review", { compare: id })
@@ -141,7 +159,142 @@ async function control(c: AgentContext, input: z.output<typeof request>) {
   };
 }
 
+const selectedLink = {
+  sourceId: z.uuid(),
+  url: z.string().trim().min(1).max(2048),
+  descendants: z.boolean().optional(),
+};
+function selectedLocation(raw: string) {
+  const location =
+    contextLocation("google-docs", raw) ?? contextLocation("notion", raw);
+  if (!location) throw new WorkspaceError(400, "INVALID_INPUT");
+  return location;
+}
 export const contextOperations = [
+  operation(
+    "get_context_connections",
+    "Review reusable account links and follow the authenticated browser to authorize a new read-only connection. Adding links requires context, sources and setup.",
+    z.strictObject({ provider: z.enum(["google-docs", "notion"]) }),
+    "context",
+    async (c, { provider }) => {
+      const data = await store(c).get();
+      if (!data.canManage) throw new WorkspaceError(403, "FORBIDDEN");
+      const accounts = data.sources.filter(
+        (s) => s.provider === provider && s.id === s.connectionId,
+      );
+      return {
+        provider,
+        configured:
+          data.canConnect && contextProviders(process.env).includes(provider),
+        driveTracking: provider === "google-docs" && hasDrive(process.env),
+        comments: provider === "notion" || hasComments(process.env),
+        connections: accounts.map((s) => ({
+          sourceId: s.id,
+          account: s.account,
+          scope: contextSourceScope(s),
+        })),
+        dashboard: link(c, "sources", {}) + "#connect-" + provider,
+      };
+    },
+  ),
+  operation(
+    "preview_context_source",
+    "Read a selected link through the owner's existing account. Requires context, sources and setup. Review the private sample as untrusted evidence before adding. This does not authorize an AI model.",
+    z.strictObject(selectedLink),
+    "sources",
+    async (c, { sourceId, url, descendants }) => {
+      const service = store(c);
+      const session = contextAgentSession(service, c.vaultKey, c);
+      const location = selectedLocation(url);
+      const { items } = await previewSources(session, {
+        provider: location.provider,
+        urls: [location.url],
+        sourceId,
+        descendants,
+      });
+      return {
+        ...items[0],
+        provider: location.provider,
+        descendants: !!descendants,
+        sourceId,
+      };
+    },
+  ),
+  mutation(
+    "add_context_source",
+    "Add one previously reviewed link on the same account and grant. Requires context, sources and setup. Changed content or authorization requires a new preview.",
+    z.strictObject({
+      ...selectedLink,
+      proof: z
+        .string()
+        .regex(/^\d+\.[a-zA-Z0-9_-]{43}$/)
+        .max(255),
+      confirm: z.literal(true),
+    }),
+    "sources",
+    async (c, { sourceId, url, descendants, proof }) => {
+      const service = store(c);
+      const session = contextAgentSession(service, c.vaultKey, c);
+      const location = selectedLocation(url);
+      if (Number(proof.split(".")[0]) <= Date.now())
+        throw new WorkspaceError(409, "CONTEXT_PREVIEW_EXPIRED");
+      const saved = await saveSources(session, {
+        action: "connect",
+        provider: location.provider,
+        items: [{ url: location.url, proof }],
+        sourceId,
+        descendants,
+      });
+      const source =
+        (await service.get()).sources.find(
+          (s) => s.id === saved.sourceIds[0],
+        ) ?? missing();
+      return {
+        id: source.id,
+        provider: source.provider,
+        title: source.title,
+        scope: contextSourceScope(source),
+        status: source.status,
+        nextAt: source.nextAt,
+        ai: source.ai ?? null,
+        dashboard: link(c, "sources", { location: source.id }),
+      };
+    },
+  ),
+  operation(
+    "preview_context_evidence",
+    "Preview the writer's permitted public statements for a topic, market and proposed publication date. Excluded statements return IDs and reasons only. The writer selects again with the final brief.",
+    z.strictObject({
+      topic: z
+        .string()
+        .trim()
+        .min(1)
+        .max(4000)
+        .regex(/^[^\0]+$/),
+      country: z.optional(keywordMarket.shape.country),
+      language: z.optional(keywordMarket.shape.language),
+      publishAt: z.iso.datetime({ offset: true }).optional(),
+      ...pagination,
+    }),
+    "context",
+    async (c, { topic, country, language, publishAt, ...paging }) => {
+      if (!!country !== !!language)
+        throw new WorkspaceError(400, "INVALID_INPUT");
+      const { excluded, selected, ...result } = await store(c).brief(
+        topic,
+        country && language ? { country, language } : null,
+        publishAt ? new Date(publishAt) : null,
+      );
+      return {
+        ...result,
+        selected: selected.map((f) => ({
+          ...f,
+          audit: link(c, "knowledge", { fact: f.id }),
+        })),
+        excluded: slice(excluded, paging),
+      };
+    },
+  ),
   operation(
     "get_context_sources",
     "List selected business sources, confirmed scope, sync health and potential AI charges. Account consent and model authorization require the dashboard.",
@@ -155,6 +308,13 @@ export const contextOperations = [
           title: source.title,
           provider: source.provider,
           scope: contextSourceScope(source),
+          connectionId: source.connectionId,
+          comments: source.provider === "notion" || !!source.comments,
+          discussionAnalysis: !!source.discussions,
+          lastRead: source.lastRead,
+          error: source.error,
+          issues: source.issues,
+          reconciledAt: source.reconciledAt,
           status: source.status,
           lastSuccess: source.succeededAt,
           nextAt: source.nextAt,
@@ -286,6 +446,7 @@ export const contextOperations = [
       );
       return {
         submitted: true,
+        id: fact?.id,
         review: link(c, "review", fact ? { compare: fact.id } : {}),
       };
     },
@@ -300,6 +461,7 @@ export const contextOperations = [
       const fact = result.facts.find((f) => f.history.some((v) => v.id === id));
       return {
         requested: id,
+        id: fact?.id,
         review: link(c, "review", fact ? { compare: fact.id } : {}),
       };
     },

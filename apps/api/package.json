@@ -33,6 +33,7 @@
     "playwright-core": "1.66.1",
     "pngjs": "7.0.0",
     "standardwebhooks": "1.4.2",
+    "tldts": "^7.6.10",
     "worker": "workspace:*",
     "zod": "4.6.7"
   },

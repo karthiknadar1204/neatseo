@@ -82,27 +82,27 @@ async function metadata(url: string, headers: Record<string, string>) {
     cache: "no-store",
   });
   if (!response.ok) {
-    await response.body?.cancel();
+    const problem: unknown = await response.json().catch(() => null);
+    const code =
+      object(problem) && object(problem.error) ? problem.error.code : null;
     const retry =
       response.status === 408 ||
       response.status === 429 ||
       response.status >= 500;
-    return { data: null, retry };
+    return { data: null, retry, status: response.status, code };
   }
   const data: unknown = await response.json();
-  return { data: object(data) ? data : null, retry: false };
+  return {
+    data: object(data) ? data : null,
+    retry: false,
+    status: response.status,
+    code: null,
+  };
 }
 
-async function dataForSeo(key: string, targets: Target[]) {
-  const headers = {
-    Authorization: "Basic " + Buffer.from(key).toString("base64"),
-  };
-  const { data: account } = await metadata(
-    "https://api.dataforseo.com/v3/appendix/user_data",
-    headers,
-  );
+function matchingAccount(account: ObjectFields | null, key: string) {
   const task = Array.isArray(account?.tasks) ? account.tasks[0] : null;
-  if (
+  return !(
     account?.status_code !== 20000 ||
     account.tasks_error !== 0 ||
     !object(task) ||
@@ -111,8 +111,88 @@ async function dataForSeo(key: string, targets: Target[]) {
     !object(task.result[0]) ||
     !nonblank(task.result[0].login) ||
     task.result[0].login.toLowerCase() !== key.split(":")[0]?.toLowerCase()
+  );
+}
+
+const accountUrl = "https://api.dataforseo.com/v3/appendix/user_data";
+export async function providerHealth(supplier: Supplier, key: string) {
+  const result =
+    supplier === "openai"
+      ? await metadata("https://api.openai.com/v1/models", {
+          Authorization: "Bearer " + key,
+        })
+      : supplier === "dataforseo"
+        ? await metadata(accountUrl, {
+            Authorization: "Basic " + Buffer.from(key).toString("base64"),
+          })
+        : null;
+  if (!result)
+    return {
+      status: "skipped",
+      detail: "No configured account metadata probe.",
+    };
+  const { data, code, status, retry } = result;
+  const denial = providerDenial(code, status, data?.status_code);
+  if (denial) return denial;
+  if (retry)
+    return { status: "unknown", detail: "Provider temporarily unavailable." };
+  if (
+    supplier === "dataforseo"
+      ? matchingAccount(data, key)
+      : Array.isArray(data?.data)
   )
-    return [];
+    return {
+      status: "pass",
+      detail:
+        "Authenticated metadata request succeeded. No generation or paid search was attempted.",
+    };
+  return {
+    status: "unknown",
+    detail: "Could not verify the account from provider metadata.",
+  };
+}
+
+export function providerDenial(code: unknown, status: number, accountStatus: unknown) {
+  if (code === "expired_secret_key")
+    return {
+      status: "blocked",
+      detail: "The provider reports that this key expired. Rotate it.",
+    };
+  if (code === "insufficient_quota" || code === "credit_balance_exhausted")
+    return {
+      status: "blocked",
+      detail:
+        "The provider reports that quota is exhausted. Review usage or billing.",
+    };
+  if (
+    status === 401 ||
+    code === "invalid_api_key" ||
+    accountStatus === 40100
+  )
+    return {
+      status: "blocked",
+      detail:
+        "The provider rejected the credential. Check the key. Credit balance is unknown.",
+    };
+  if (status === 403 || accountStatus === 40101)
+    return {
+      status: "blocked",
+      detail:
+        "The provider denied access. Check permissions.",
+    };
+  if (status === 429)
+    return {
+      status: "warning",
+      detail: "Provider rate limit reached. Retry later.",
+    };
+  if (status >= 500) return { status: "unknown", detail: "Provider temporarily unavailable." };
+}
+async function dataForSeo(key: string, targets: Target[]) {
+  const headers = {
+    Authorization: "Basic " + Buffer.from(key).toString("base64"),
+  };
+  const { data: account } = await metadata(accountUrl, headers);
+  if (!matchingAccount(account, key)) return [];
   const available = await Promise.all(
     targets.map(async ({ id, model, search }) => {
       const provider = responseProvider(id);
@@ -234,6 +314,7 @@ export function validVerification(
 
 type Verification = {
   models: string[];
+  error?: "PROVIDER_CREDITS_EXHAUSTED" | "PROVIDER_RATE_LIMITED";
   receipt?: Usage & { model: string; search: boolean };
 };
 
@@ -267,6 +348,21 @@ export async function validateProvider(
       cache: "no-store",
       signal: AbortSignal.timeout(search ? 25_000 : 20_000),
     });
+    if (response.status === 429) {
+      const problem: unknown = await response.json().catch(() => null);
+      const reason =
+        object(problem) && object(problem.error) ? problem.error : {};
+      const exhausted =
+        reason.code === "credit_balance_exhausted" ||
+        reason.type === "insufficient_quota" ||
+        reason.code === "insufficient_quota";
+      return {
+        models: [],
+        error: exhausted
+          ? "PROVIDER_CREDITS_EXHAUSTED"
+          : "PROVIDER_RATE_LIMITED",
+      };
+    }
     if (!response.ok) {
       await response.body?.cancel();
       return failed;

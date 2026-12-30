@@ -164,6 +164,7 @@ export function workspaceService(database: Database, actor: CurrentUser) {
     workspaceId: string,
     projectId: string,
     input: ProjectUpdate,
+    expectedAccess?: boolean,
   ) {
     return scoped(workspaceId, projectId, "write", async (tx, role) => {
       const project = required(
@@ -191,6 +192,8 @@ export function workspaceService(database: Database, actor: CurrentUser) {
         return { ...project, name: input.name };
       }
       authorize(role, "schedules.manage");
+      if (expectedAccess !== undefined && project.scheduled !== expectedAccess)
+        throw new WorkspaceError(409, "STALE_REVISION");
       if (input.scheduled === project.scheduled) return project;
       if (input.scheduled) {
         await enableScheduledAccess(

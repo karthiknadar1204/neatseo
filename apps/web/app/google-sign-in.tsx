@@ -47,7 +47,9 @@ function retryDestination(fallback: Destination): Destination {
   try {
     const value = sessionStorage.getItem(intentKey);
     if (value === "/invite" || value === "/") return value;
-    const agent = value?.match(/^\/agents\/consent\?request=([0-9a-f-]{36})$/);
+    const agent = value?.match(
+      /^\/agents\/consent\?request=([0-9a-f-]{36}(?:&setup=(?:workspace|project))?)$/,
+    );
     if (agent) return `/agents/consent?request=${agent[1]}`;
     const site = value?.match(/^\/start\?resume=1&check=([0-9a-f]{64})$/);
     if (site) return `/start?resume=1&check=${site[1]}`;

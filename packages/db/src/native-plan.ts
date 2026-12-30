@@ -114,6 +114,7 @@ export function reviewChanged(
   );
 }
 export type NativeJob = {
+  previewOnly?: boolean;
   automatic?: boolean;
   interruptions?: number;
   pendingReview?: string;
@@ -504,6 +505,7 @@ export async function requestNative(
     now,
     true,
   );
+  if (native && command.previewOnly) native.previewOnly = true;
   await tx
     .update(runs)
     .set({

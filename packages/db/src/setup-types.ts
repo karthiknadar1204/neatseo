@@ -8,6 +8,7 @@ import type {
   SetupRepository,
 } from "@repo/contracts";
 export type WebsiteSetup = {
+  templateLibrary?: import("@repo/contracts").TemplateLibrary;
   pageTemplates?: Partial<
     Record<PageFormat | `${PageFormat}:${string}`, PageTemplate>
   >;

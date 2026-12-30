@@ -26,6 +26,7 @@ import { Input } from "@/components/ui/input";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { DiscardDialog, useDiscard } from "./discard-edits";
 import { LiveRevision } from "./live-revision";
+import { Comparison } from "./revision-comparison";
 import { FormatTools, VisualEditor } from "./article-visual";
 import { Textarea } from "@/components/ui/textarea";
 import { Modal } from "../modal";
@@ -46,7 +47,7 @@ const errors = {
   NATIVE_REPOSITORY: "Verify your site and GitHub connection first.",
 };
 
-type PageAction = "sync" | "read" | "revise";
+type PageAction = "sync" | "read" | "revise" | "discard";
 
 function PageActions({
   item,
@@ -63,6 +64,17 @@ function PageActions({
   focused: boolean;
   submit: (action: PageAction, item: ManagedPage) => void;
 }) {
+  if (item.proposalId)
+    return writable ? (
+      <>
+        <Button size="sm" disabled={pending} onClick={() => submit("read", item)}>
+          {reading ? "Loading…" : "Review changes"}
+        </Button>
+        <Button size="sm" disabled={pending} variant="outline" onClick={() => submit("discard", item)}>
+          Discard
+        </Button>
+      </>
+    ) : <Badge variant="secondary">Awaiting review</Badge>;
   const busy = item.status === "editing" || item.status === "removing";
   const checking =
     item.rewriting ||
@@ -173,6 +185,7 @@ export function LivePages({ path, article }: LiveProps) {
   const [original, remember] = useState<PageSource>();
   const [page, open] = useState<PageSource>();
   const [revision, revise] = useState<PageSource>();
+  const [discard, setDiscard] = useState<ManagedPage>();
   const [reading, setReading] = useState<string>();
   const dirty = Boolean(
     page &&
@@ -234,7 +247,7 @@ export function LivePages({ path, article }: LiveProps) {
           timer = setTimeout(load, 5000);
         else if (
           watching.some(
-            (p) => p.status === "editing" || p.status === "removing",
+            (p) => !p.proposalId && (p.status === "editing" || p.status === "removing"),
           )
         )
           timer = setTimeout(load, 30000);
@@ -253,6 +266,10 @@ export function LivePages({ path, article }: LiveProps) {
       PageAction | "inspect" | "destination" | "edit" | "remove" | "adopt",
     item?: ManagedPage,
   ) {
+    if (action === "discard") {
+      clearError();
+      return setDiscard(item);
+    }
     const read = action === "read" || action === "revise";
     setReading(read ? item?.url : undefined);
     const command =
@@ -285,7 +302,7 @@ export function LivePages({ path, article }: LiveProps) {
       );
       if (read) {
         const source: PageSource = await response.json();
-        if (action === "revise") return revise(source);
+        if (action === "revise" && !source.proposal) return revise(source);
         remember(source);
         open(source);
         return;
@@ -297,12 +314,25 @@ export function LivePages({ path, article }: LiveProps) {
   }
   function finish(latest: PageInventory) {
     set(latest);
+    setDiscard(undefined);
     open(undefined);
     remember(undefined);
     revise(undefined);
     ask(undefined);
     edit(undefined);
     reload((v) => v + 1);
+  }
+  function decide(item: ManagedPage, approve: boolean) {
+    run(async (send) => {
+      const response = await send(path, "POST", {
+        action: approve ? "approve-rewrite" : "discard-rewrite",
+        url: item.url,
+        revision: item.proposalId,
+        ...(approve && { head: page?.head, sha: page?.sha }),
+        confirm: true,
+      }, errors);
+      finish(await response.json());
+    });
   }
   function rewrite({ url, head, sha }: PageSource, feedback: string) {
     setReading(undefined);
@@ -556,7 +586,47 @@ export function LivePages({ path, article }: LiveProps) {
           submit={(feedback) => rewrite(revision, feedback)}
         />
       )}
-      {page && (
+      {discard && (
+        <Modal confirmation title="Discard this revision?" pending={pending} close={() => setDiscard(undefined)}>
+          <DialogDescription>
+            This deletes the proposed changes to {discard.url}. GitHub stays unchanged.
+          </DialogDescription>
+          {error && <p role="alert">{error}</p>}
+          <div className="flex justify-end gap-2">
+            <Button disabled={pending} variant="outline" onClick={() => setDiscard(undefined)}>Cancel</Button>
+            <Button disabled={pending} variant="destructive" onClick={() => decide(discard, false)}>Discard revision</Button>
+          </div>
+        </Modal>
+      )}
+      {page?.proposal && (
+        <Modal title="Review AI revision" wide close={guard.request} pending={pending}>
+          <p className="break-all text-xs text-muted-foreground">
+            {page.path} · {page.sha.slice(0, 8)}
+          </p>
+          {page.title !== page.proposal.title ? (
+            <div className="grid gap-1">
+              <del className="text-destructive">{page.title}</del>
+              <ins className="text-chart-3">{page.proposal.title}</ins>
+            </div>
+          ) : <h3 className="font-medium">{page.title}</h3>}
+          <Comparison
+            before={{ description: page.description, markdown: page.body }}
+            after={{ description: page.proposal.description, markdown: page.proposal.body }}
+          />
+          <p className="text-sm text-muted-foreground">
+            Approval starts editorial and preview checks using provider credits.{" "}
+            {data?.autoMerge
+              ? "GitHub can merge the changes automatically after checks pass."
+              : "You’ll review and merge the pull request on GitHub."}
+          </p>
+          {error && <p role="alert">{error}</p>}
+          <div className="flex flex-wrap justify-end gap-2">
+            <Button disabled={pending} variant="outline" onClick={() => setDiscard(page)}>Discard</Button>
+            <Button disabled={pending} onClick={() => decide(page, true)}>Approve and send to GitHub</Button>
+          </div>
+        </Modal>
+      )}
+      {page && !page.proposal && (
         <Modal
           title={
             page.status === "available" ? "Review live page" : "Edit live page"

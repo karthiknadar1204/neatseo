@@ -13,12 +13,16 @@ import {
   type CrawlPage,
   type CurrentUser,
   type PageFormat,
+  type NamedTemplateCommand,
+  type PageTemplate,
+  type TemplateLibrary,
   type PageTemplateCommand,
   type PageTemplatePreview,
   type PageTemplates,
   type PinnedTemplate,
   type SetupPreferences,
 } from "@repo/contracts";
+import { updateLibrary, assertTemplateCompatible } from "./template-library";
 import { and, eq, sql } from "drizzle-orm";
 import { formatTask, completedFormat } from "./format-selection";
 import { modelExecution } from "./model-execution";
@@ -60,10 +64,12 @@ export function resolvePageTemplate(
   language: string,
   disabledBlocks: string[],
   allowStarter: boolean,
+  override?: PageTemplate,
 ): PinnedTemplate | undefined {
   const code = templateLanguage(language);
   if (!code) return;
   const template =
+    override ??
     approvedPageTemplate(setup, format, code) ??
     (allowStarter ? starterTemplate(format, code) : undefined);
   if (!template) return;
@@ -203,6 +209,7 @@ export function pageTemplateService(
   async function open(
     tx: Tx,
     command: PageTemplateCommand | null,
+    named?: NamedTemplateCommand,
   ): Promise<PageTemplates> {
     const { site, prefs, current } = await researchSite(tx, scope);
     if (!site || !prefs) throw new WorkspaceError(409, "SITE_UNVERIFIED");
@@ -222,6 +229,41 @@ export function pageTemplateService(
         },
       ];
     });
+    const library: TemplateLibrary = site.setup?.templateLibrary ?? {
+      entries: [],
+      defaults: {},
+    };
+    if (named) {
+      updateLibrary(library, named, new Date().toISOString(), (t) => {
+        const current = approvedPageTemplate(site.setup, t.format, t.language);
+        assertTemplateCompatible(
+          t,
+          current,
+          disabledBlocks,
+          prefs.disabledTypes,
+        );
+        if (
+          t.examples.some(
+            (url) =>
+              !examples.some((e) => e.url === url && e.language === t.language),
+          )
+        )
+          throw new WorkspaceError(409, "TEMPLATE_EXAMPLE");
+      });
+      await tx
+        .update(siteProfiles)
+        .set({
+          setup: sql`jsonb_set(coalesce(${siteProfiles.setup},'{}'::jsonb),'{templateLibrary}',${JSON.stringify(library)}::jsonb)`,
+        })
+        .where(matches(scope, siteProfiles));
+      await audit(
+        tx,
+        workspaceId,
+        projectId,
+        "content.update",
+        "Template " + named.action + " · " + (named.name ?? "Automatic"),
+      );
+    }
     if (command) {
       const input =
         command.action === "approve"
@@ -237,6 +279,8 @@ export function pageTemplateService(
         JSON.stringify(previous.sections) !== JSON.stringify(input.sections)
       )
         throw new WorkspaceError(409, "TEMPLATE_OUTLINE");
+      if (input.archetype && prefs.disabledTypes.includes(input.archetype))
+        throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");
       if (templateConflicts(input, disabledBlocks).length)
         throw new WorkspaceError(409, "TEMPLATE_CONFLICT");
       if (templateLanguageIssue(input))
@@ -288,7 +332,9 @@ export function pageTemplateService(
     return {
       language,
       disabledBlocks,
+      disabledTypes: prefs.disabledTypes,
       canEdit: true,
+      library,
       examples,
       templates: pageFormats.map((format) => entry(format, language)),
       variants: templateLanguages
@@ -305,11 +351,20 @@ export function pageTemplateService(
     };
   }
   async function preview(
-    { topic, language, request }: PageTemplatePreview,
+    { topic, language, request, target, audience, intent }: PageTemplatePreview,
     vault: string | undefined,
   ) {
     async function source(tx: Tx) {
-      const { site, prefs, profile, market } = await researchSite(tx, scope);
+      const { site, prefs, profile, market, current } = await researchSite(
+        tx,
+        scope,
+      );
+      const original =
+        target &&
+        current?.snapshot?.pages.find(
+          (page) => page.url === target && page.exact,
+        );
+      if (target && !original) throw new WorkspaceError(409, "CONTENT_CHANGED");
       if (!site || !prefs || !profile)
         throw new WorkspaceError(409, "SITE_UNVERIFIED");
       return {
@@ -317,6 +372,16 @@ export function pageTemplateService(
         prefs,
         task: formatTask({
           keyword: topic,
+          ...(audience && { audience }),
+          ...(intent && { intent }),
+          ...(original && {
+            existingPage: {
+              title: original.h1 || original.title,
+              headings: original.headings,
+              linkedSections: original.linkedSections ?? [],
+              excerpt: original.text.slice(0, 1200),
+            },
+          }),
           language,
           market: market.country,
           site: {
@@ -364,6 +429,8 @@ export function pageTemplateService(
   return {
     preview,
     list: () => access("spend.read", (tx) => open(tx, null)),
+    named: (command: NamedTemplateCommand) =>
+      access("spend.write", (tx) => open(tx, null, command)),
     change: (command: PageTemplateCommand) =>
       access("spend.write", (tx) => open(tx, command)),
   };

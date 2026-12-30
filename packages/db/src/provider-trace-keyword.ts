@@ -1,5 +1,6 @@
 import {
   canonicalPage,
+  partialSearch,
   type KeywordInput,
   type KeywordResponse,
   type TraceItem,
@@ -38,7 +39,10 @@ export function keywordSections(
   ];
   if (input.domain) search.push({ label: "Domain", value: input.domain });
   if (["snapshot", "rank", "live"].includes(input.operation))
-    search.push({ label: "Search depth", value: String(input.depth) });
+    search.push({
+      label: partialSearch(response) ? "Requested depth" : "Search depth",
+      value: String(input.depth),
+    });
   for (const keyword of input.keywords)
     search.push({ label: "Query", value: keyword });
   const sections: TraceSection[] = [
@@ -50,7 +54,10 @@ export function keywordSections(
   };
   const result: TraceItem[] = [];
   if (response.failure)
-    result.push({ label: "Provider response", value: response.failure });
+    result.push({
+      label: "Provider response",
+      value: partialSearch(response) ? "Partial results" : response.failure,
+    });
   if (response.returned != null)
     result.push({ label: "Returned", value: String(response.returned) });
   if (response.aiOverview != null)

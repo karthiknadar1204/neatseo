@@ -51,6 +51,9 @@ import { reportOperations } from "./agent-reports";
 import { contentOperations } from "./agent-content";
 import { contextOperations } from "./agent-context";
 import { searchOperations } from "./agent-search";
+import { setupOperations } from "./agent-setup";
+import { monitoringOperations } from "./agent-monitoring";
+import { visibilityOperations } from "./agent-visibility";
 function checks(c: AgentContext) {
   return checkService(...scope(c), c.vaultKey);
 }
@@ -90,6 +93,16 @@ function publicQuote(quote: SpendQuote) {
 }
 
 export const operations = [
+  ...setupOperations,
+  ...monitoringOperations,
+  ...visibilityOperations,
+  mutation(
+    "untrack_keywords",
+    "Stop tracking terms in a specific market. Preserve previous results.",
+    keywords.untracking,
+    "keywords",
+    keywords.untrack,
+  ),
   ...searchOperations,
   ...contextOperations,
   operation(

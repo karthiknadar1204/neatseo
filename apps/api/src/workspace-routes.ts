@@ -116,7 +116,7 @@ export function workspaceRoutes(
     c.json(await c.var.summaries.cancel(id(c.req.param("id"), resourceId))),
   );
 
-  const reports = reportRoutes(database, channels, vaultKey);
+  const reports = reportRoutes(database, channels, vaultKey, workflows);
   api.route("/projects/:projectId/reports", reports);
   const workspace = api.basePath("/workspaces/:workspaceId");
   workspace.use(async (c, next) => {

@@ -1,10 +1,12 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { Check, LoaderCircle } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { optionalAccess, projectAccess } from "../permissions";
 import { Button } from "@/components/ui/button";
+import { Input } from "@/components/ui/input";
+import { Address } from "../../start/address";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Label } from "@/components/ui/label";
 import {
@@ -31,8 +33,10 @@ export type Consent = {
   clientName: string;
   resource: string;
   redirectUri: string;
+  expiresAt: string;
   scopes: string[];
   projects: ProjectChoice[];
+  workspaces: { id: string; name: string }[];
 };
 
 function projectLabel(project: ProjectChoice) {
@@ -173,15 +177,33 @@ export function Authorize({
   request,
   consent,
   email,
+  setup,
 }: {
   request: string;
   consent: Consent;
   email: string;
+  setup?: "project" | "workspace";
 }) {
   const [selected, select] = useState<ProjectChoice | undefined>(
     consent.projects.length === 1 ? consent.projects[0] : undefined,
   );
+  const [adding, setAdding] = useState(!!setup || !consent.projects.length);
+  const [workspaces, setWorkspaces] = useState(consent.workspaces);
+  const [workspaceId, setWorkspaceId] = useState(
+    setup === "workspace" ? "" : (consent.workspaces[0]?.id ?? ""),
+  );
+  const [projects, setProjects] = useState(consent.projects);
+  const workspace = workspaces.find((w) => w.id === workspaceId);
+  const [name, setName] = useState("");
   const [scopes, setScopes] = useState(["read"]);
+  const [expired, setExpired] = useState(false);
+  useEffect(() => {
+    const timer = setTimeout(
+      () => setExpired(true),
+      Math.max(0, Date.parse(consent.expiresAt) - Date.now()),
+    );
+    return () => clearTimeout(timer);
+  }, [consent.expiresAt]);
   const { run, pending, error } = useMutation();
   function resolve(allow: boolean) {
     run(async (send) => {
@@ -203,6 +225,16 @@ export function Authorize({
       return window.location.replace(redirect.href);
     });
   }
+  if (expired && !pending)
+    return (
+      <section className="grid gap-2">
+        <h1>Access request expired</h1>
+        <p>
+          Start a new sign-in from your client. If you already saved your
+          website, select it from the project list.
+        </p>
+      </section>
+    );
   return (
     <>
       <header className="grid gap-1">
@@ -219,16 +251,120 @@ export function Authorize({
         </p>
       </header>
       <fieldset disabled={pending} className="grid min-w-0 grid-cols-1 gap-5">
-        <AccessDetails
-          consent={consent}
-          selected={selected}
-          select={(item) => {
-            select(item);
-            setScopes(["read"]);
-          }}
-          scopes={scopes}
-          setScopes={setScopes}
-        />
+        {adding ? (
+          <>
+            <p className="text-sm text-muted-foreground">
+              Save the website, then review access for this client. Finish both
+              steps before{" "}
+              <time dateTime={consent.expiresAt} suppressHydrationWarning>
+                {new Date(consent.expiresAt).toLocaleTimeString()}
+              </time>
+              .
+            </p>
+            <Label htmlFor="website-workspace">Workspace</Label>
+            <Select
+              items={[
+                ...distinguishNames(workspaces).map(({ id, name }) => ({
+                  value: id,
+                  label: name,
+                })),
+                { value: "", label: "Create workspace" },
+              ]}
+              value={workspaceId}
+              onValueChange={(value) => setWorkspaceId(value ?? "")}
+            >
+              <SelectTrigger id="website-workspace" className="w-full">
+                <SelectValue />
+              </SelectTrigger>
+              <SelectContent>
+                <SelectGroup>
+                  {distinguishNames(workspaces).map(({ id, name }) => (
+                    <SelectItem key={id} value={id}>
+                      {name}
+                    </SelectItem>
+                  ))}
+                  <SelectItem value="">Create workspace</SelectItem>
+                </SelectGroup>
+              </SelectContent>
+            </Select>
+            {workspace ? (
+              <Address
+                key={workspace.id}
+                initial={null}
+                checkExpired={false}
+                resume={false}
+                workspaceId={workspace.id}
+                projects={[]}
+                onSaved={(project) => {
+                  const entry = {
+                    workspaceId: workspace.id,
+                    workspaceName: workspace.name,
+                    projectId: project.projectId,
+                    projectName: project.name,
+                  };
+                  setProjects([
+                    ...projects.filter(
+                      (item) => item.projectId !== entry.projectId,
+                    ),
+                    entry,
+                  ]);
+                  select(entry);
+                  setScopes(["read"]);
+                  setAdding(false);
+                }}
+              />
+            ) : (
+              <form
+                className="grid gap-2"
+                onSubmit={(e) => {
+                  e.preventDefault();
+                  run(async (send) => {
+                    const result = await send("/api/v1/workspaces", "POST", {
+                      name: name.trim(),
+                    });
+                    const created = await result.json();
+                    setWorkspaces([...workspaces, created]);
+                    setWorkspaceId(created.id);
+                    setName("");
+                  });
+                }}
+              >
+                <Label htmlFor="new-workspace">Workspace name</Label>
+                <Input
+                  id="new-workspace"
+                  required
+                  maxLength={80}
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                />
+                <Button disabled={!name.trim() || pending}>
+                  Create workspace
+                </Button>
+              </form>
+            )}
+            {projects.length > 0 && (
+              <Button variant="outline" onClick={() => setAdding(false)}>
+                Use existing website
+              </Button>
+            )}
+          </>
+        ) : (
+          <>
+            <Button variant="outline" onClick={() => setAdding(true)}>
+              Add website
+            </Button>
+            <AccessDetails
+              consent={{ ...consent, projects }}
+              selected={selected}
+              select={(item) => {
+                select(item);
+                setScopes(["read"]);
+              }}
+              scopes={scopes}
+              setScopes={setScopes}
+            />
+          </>
+        )}
       </fieldset>
       <Separator />
       {error && (
@@ -241,12 +377,14 @@ export function Authorize({
           className="mr-auto text-[13px] text-muted-foreground"
           role="status"
         >
-          {scopes.length === 1
-            ? "Read only"
-            : scopes.length -
-              1 +
-              " optional " +
-              (scopes.length === 2 ? "permission" : "permissions")}
+          {adding
+            ? "Setup only"
+            : scopes.length === 1
+              ? "Read only"
+              : scopes.length -
+                1 +
+                " optional " +
+                (scopes.length === 2 ? "permission" : "permissions")}
         </span>
         <Button
           variant="outline"
@@ -255,7 +393,10 @@ export function Authorize({
         >
           Deny
         </Button>
-        <Button disabled={pending || !selected} onClick={() => resolve(true)}>
+        <Button
+          disabled={pending || adding || !selected}
+          onClick={() => resolve(true)}
+        >
           {pending && <LoaderCircle className="motion-safe:animate-spin" />}
           Allow access
         </Button>

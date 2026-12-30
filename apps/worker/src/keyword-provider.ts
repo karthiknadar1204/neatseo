@@ -94,7 +94,8 @@ export async function runKeyword(
     if (i) await Bun.sleep(input.operation === "live" || i === 1 ? 1000 : 3000);
     const result = await execute(key, keywordPlan({ ...input, depth }));
     if (i === steps.length - 1 || !retryableRejection(result)) {
-      if (input.operation === "live") result.effectiveDepth = depth;
+      if (input.operation === "live" && result.status === "complete")
+        result.effectiveDepth = depth;
       if (attempts.length) result.attempts = attempts;
       return result;
     }

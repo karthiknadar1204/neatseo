@@ -333,6 +333,29 @@ export function projectModels(
   }
   return {
     get: () => access("spend.read", (tx) => settings(tx, scope)),
+    routing: () =>
+      access("spend.read", async (tx) => {
+        const saved = await settings(tx, scope);
+        const { plans, profile, missingRoles } = await setupModels(tx, scope);
+        const { assessment } = await selectedModels(tx, scope);
+        const checked =
+          assessment && targetFor(assessment, await targets(tx, scope));
+        if (!checked) missingRoles.push("assessment");
+        return {
+          ...saved,
+          effective: {
+            ...plans,
+            onboarding: profile ? { primary: profile } : null,
+            assessment: checked ? { primary: checked.pin } : null,
+          },
+          missingRoles,
+          labels: roleLabels,
+          catalogue: executionModels.map((model) => ({
+            ...model,
+            roles: allRoles.filter((role) => supportsRole(role, model)),
+          })),
+        };
+      }),
     save,
   };
 }

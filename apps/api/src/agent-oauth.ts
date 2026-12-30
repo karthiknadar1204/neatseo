@@ -22,7 +22,10 @@ export const agentScopes = [
   "context",
   "sources",
   "proposals",
+  "setup",
+  "credentials",
 ] as const;
+const mcpScopes = agentScopes.filter((scope) => scope !== "credentials");
 const grants = ["authorization_code", "refresh_token"];
 type Store = ReturnType<typeof agentStore>;
 const uuid = z.uuid();
@@ -59,6 +62,7 @@ const registration = z.object({
   response_types: z.array(z.literal("code")).optional(),
 });
 const authorization = z.object({
+  setup: z.enum(["project", "workspace"]).optional(),
   client_id: uuid,
   redirect_uri: redirect,
   response_type: z.literal("code"),
@@ -198,7 +202,7 @@ export function agentOAuth(database: Database, origin: string) {
       c.json({
         resource: origin + (path || "/api/mcp"),
         authorization_servers: [origin],
-        scopes_supported: agentScopes,
+        scopes_supported: path === "/api/v1" ? agentScopes : mcpScopes,
         bearer_methods_supported: ["header"],
       }),
     );
@@ -270,7 +274,8 @@ export function agentOAuth(database: Database, origin: string) {
         ...(scope?.trim().split(/\s+/).filter(Boolean) ?? []),
       ]),
     ];
-    if (scopes.some((s) => !agentScopes.some((allowed) => s === allowed)))
+    const supported = resource === origin + "/api/v1" ? agentScopes : mcpScopes;
+    if (scopes.some((s) => !supported.some((allowed) => s === allowed)))
       return c.json({ error: "invalid_scope" }, 400);
     const id = await store.request({
       clientId,
@@ -280,7 +285,11 @@ export function agentOAuth(database: Database, origin: string) {
       state,
       scopes,
     });
-    return c.redirect(origin + "/agents/consent?request=" + id);
+    const consent = new URL("/agents/consent", origin);
+    consent.searchParams.set("request", id);
+    if (parsed.data.setup && resource === origin + "/api/v1")
+      consent.searchParams.set("setup", parsed.data.setup);
+    return c.redirect(consent.href);
   });
   api.post("/api/oauth/:action", async (c) => {
     if (

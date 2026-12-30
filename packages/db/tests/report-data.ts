@@ -728,7 +728,14 @@ async function citationProposals(
   scope: Scope,
   scan: ReturnType<typeof inventory>,
 ) {
-  const setup = articleRepository(actor.id, scan.url, 21, "/{slug}", true);
+  const repositoryId = randomBytes(6).readUIntBE(0, 6) + 1;
+  const setup = articleRepository(
+    actor.id,
+    scan.url,
+    repositoryId,
+    "/{slug}",
+    true,
+  );
   required(setup.repositoryReview.inspection).preview = {
     status: "complete",
     id: randomUUID(),

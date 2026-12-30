@@ -217,19 +217,26 @@ export async function readArticlePerformance(
     and date<(${now}::timestamptz at time zone ${timeZone})::date`)
     ).rows[0]?.date;
   const dates = windows(timeZone, publishedAt, now, latest ?? null);
-  const gaDates = windows(
-    analytics?.property.timeZone ?? timeZone,
-    publishedAt,
-    now,
-    dates.after.complete ? dates.after.to : null,
-  );
+  const gaZone = analytics?.property.timeZone ?? timeZone;
+  const lastGa =
+    analytics &&
+    (
+      await tx.execute<{ date: string | null }>(sql`
+      select max(date)::text as date from analytics_daily
+      where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
+      and link_id=${analytics.id} and published and report='sessions'
+      and date<(${now}::timestamptz at time zone ${gaZone})::date`)
+    ).rows[0]?.date;
+  const gaDates = windows(gaZone, publishedAt, now, lastGa ?? null);
+  const rankZone = siteZone || timeZone;
+  const rankDates = windows(rankZone, publishedAt, now, null);
   const rank = await rankings(
     tx,
     scope,
     run,
     page,
-    timeZone,
-    dates.before.from,
+    rankZone,
+    rankDates.before.from,
     publishedAt,
     now,
   );
@@ -266,7 +273,7 @@ export async function readArticlePerformance(
         gaDates[side],
         exists ? url : null,
       ),
-      ranking: rank.period(period, exists),
+      ranking: rank.period(rankDates[side], exists),
     };
   }
   const before = await window("before");
@@ -279,6 +286,11 @@ export async function readArticlePerformance(
     idea,
     newPage,
     timeZone,
+    periods: {
+      search: { timeZone, ...dates },
+      analytics: { timeZone: gaZone, ...gaDates },
+      ranking: { timeZone: rankZone, ...rankDates },
+    },
     history: {
       connected: !!search,
       from,
@@ -295,11 +307,13 @@ export async function readArticlePerformance(
           (p) => p.search.days === p.days && p.search.impressions !== null,
         ),
       analytics:
-        pageComparable &&
+        !newPage &&
         gaDates.after.complete &&
-        [before, after].every((p) => p.analytics.days === p.days),
+        before.analytics.days === gaDates.before.days &&
+        after.analytics.days === gaDates.after.days,
       ranking:
-        pageComparable &&
+        !newPage &&
+        rankDates.after.complete &&
         [before, after].every((p) => p.ranking.position !== null),
     },
   };

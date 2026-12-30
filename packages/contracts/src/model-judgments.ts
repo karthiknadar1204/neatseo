@@ -279,6 +279,7 @@ const usage = z.strictObject({
 });
 const attempt = z.strictObject({
   route: pin,
+  issue: z.optional(z.enum(["expired_secret_key", "insufficient_quota", "credit_balance_exhausted", "invalid_api_key"])),
   actualModel: z.nullable(item(160)),
   responseId: z.nullable(item(256)),
   usage: z.nullable(usage),

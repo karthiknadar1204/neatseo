@@ -44,11 +44,11 @@ async function searchRows(
   return result.rows;
 }
 
-async function analyticsRows(
+export async function analyticsRows(
   tx: Tx,
   scope: ProviderScope,
   link: GoogleLink,
-  period: Window,
+  period: Pick<Window, "from" | "to">,
 ) {
   const result = await tx.execute<
     Analytics & { key: string | null; source: string | null }
@@ -79,7 +79,7 @@ function pagePath(value: string) {
   return url.origin + (url.pathname.replace(/\/+$/, "") || "/");
 }
 
-function landingPage(key: string, siteUrl: string | null) {
+export function landingPage(key: string, siteUrl: string | null) {
   const origin = siteUrl && URL.parse(siteUrl)?.origin;
   if (
     !origin ||

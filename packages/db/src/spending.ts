@@ -1,4 +1,5 @@
 import { utilityRoutes } from "./automation";
+import { repeatQuestion } from "./citation-repeat";
 import { schedules } from "./schedule-schema";
 import { createHash } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
@@ -14,7 +15,7 @@ import {
 } from "@repo/contracts";
 import { and, count, desc, eq, inArray, lte } from "drizzle-orm";
 import type { Database } from "./index";
-import { periodOf, projectUsage } from "./project-usage";
+import { periodOf, projectUsage, usageBreakdown } from "./project-usage";
 import {
   holds,
   marketRules,
@@ -380,8 +381,17 @@ export function spendingService(
   return {
     get,
     credentials,
+    breakdown: (from: string, to: string, timeZone: string) =>
+      access("spend.read", (tx) =>
+        usageBreakdown(tx, scope, from, to, timeZone),
+      ),
     market,
     preview,
+    repeatQuestion: (id: string) =>
+      access("spend.read", async (tx) => {
+        const { plan, question } = await repeatQuestion(tx, scope, id);
+        return { question, estimate: await calculate(tx, plan, undefined) };
+      }),
     reserve,
     recheck,
     assessmentQuote,

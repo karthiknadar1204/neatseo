@@ -23,7 +23,7 @@ import {
   type CheckInput,
   type Decision,
 } from "@repo/contracts";
-import { and, desc, eq, sql } from "drizzle-orm";
+import { and, desc, eq, or, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { required, WorkspaceError, type Tx } from "./tenant";
 import { answers, checkAttempts, checks, observations } from "./check-schema";
@@ -302,6 +302,55 @@ export function checkService(
       return planQuestions(tx, scope, quote);
     });
   }
+  function previewSchedule(quoteId: string, setVersion: number) {
+    return access("spend.read", async (tx) => {
+      const q = await approved(tx, quoteId, setVersion, undefined);
+      if (q.data.plan.repeatCheckId || q.data.plan.purpose)
+        throw new WorkspaceError(409, "UNSUPPORTED_PLAN");
+      const { blocked } = await scheduleAccess(tx, scope);
+      return {
+        quoteId,
+        setVersion,
+        blocked,
+        expiresAt: q.expiresAt.toISOString(),
+        expired: q.expiresAt.getTime() <= Date.now(),
+        targets: q.data.targets.map((t) => t.assistant),
+        markets: q.data.plan.markets,
+        repeats: q.data.plan.repeats,
+        observations: q.data.planned,
+        capMicros: q.data.cost.total,
+      };
+    });
+  }
+  function replaceSchedule(
+    id: string,
+    previousQuote: string,
+    input: ScheduleInput,
+  ) {
+    return access("spend.write", async (tx) => {
+      const previous = required((await scheduleList(tx, scope, id))[0]);
+      if (
+        previous.quoteId !== previousQuote ||
+        previousQuote === input.quoteId ||
+        previous.status === "canceled"
+      )
+        throw new WorkspaceError(409, "APPROVAL_CHANGED");
+      const next = await createScheduleIn(tx, input);
+      if (next.id === id || next.status !== "active")
+        throw new WorkspaceError(409, "REQUEST_CONFLICT");
+      const retired = await changeSchedule(
+        tx,
+        scope,
+        actor.id,
+        id,
+        { action: "cancel" },
+        async () => {
+          throw new WorkspaceError(409, "APPROVAL_CHANGED");
+        },
+      );
+      return { previous: retired, replacement: next };
+    });
+  }
   function createSchedule(input: ScheduleInput) {
     return access("spend.write", (tx) => createScheduleIn(tx, input));
   }
@@ -385,7 +434,8 @@ export function checkService(
       const [entry] = await tx
         .select({ group: checks.comparisonId })
         .from(checks)
-        .where(and(visible, eq(checks.id, id)));
+        .where(and(visible, or(eq(checks.id, id), eq(checks.comparisonId, id))))
+        .limit(1);
       return details(tx, eq(checks.comparisonId, required(entry).group));
     });
   }
@@ -450,6 +500,8 @@ export function checkService(
     answer,
     review,
     schedules,
+    previewSchedule,
+    replaceSchedule,
     createSchedule,
     createScheduleIn,
     updateSchedule,

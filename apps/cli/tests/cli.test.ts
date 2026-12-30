@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { credentials } from "../src/session";
+import { credentials, privateFile } from "../src/session";
 
 const cli = join(import.meta.dir, "../src/index.ts");
 
@@ -169,9 +169,9 @@ test("help follows the SEO workflow without requiring a connection", () => {
     expect(help.out).toContain("neatseo get_publication");
     expect(help.out).toContain("neatseo get_live_pages --json");
     expect(help.out).toContain("neatseo change_live_page --json -");
-    expect(help.out).not.toMatch(
-      /prompts|assistant monitoring|buyer questions|get_report\b/,
-    );
+    expect(help.out).toContain("visibility questions");
+    expect(help.out).toContain("schedule paid visibility checks");
+    expect(help.out).not.toMatch(/get_report\b/);
     expect(run(directory, "describe").status).toBe(1);
     expect(run(directory, "describe", "get_project", "other").status).toBe(1);
     expect(run(directory, "list", "--limit", "2").status).toBe(1);
@@ -184,3 +184,99 @@ test("help follows the SEO workflow without requiring a connection", () => {
     rmSync(directory, { recursive: true, force: true });
   }
 });
+
+test("ambiguous names show matching destinations without changing the selected project", () => {
+  const directory = mkdtempSync(join(tmpdir(), "neatseo-projects-"));
+  const workspaceId = crypto.randomUUID();
+  const profiles = [
+    "http://localhost:3100",
+    "http://localhost:3100",
+    "http://localhost:5000",
+  ].map((origin) => ({
+    projectId: crypto.randomUUID(),
+    name: "Studio",
+    workspaceId,
+    file: "grant-" + crypto.randomUUID() + ".json",
+    origin,
+  }));
+  const saved = { active: profiles[0]!.file, profiles };
+  const config = privateFile<typeof saved>(directory, "profiles.json");
+  try {
+    config.save(saved);
+    const ambiguous = run(
+      directory,
+      "project",
+      "use",
+      "Studio",
+      "--url",
+      profiles[0]!.origin,
+    );
+    expect(ambiguous.status).toBe(1);
+    for (const p of profiles.slice(0, 2))
+      expect(ambiguous.error).toContain(
+        "project use " + p.projectId + " --url " + p.origin,
+      );
+    expect(ambiguous.error).not.toContain(profiles[2]!.origin);
+    const workspace = run(directory, "workspace", "use", workspaceId);
+    expect(workspace.error).toContain("Multiple matching projects");
+    expect(workspace.error).not.toContain(profiles[0]!.file);
+    expect(
+      run(
+        directory,
+        "workspace",
+        "use",
+        workspaceId,
+        "--project",
+        crypto.randomUUID(),
+      ).error,
+    ).toContain("No saved grant matches");
+    expect(
+      run(
+        directory,
+        "project",
+        "use",
+        profiles[2]!.projectId,
+        "--url",
+        profiles[0]!.origin,
+      ).error,
+    ).toContain("No saved grant matches");
+    expect(config.load()).toEqual(saved);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+});
+
+test("account actions reject unsupported dry runs and ambiguous selectors before opening consent", () => {
+  const directory = mkdtempSync(join(tmpdir(), "neatseo-setup-"));
+  try {
+    for (const path of [
+      ["logout"],
+      ["config", "set", "output", "markdown"],
+      ["workspace", "use", "Team"],
+      ["project", "use", "Studio"],
+      ["init"],
+      ["project", "create"],
+      ["workspace", "create"],
+    ]) {
+      const result = run(directory, ...path, "--dry-run", "--format", "json");
+      expect(result.status).toBe(1);
+      expect(JSON.parse(result.out)).toMatchObject({
+        error: { code: "INVALID_ARGUMENT" },
+      });
+    }
+    for (const group of ["project", "workspace"]) {
+      expect(
+        run(directory, group, "create", "--project", "another").error,
+      ).toContain("Omit --project");
+      expect(run(directory, group, "use", "").error).toContain(
+        "Choose a project or workspace ID",
+      );
+    }
+    expect(run(directory, "whoami", "--project", "").error).toContain(
+      "Supply the project",
+    );
+    expect(readdirSync(directory)).toEqual([]);
+  } finally {
+    rmSync(directory, { recursive: true, force: true });
+  }
+}, 30_000);

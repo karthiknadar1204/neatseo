@@ -372,34 +372,16 @@ export function googleRoutes(
   api.get("/google/realtime", async (c) => {
     c.header("Cache-Control", "private, no-store");
     const { actor, workspaceId, projectId, google } = c.var;
-    const site = siteService(database, actor, workspaceId, projectId);
-    async function activeStream() {
-      const [status, website] = await Promise.all([
-        google.status(),
-        site.get(),
-      ]);
-      const link = status.links.find((l) => l.property.service === "analytics");
-      if (!link || link.error === "reconnect" || link.error === "forbidden")
-        throw new WorkspaceError(409, "GOOGLE_RECONNECT");
-      if (
-        !status.grants.some((g) => g.id === link.grantId) ||
-        !googleMatch(website?.url ?? null, link.property)
-      )
-        throw new WorkspaceError(403, "GOOGLE_FORBIDDEN");
-      return link;
-    }
-    const link = await activeStream();
-    const report = await googleAccess(
-      google,
-      config,
-      link.grantId,
-      "analytics",
-      false,
-      (token) => realtimeAnalytics(token, link.property),
+    return c.json(
+      await projectRealtime(
+        database,
+        actor,
+        workspaceId,
+        projectId,
+        google,
+        config,
+      ),
     );
-    if ((await activeStream()).id !== link.id)
-      throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
-    return c.json(report);
   });
   api.get("/google/search/live", async (c) => {
     const { page, ...params } = c.req.query();
@@ -520,4 +502,39 @@ export function googleRoutes(
     );
   });
   return api;
+}
+
+export async function projectRealtime(
+  database: Database,
+  actor: CurrentUser,
+  workspaceId: string,
+  projectId: string,
+  google: Store,
+  config: Reporting,
+) {
+  const site = siteService(database, actor, workspaceId, projectId);
+  async function activeStream() {
+    const [status, website] = await Promise.all([google.status(), site.get()]);
+    const link = status.links.find((l) => l.property.service === "analytics");
+    if (!link || link.error === "reconnect" || link.error === "forbidden")
+      throw new WorkspaceError(409, "GOOGLE_RECONNECT");
+    if (
+      !status.grants.some((g) => g.id === link.grantId) ||
+      !googleMatch(website?.url ?? null, link.property)
+    )
+      throw new WorkspaceError(403, "GOOGLE_FORBIDDEN");
+    return link;
+  }
+  const link = await activeStream();
+  const report = await googleAccess(
+    google,
+    config,
+    link.grantId,
+    "analytics",
+    false,
+    (token) => realtimeAnalytics(token, link.property),
+  );
+  if ((await activeStream()).id !== link.id)
+    throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
+  return report;
 }

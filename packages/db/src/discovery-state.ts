@@ -29,6 +29,7 @@ export type DiscoveryState = {
     authorization: string;
     due: string;
     lease: string | null;
+    modelRetries?: number;
     started: string[];
     saved: Record<string, unknown>;
   } | null;

@@ -2,7 +2,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
 import { temporaryDatabaseError } from "./checkpoint";
 import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
-import type { CurrentUser } from "@repo/contracts";
+import { agentConsentLifetimeMs, type CurrentUser } from "@repo/contracts";
 import type { Database } from "./index";
 import {
   agentGrants as grants,
@@ -71,7 +71,10 @@ export function agentStore(database: Database) {
     await db.delete(requests).where(lt(requests.expiresAt, sql`now()`));
     const [row] = await db
       .insert(requests)
-      .values({ ...info, expiresAt: new Date(Date.now() + 600_000) })
+      .values({
+        ...info,
+        expiresAt: new Date(Date.now() + agentConsentLifetimeMs),
+      })
       .returning();
     return required(row).id;
   }

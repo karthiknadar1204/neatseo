@@ -44,7 +44,11 @@ export type ContentSettings = {
     manual: boolean;
     refused: number;
     writeNow?: true;
-    page?: { ideaId: string; format?: PageFormat };
+    page?: {
+      ideaId: string;
+      format?: PageFormat;
+      direction?: import("@repo/contracts").WritingDirection;
+    };
   } | null;
 };
 export type Verification = {

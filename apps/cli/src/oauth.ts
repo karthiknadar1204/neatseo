@@ -1,5 +1,6 @@
 import * as oauth from "oauth4webapi";
-import { CliError, store, type Session } from "./session";
+import { agentConsentLifetimeMs } from "@repo/contracts";
+import { CliError, store, type Storage, type Session } from "./session";
 
 function endpoints(origin: string) {
   return {
@@ -10,11 +11,11 @@ function endpoints(origin: string) {
   };
 }
 
-function options(origin: string) {
+function options(origin: string, resource: string) {
   return {
     signal: AbortSignal.timeout(30_000),
     [oauth.allowInsecureRequests]: origin.startsWith("http:"),
-    additionalParameters: { resource: origin + "/api/v1" },
+    additionalParameters: { resource: origin + resource },
   };
 }
 
@@ -22,12 +23,13 @@ function save(
   origin: string,
   clientId: string,
   result: oauth.TokenEndpointResponse,
+  target: Storage,
   previous?: string,
 ) {
   const refresh = result.refresh_token ?? previous;
   if (result.token_type !== "bearer" || !result.expires_in || !refresh)
     throw new CliError("Neatseo did not issue a complete session.");
-  store.save({
+  target.save({
     origin,
     clientId,
     refresh,
@@ -37,7 +39,11 @@ function save(
   return result.access_token;
 }
 
-export async function accessToken(session: Session) {
+export async function accessToken(
+  session: Session,
+  target: Storage = store,
+  resource = "/api/v1",
+) {
   if (session.expires > Date.now() + 30_000) return session.access;
   const as = endpoints(session.origin);
   const client = { client_id: session.clientId };
@@ -46,25 +52,35 @@ export async function accessToken(session: Session) {
     client,
     oauth.None(),
     session.refresh,
-    options(session.origin),
+    options(session.origin, resource),
   );
   const tokens = await oauth.processRefreshTokenResponse(as, client, response);
-  return save(session.origin, session.clientId, tokens, session.refresh);
+  return save(
+    session.origin,
+    session.clientId,
+    tokens,
+    target,
+    session.refresh,
+  );
 }
 
-export async function logout(session: Session) {
+export async function logout(
+  session: Session,
+  target: Storage = store,
+  resource = "/api/v1",
+) {
   const response = await oauth.revocationRequest(
     endpoints(session.origin),
     { client_id: session.clientId },
     oauth.None(),
     session.refresh,
     {
-      ...options(session.origin),
+      ...options(session.origin, resource),
       additionalParameters: { token_type_hint: "refresh_token" },
     },
   );
   await oauth.processRevocationResponse(response);
-  store.remove();
+  target.remove();
 }
 
 function openBrowser(url: string) {
@@ -85,7 +101,14 @@ function openBrowser(url: string) {
   }
 }
 
-export async function login(origin: string, scope: string, launch: boolean) {
+export async function login(
+  origin: string,
+  scope: string,
+  launch: boolean,
+  target: Storage = store,
+  resource = "/api/v1",
+  setup?: "workspace" | "project",
+) {
   const as = endpoints(origin);
   const state = oauth.generateRandomState();
   const verifier = oauth.generateRandomCodeVerifier();
@@ -121,13 +144,14 @@ export async function login(origin: string, scope: string, launch: boolean) {
     const registration = await oauth.dynamicClientRegistrationRequest(
       as,
       {
-        client_name: "Neatseo CLI",
+        client_name:
+          resource === "/api/mcp" ? "Neatseo CLI MCP" : "Neatseo CLI",
         redirect_uris: [redirect],
         token_endpoint_auth_method: "none",
         grant_types: ["authorization_code", "refresh_token"],
         response_types: ["code"],
       },
-      options(origin),
+      options(origin, resource),
     );
     const client =
       await oauth.processDynamicClientRegistrationResponse(registration);
@@ -140,12 +164,30 @@ export async function login(origin: string, scope: string, launch: boolean) {
       state,
       code_challenge: await oauth.calculatePKCECodeChallenge(verifier),
       code_challenge_method: "S256",
-      resource: origin + "/api/v1",
+      resource: origin + resource,
+      ...(setup && { setup }),
     }).toString();
     if (!launch || !openBrowser(authorize.href)) console.error(authorize.href);
+    if (setup)
+      console.error(
+        "Finish setup in the browser, then choose Allow access. If the website is already saved, choose Use existing website.",
+      );
     const timer = setTimeout(
-      () => callback.reject(new CliError("Sign-in timed out.")),
-      300_000,
+      () =>
+        callback.reject(
+          new CliError(
+            setup
+              ? "Setup timed out. If you saved the website, run neatseo login --url " +
+                  origin +
+                  " --scopes " +
+                  scope.split(" ").join(",") +
+                  " and select the existing project. Otherwise repeat the create command."
+              : "Sign-in timed out. Restart the connection from the CLI.",
+            3,
+            "SIGN_IN_TIMEOUT",
+          ),
+        ),
+      agentConsentLifetimeMs,
     );
     const url = await callback.promise.finally(() => clearTimeout(timer));
     const params = oauth.validateAuthResponse(as, client, url, state);
@@ -156,14 +198,14 @@ export async function login(origin: string, scope: string, launch: boolean) {
       params,
       redirect,
       verifier,
-      options(origin),
+      options(origin, resource),
     );
     const tokens = await oauth.processAuthorizationCodeResponse(
       as,
       client,
       response,
     );
-    save(origin, client.client_id, tokens);
+    save(origin, client.client_id, tokens, target);
     return { connected: true, origin, scopes: tokens.scope?.split(" ") };
   } finally {
     await server.stop();

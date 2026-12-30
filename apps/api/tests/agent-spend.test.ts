@@ -513,6 +513,16 @@ test("keyword grants expose provider evidence and exact ranking windows only wit
   } finally {
     client.release();
   }
+  const costs = await (await read("get_cost_breakdown", { days: 30 })).json();
+  expect(costs.rows).toContainEqual(
+    expect.objectContaining({
+      supplier: "dataforseo",
+      stage: "Keyword checks",
+      spentMicros: 1500,
+      units: 6,
+      unknown: 0,
+    }),
+  );
   const request = { ...access, receiptIds: ids, limit: 1 };
   const result = await (await read("get_keyword_results", request)).json();
   expect(result).toMatchObject({
@@ -537,6 +547,9 @@ test("keyword grants expose provider evidence and exact ranking windows only wit
         checked: true,
         current_position: 10,
         window_start_position: 10,
+        cutoff_position: 32,
+        cutoff_change: 22,
+        window_change: 0,
         change: 0,
       },
     ],

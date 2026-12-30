@@ -12,10 +12,16 @@ import { and, desc, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
 import { resumeSetupProfile } from "./automation";
 import { connections } from "./provider-schema";
+import { modelExecutions } from "./model-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { sealSecret, openSecret } from "./vault";
-import { validateProvider, verificationTargets } from "./verify-provider";
+import {
+  providerHealth,
+  providerDenial,
+  validateProvider,
+  verificationTargets,
+} from "./verify-provider";
 import { providerVerifications } from "./verification-schema";
 import { projects } from "./workspace-schema";
 
@@ -233,7 +239,16 @@ export function credentialService(
       : null;
     const key = replacing ? input.key : openCredential(row, vaultKey);
     const { supplier } = row;
-    const { models, receipt } = await validateProvider(supplier, key, targets);
+    const { models, receipt, error } = await validateProvider(
+      supplier,
+      key,
+      targets,
+    );
+    if (error)
+      throw new WorkspaceError(
+        error === "PROVIDER_RATE_LIMITED" ? 429 : 409,
+        error,
+      );
     if (receipt) {
       const { searchCalls, ...usage } = receipt;
       await manage("write", async (tx) => {
@@ -289,5 +304,74 @@ export function credentialService(
     return validate(id, input);
   }
 
-  return { list, add, rotate, revoke, verify };
+  function issues() {
+    return manage("read", async (tx) => {
+      const latest = await tx
+        .selectDistinctOn([connections.id], {
+          id: connections.id,
+          version: connections.version,
+          observedAt: modelExecutions.updatedAt,
+          http: sql<number>`(attempt.value->>'status')::int`,
+          code: sql<string | null>`attempt.value->>'issue'`,
+        })
+        .from(connections)
+        .innerJoin(modelExecutions, and(
+          eq(modelExecutions.workspaceId,connections.workspaceId),
+          eq(modelExecutions.projectId,connections.projectId),
+          sql`${modelExecutions.updatedAt} > ${connections.updatedAt}`,
+        ))
+        .innerJoin(sql`lateral jsonb_array_elements(${modelExecutions.attempts}) with ordinality as attempt(value, ordinal)`,
+          sql`attempt.value->'route'->>'connectionId' = ${connections.id}::text
+              and attempt.value->'route'->>'version' = ${connections.version}::text
+              and attempt.value->>'status' is not null`)
+        .where(and(matches(scope, connections), eq(connections.status, "verified")))
+        .orderBy(connections.id, desc(modelExecutions.updatedAt), sql`attempt.ordinal desc`);
+      return latest.flatMap(({id,version,observedAt,http,code}) => {
+        const denial = providerDenial(code,http,null);
+        return denial ? [{id,version,observedAt:observedAt.toISOString(), ...denial}] : [];
+      });
+    });
+  }
+
+  async function health() {
+    const rows = await list();
+    const results = [];
+    for (const { supplier, id, version, status } of rows) {
+      if (
+        status !== "verified" ||
+        !["openai", "dataforseo"].includes(supplier)
+      ) {
+        results.push({
+          id, version,
+          supplier,
+          status: "skipped",
+          detail:
+            status !== "verified"
+              ? "This connection is not verified."
+              : "No configured account metadata probe.",
+        });
+        continue;
+      }
+      try {
+        const row = await manage("read", (tx) =>
+          current(tx, id, version, true),
+        );
+        const result = await providerHealth(
+          supplier,
+          openCredential(row, vaultKey),
+        );
+        results.push({ id, version, supplier, ...result });
+      } catch {
+        results.push({
+          id, version,
+          supplier,
+          status: "unknown",
+          detail:
+            "Provider metadata unavailable. Check the grant and connection.",
+        });
+      }
+    }
+    return results;
+  }
+  return { list, add, rotate, revoke, verify, health, issues };
 }

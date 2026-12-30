@@ -1,6 +1,8 @@
 import { readWithRetry } from "./database-read";
 import { ranks } from "./agent-keywords";
 import { noteOperations } from "./agent-notes";
+import { jobOperations } from "./agent-jobs";
+import { editorialOperations } from "./agent-editorial";
 import { ownerOperations } from "./agent-owner";
 import {
   defaultOverviewPeriod,
@@ -54,7 +56,15 @@ import {
   requestImprovement,
 } from "./content-routes";
 import { changeDiscovery } from "./discovery-routes";
+import { decideGap } from "./report-routes";
 import { runResearch, scheduleResearch } from "./research-routes";
+function checkDirection(c:AgentContext, direction:import("@repo/contracts").WritingDirection|undefined) {
+  if (direction?.brief && !c.grantedScopes?.includes("research"))
+    throw new WorkspaceError(403,"INSUFFICIENT_SCOPE");
+  if (direction?.stopAfter && ["preview","pr","live"].includes(direction.stopAfter) && !c.grantedScopes?.includes("publication"))
+    throw new WorkspaceError(403,"INSUFFICIENT_SCOPE");
+}
+
 function articles(c: AgentContext) {
   return articleService(
     c.database,
@@ -79,6 +89,9 @@ function research(c: AgentContext) {
     c.vaultKey,
   );
 }
+function termKey(value: string) {
+  return value.normalize("NFKC").toLowerCase().trim().split(/\s+/u).join(" ");
+}
 function discovery(c: AgentContext) {
   return discoveryService(
     c.database,
@@ -89,6 +102,18 @@ function discovery(c: AgentContext) {
 }
 async function publication(c: AgentContext, id: string) {
   const {
+    ideaId,
+    title,
+    revision,
+    stage,
+    status,
+    step,
+    reason,
+    review,
+    draftOnly,
+    nativeNextAt,
+    publicationNextAt,
+    liveNextAt,
     updatedAt,
     workflow,
     implementation,
@@ -98,6 +123,18 @@ async function publication(c: AgentContext, id: string) {
   } = await articles(c).detail(id);
   return {
     id,
+    ideaId,
+    title,
+    revision,
+    stage,
+    status,
+    step,
+    reason,
+    review,
+    draftOnly,
+    nativeNextAt,
+    publicationNextAt,
+    liveNextAt,
     updatedAt,
     workflow,
     implementation,
@@ -198,16 +235,26 @@ export const contentOperations = [
     "Search recent dashboard events across website setup, research, articles, publishing and search. Use status attention for issues and inspect the action and retry time before intervening.",
     z.strictObject({
       ...pagination,
+      article: z.uuid().optional(),
+      event: z.string().trim().min(1).max(256).optional(),
+      from: z.iso.date().optional(),
+      to: z.iso.date().optional(),
       q: z.string().trim().min(1).max(500).optional(),
       status: z.enum(["success", "attention", "pending", "info"]).optional(),
     }),
     "read",
-    async (c, { q, status, ...args }) => {
+    async (c, { q, status, article, event: eventId, from, to, ...args }) => {
+      if (from && to && from > to)
+        throw new WorkspaceError(400, "INVALID_INPUT");
       const { activity } = await readOverview(c);
       const query = q?.toLowerCase();
       return slice(
         activity.filter(
           (event) =>
+            (!article || event.articleId === article) &&
+            (!eventId || event.id === eventId) &&
+            (!from || event.at.slice(0, 10) >= from) &&
+            (!to || event.at.slice(0, 10) <= to) &&
             (!status || event.status === status) &&
             (!query ||
               [event.title, event.detail].some((text) =>
@@ -238,7 +285,9 @@ export const contentOperations = [
     },
   ),
   ...ownerOperations,
+  ...editorialOperations,
   ...noteOperations,
+  ...jobOperations,
   mutation(
     "approve_trend",
     "Queue a trend at the front only when the owner expressly approved that exact angle in the current conversation. Never invoke autonomously.",
@@ -364,22 +413,45 @@ export const contentOperations = [
     }),
     "automation",
     (c, { id, version, action }) =>
-      reportService(
-        c.database,
-        c.actor,
-        c.workspaceId,
+      decideGap(
+        reportService(
+          c.database,
+          c.actor,
+          c.workspaceId,
+          c.projectId,
+          c.vaultKey,
+        ),
+        { id, version, action, query: {} },
         c.projectId,
-        c.vaultKey,
-      ).decide({ id, version, action, query: {} }),
+        c.workflows,
+      ),
   ),
   operation(
     "get_improvements",
-    "Read evidence and eligibility for updates to existing pages. Use the current id and fingerprint with queue_improvement.",
-    page,
+    "Read evidence and eligibility for updates to existing pages. Filter by exact destination, recommendation id or links. Use the current id and fingerprint with queue_improvement.",
+    z.strictObject({
+      ...pagination,
+      id: z.uuid().optional(),
+      url: z.url().optional(),
+      filter: z.literal("links").optional(),
+    }),
     "read",
-    async (c, args) => {
+    async (c, { id, url, filter, ...args }) => {
       const { items, gaps, ...summary } = await content(c).improvements();
-      return { ...summary, citationGaps: gaps.length, ...slice(items, args) };
+      const matching = items.filter(
+        (row) =>
+          (!id || row.id === id) &&
+          (!url || row.url === url) &&
+          (!filter ||
+            row.kind === "link" ||
+            row.kind === "orphan" ||
+            row.links.length > 0),
+      );
+      return {
+        ...summary,
+        citationGaps: gaps.length,
+        ...slice(matching, args),
+      };
     },
   ),
   mutation(
@@ -436,18 +508,20 @@ export const contentOperations = [
   ),
   destructiveMutation(
     "change_content",
-    "Manage the queue and automation, or use action=check to evaluate the next eligible topic for a new article. Read IDs and scheduling limits with get_content. A check respects publication spacing and weekly limits. Confirm paid checks, recurring work and the existing publishing policy before proceeding.",
+    "Manage the queue and automation. Use action=check for the next eligible topic under the publishing schedule and weekly limits. A pinned brief requires research access. Continuing to preview, pr or live requires publication access. With explicit permission and canWriteNow, use write-now for the next approved idea with direction.draftOnly=true. Confirm provider spend before proceeding.",
     z.strictObject({ change: contentCommand, confirm: z.literal(true) }),
     "automation",
     async (c, { change }) => {
+      if ("direction" in change) checkDirection(c,change.direction);
       const { items, counts, schedule, nextId } = await changeContent(
         content(c),
         c.workflows,
         c.projectId,
         change,
       );
-      const item =
-        "id" in change ? (items.find((i) => i.id === change.id) ?? null) : null;
+      const itemId =
+        "id" in change ? change.id : "ideaId" in change ? change.ideaId : null;
+      const item = items.find((i) => i.id === itemId) ?? null;
       return {
         item,
         counts,
@@ -463,6 +537,7 @@ export const contentOperations = [
     z.strictObject({ change: writingCommand, confirm: z.literal(true) }),
     "automation",
     async (c, { change }) => {
+      if (change.action==="start") checkDirection(c,change.direction);
       const { settings, articles: runs } = await changeArticle(
         articles(c),
         c.workflows,
@@ -527,15 +602,15 @@ export const contentOperations = [
   ),
   operation(
     "get_article_performance",
-    "Read traffic, search and indexing evidence for a verified published article by id.",
+    "Read traffic, search and indexing evidence for a published article. Before live verification, returns available=false with the current status.",
     byId,
     "read",
-    (c, { id }) => articles(c).performance(id),
+    (c, { id }) => articles(c).performanceState(id),
   ),
   operation(
     "get_articles",
-    "List all article runs newest first with dashboard workflow labels and draft IDs. Use limit and offset to page through older runs.",
-    page,
+    "List article runs newest first with dashboard workflow labels and draft IDs. Filter by ideaId or page through older runs.",
+    z.strictObject({ ...pagination, ideaId: z.uuid().optional() }),
     "writer",
     (c, args) => articles(c).history(args),
   ),
@@ -568,7 +643,7 @@ export const contentOperations = [
   ),
   destructiveMutation(
     "review_article",
-    "Edit, rewrite, restore, verify, approve or discard one draft using its latest updatedAt. For a parked article with canRecover, verify repairs the saved draft and returns it for human review. Supply the complete Markdown, including the title and FAQ, for edits. For rewrite supply feedback. Rewriting and verification use the project’s AI keys. A revised draft requires fresh approval. Approval marks the exact revision ready for implementation.",
+    "Edit, rewrite, restore, verify, approve, request changes using reject with feedback, or discard one draft using its latest updatedAt. For a parked article with canRecover, verify repairs the saved draft and returns it for human review. Supply the complete Markdown, including the title and FAQ, for edits. For rewrite supply feedback. Rewriting and verification use the project’s AI keys. A revised draft requires fresh approval. Approval marks the exact revision ready for implementation.",
     z.strictObject({ change: editorialCommand }),
     "editorial",
     async (c, { change }) => {
@@ -645,21 +720,46 @@ export const contentOperations = [
   ),
   operation(
     "get_content",
-    "Read the project’s next eligible article, schedule, inventory counts and activity. Page through ideas in dashboard order by status. Defaults to approved.",
-    z.strictObject({ status: z.optional(contentStatus), ...pagination }),
+    "Read the next eligible article, owner priorities, schedule, holds and inventory counts. List one status (default approved) or all. Supply an idea id for the supporting evidence and overlapping pages.",
+    z.strictObject({
+      id: z.uuid().optional(),
+      status: z.optional(z.union([contentStatus, z.literal("all")])),
+      ...pagination,
+    }),
     "read",
-    async (c, { status = "approved", ...page }) => {
-      const { counts, schedule, nextId, items, activity } =
-        await content(c).dashboard();
+    async (c, { id, status = "approved", ...page }) => {
+      const service = content(c);
+      const {
+        counts,
+        schedule,
+        nextId,
+        items,
+        activity,
+        disabledTypes,
+        priority,
+      } = await service.dashboard();
+      const selected = id ? items.find((row) => row.id === id) : undefined;
+      if (id && !selected) throw new WorkspaceError(404, "NOT_FOUND");
+      const byStatus: Record<string, number> = {};
+      for (const row of items)
+        byStatus[row.status] = (byStatus[row.status] ?? 0) + 1;
       return {
         counts,
+        byStatus,
+        disabledTypes,
+        priority,
         schedule,
         nextId,
         next: items.find((row) => row.id === nextId) ?? null,
         activity,
-        status,
+        status: selected?.status ?? status,
+        ...(selected && { evidence: await service.evidence(selected.id) }),
         ...slice(
-          items.filter((row) => row.status === status),
+          selected
+            ? [selected]
+            : status === "all"
+              ? items
+              : items.filter((row) => row.status === status),
           page,
         ),
       };
@@ -700,11 +800,28 @@ export const contentOperations = [
       }),
   ),
   operation(
+    "get_research_history",
+    "Read saved research runs across the full project history, newest first. Use offset and limit to page through results.",
+    page,
+    "read",
+    (c,{offset=0,limit=25})=>research(c).historyPage(offset,limit),
+  ),
+  operation(
     "get_research",
-    "Read research readiness and recent runs. Supply a run id to page through candidate decisions, ranking changes, supporting evidence and provider receipts.",
-    z.strictObject({ id: z.uuid().optional(), ...pagination }),
+    "Read research readiness and recent runs. Supply terms to locate matching saved candidates or a run id to page through candidate decisions and receipts.",
+    z.strictObject({
+      id: z.uuid().optional(),
+      terms: z
+        .array(z.string().trim().min(1).max(200))
+        .min(1)
+        .max(41)
+        .optional(),
+      ...pagination,
+    }),
     "read",
     async (c, args) => {
+      if (args.id && args.terms) throw new WorkspaceError(400, "INVALID_INPUT");
+      const terms = new Set(args.terms?.map(termKey));
       const { readiness, schedule, runs } = await research(c).dashboard(
         args.id,
       );
@@ -725,8 +842,19 @@ export const contentOperations = [
               measured,
               passed,
               candidates,
+              site,
+              country,
+              language,
             }) => ({
               id,
+              ...(args.terms && {
+                site,
+                country,
+                language,
+                matching: candidates
+                  .filter((row) => terms.has(termKey(row.keyword)))
+                  .map(({ keyword, status }) => ({ keyword, status })),
+              }),
               createdAt,
               policy,
               status,

@@ -29,6 +29,17 @@ export async function runResearch(
   await service.run(input);
   await dispatch(projectId).catch(() => undefined);
 }
+export async function resumeResearch(
+  service: Research,
+  control: WorkflowControl | undefined,
+  projectId: string,
+  runId: string,
+  finishedAt: string,
+) {
+  const dispatch = await worker(service, control);
+  await service.resume(runId, finishedAt);
+  await dispatch(projectId).catch(() => undefined);
+}
 export async function scheduleResearch(
   service: Research,
   control: WorkflowControl | undefined,
@@ -89,9 +100,13 @@ export function researchRoutes(
   });
   api.post("/:id/resume", json(researchResume), async (c) => {
     const runId = id(c.req.param("id"), resourceId);
-    const dispatch = await worker(c.var.research, control);
-    await c.var.research.resume(runId, c.req.valid("json").finishedAt);
-    await dispatch(c.var.projectId).catch(() => undefined);
+    await resumeResearch(
+      c.var.research,
+      control,
+      c.var.projectId,
+      runId,
+      c.req.valid("json").finishedAt,
+    );
     return c.json({ ok: true });
   });
   api.post("/schedule", json(researchSchedule), async (c) => {

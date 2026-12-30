@@ -19,6 +19,7 @@ import {
   siteService,
   workspaceService,
 } from "../src";
+import { changeOutline } from "../src/article-outline-review";
 import { articleFormat, enqueueArticle } from "../src/article-input";
 import { applyFormat, articleFormatTask } from "../src/format-selection";
 import { contentState } from "../src/content-view";
@@ -203,6 +204,241 @@ test("the queue preserves verified page formats, pinned template versions and re
         throw rollback;
       }),
     ).rejects.toBe(rollback);
+    const guide = starterTemplate("guide", "en");
+    const name = "Explanatory";
+    const save = { action: "save", name, template: guide } as const;
+    const draft = await templates.named(save);
+    expect(draft.library?.entries[0]?.versions[0]).toMatchObject({
+      approvedAt: null,
+      version: 1,
+    });
+    await expect(templates.named(save)).rejects.toMatchObject({
+      code: "TEMPLATE_CHANGED",
+    });
+    const choose = {
+      action: "default",
+      name,
+      language: "en",
+      version: 1,
+      previous: null,
+    } as const;
+    await expect(templates.named(choose)).rejects.toMatchObject({
+      code: "TEMPLATE_CHANGED",
+    });
+    await templates.named({
+      action: "approve",
+      name,
+      language: "en",
+      version: 1,
+    });
+    await templates.named(choose);
+    await expect(templates.named(choose)).rejects.toMatchObject({
+      code: "TEMPLATE_CHANGED",
+    });
+    await templates.named({
+      ...save,
+      template: {
+        ...guide,
+        version: 1,
+        voice: "Give one example per section.",
+      },
+    });
+    await templates.named({
+      action: "approve",
+      name,
+      language: "en",
+      version: 2,
+    });
+    for (const explicit of [false, true]) {
+      await expect(
+        tenant(api, owner).scoped(
+          workspaceId,
+          projectId,
+          "write",
+          async (tx) => {
+            const state = await contentState(
+              tx,
+              scope,
+              owner.id,
+              vault,
+              new Date(),
+              null,
+            );
+            const runId = await enqueueArticle(
+              tx,
+              state,
+              { ...state.first!, status: "scheduled" },
+              null,
+              undefined,
+              { outlineOnly: true, ...(explicit && { name, version: 2 }) },
+            );
+            const [row] = await tx
+              .select()
+              .from(articleRuns)
+              .where(eq(articleRuns.id, runId));
+            expect(row?.input.template).toMatchObject({
+              name,
+              version: explicit ? 2 : 1,
+              choice: explicit ? "explicit" : "default",
+            });
+            expect(row?.context).toMatchObject({
+              draftOnly: true,
+              outlineReview: { approvedAt: null, history: [] },
+            });
+            const sections = guide.sections.map((heading) => ({
+              heading,
+              format: "prose",
+              outcome: "Follow the step",
+              factIds: ["S1"],
+            }));
+            const plan = {
+              archetype: "tutorial" as const,
+              mode: "new" as const,
+              targetUrl: null,
+              slug: "practice",
+              title: "A practice guide",
+              description: "Practice more often.",
+              introduction: "Follow a schedule.",
+              reader: "Students",
+              angle: "Practice after class",
+              intent: ["Plan"],
+              targetWords: 900,
+              sections,
+              gain: {
+                type: "decision_rule",
+                where: sections[0]!.heading,
+                backedBy: ["S1"],
+              },
+              layout: { summary: false, table: false, faq: false },
+              reviews: [],
+              faq: [],
+            };
+            const evidence = {
+              keyword: "practice",
+              intent: "plan",
+              facts: [],
+              sources: [],
+              peopleAlsoAsk: [],
+              relatedSearches: [],
+              coverage: [],
+              medianWords: 900,
+              grounding: "inventory" as const,
+              site: {
+                name: "School",
+                url,
+                about: "Practice",
+                tone: "Direct",
+                ownerFacts: [],
+                rivals: [],
+                pages: [
+                  {
+                    url,
+                    title: "Practice",
+                    n: 1,
+                    why: "Source",
+                    snippet: "Schedule a lesson",
+                    says: [],
+                  },
+                ],
+                queries: [],
+                alreadyRanks: null,
+              },
+              unread: [],
+              retrievedAt: new Date().toISOString(),
+              organic: [],
+            };
+            const read = async () =>
+              (
+                await tx
+                  .select()
+                  .from(articleRuns)
+                  .where(eq(articleRuns.id, runId))
+              )[0]!;
+            await tx
+              .update(articleRuns)
+              .set({
+                status: "paused",
+                nextAt: null,
+                stage: "write",
+                plan,
+                evidence,
+              })
+              .where(eq(articleRuns.id, runId));
+            const pending = await read();
+            await expect(
+              changeOutline(
+                tx,
+                scope,
+                pending,
+                { action: "generate" },
+                pending.updatedAt.toISOString(),
+              ),
+            ).rejects.toMatchObject({ code: "TEMPLATE_OUTLINE" });
+            await changeOutline(
+              tx,
+              scope,
+              pending,
+              { action: "approve-outline" },
+              pending.updatedAt.toISOString(),
+            );
+            const approved = await read();
+            expect(approved.nextAt).toBeNull();
+            await expect(
+              changeOutline(
+                tx,
+                scope,
+                approved,
+                { action: "generate" },
+                pending.updatedAt.toISOString(),
+              ),
+            ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+            await changeOutline(
+              tx,
+              scope,
+              approved,
+              {
+                action: "edit-outline",
+                sections: sections.map((s) => ({
+                  ...s,
+                  outcome: "Record the result",
+                })),
+              },
+              approved.updatedAt.toISOString(),
+            );
+            const edited = await read();
+            expect(edited.context.outlineReview?.history).toEqual([plan]);
+            expect(edited.context.outlineReview?.approvedAt).toBeNull();
+            await changeOutline(
+              tx,
+              scope,
+              edited,
+              { action: "approve-outline" },
+              edited.updatedAt.toISOString(),
+            );
+            const ready = await read();
+            await changeOutline(
+              tx,
+              scope,
+              ready,
+              { action: "generate", mode: "batch" },
+              ready.updatedAt.toISOString(),
+            );
+            expect(await read()).toMatchObject({
+              status: "queued",
+              context: { settings: { mode: "batch" }, draftOnly: true },
+            });
+            throw rollback;
+          },
+        ),
+      ).rejects.toBe(rollback);
+    }
+    await templates.named({
+      action: "default",
+      name: null,
+      language: "en",
+      version: 0,
+      previous: { name, version: 1 },
+    });
     for (const format of ["comparison", "audience"] as const) {
       await admin.db
         .update(contentIdeas)
@@ -238,6 +474,12 @@ test("the queue preserves verified page formats, pinned template versions and re
     } as const;
     const manual = { action: "write-now", ideaId } as const;
     expect(contentCommand.safeParse(manual).success).toBeFalse();
+    for (const draftOnly of [false, true]) {
+      expect(
+        contentCommand.safeParse({ ...manual, direction: { draftOnly } })
+          .success,
+      ).toBe(draftOnly);
+    }
     expect(
       dashboardContentCommand.safeParse({ action: "write-now" }).success,
     ).toBeFalse();

@@ -15,7 +15,12 @@ type Operation = {
   inputSchema: { properties?: Record<string, Field> };
 };
 
-export type Catalog = { operations: Operation[] };
+export type Catalog = {
+  operations: Operation[];
+  projectId?: string;
+  workspaceId?: string;
+  scopes?: string[];
+};
 
 export function lookup(catalog: Catalog, name: string) {
   const tool = catalog.operations.find((entry) => entry.name === name);

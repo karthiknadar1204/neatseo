@@ -11,6 +11,7 @@ export const publicationCommand = z.union([
   z.strictObject({
     ...version,
     action: z.literal("publish"),
+    expectedMode: z.optional(z.enum(["manual", "request", "merge"])),
     autoMerge: z.boolean(),
   }),
   z.strictObject({
@@ -120,6 +121,7 @@ export type ManagedPage = {
   path: string | null;
   status: "available" | "tracked" | "editing" | "removing" | "removed";
   rewriting?: true;
+  proposalId?: string;
   pull: string | null;
   verification?: {
     action: "edit" | "remove";
@@ -144,4 +146,10 @@ export type PageSource = ManagedPage & {
   sha: string;
   description: string;
   body: string;
+  proposal?: {
+    id: string;
+    title: string;
+    description: string;
+    body: string;
+  };
 };

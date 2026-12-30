@@ -382,6 +382,8 @@ export async function present(
         next?.status === "approved" &&
         !readiness.blockers.length,
       asOf: state.now.toISOString(),
+      spacingDays: timing.spacingDays,
+      startHold: pauseReason ?? timing.hold,
       startsThisWeek: timing.startsThisWeek.map((date) => date.toISOString()),
       domainRating: research.input?.lastRating ?? null,
       replenishment: refillStatus(state, cycle.activeResearch, canManage),

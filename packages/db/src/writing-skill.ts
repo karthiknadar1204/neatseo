@@ -24,6 +24,8 @@ export function writingSkill(template: PinnedTemplate) {
       script &&
         `Use the ${script} script for every ordinary word in the reader-facing copy, including borrowed terms. Translate or transliterate them rather than switching languages mid-sentence. Before returning, check each heading, paragraph and action for unnecessary language changes. Preserve exact keywords, approved verbatim text, brand names, quotations, URLs and source markers.`,
       `Purpose: ${template.purpose}`,
+      template.depth && `Depth: ${template.depth}`,
+      template.archetype && `Article type: ${template.archetype}`,
       `Reader: ${template.reader}`,
       `Voice: ${template.voice}`,
       `Evidence requirements: ${template.evidence}`,

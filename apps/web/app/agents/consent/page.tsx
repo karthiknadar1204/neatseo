@@ -32,7 +32,9 @@ function Unavailable({ retry }: { retry: boolean }) {
   );
 }
 
-async function Access({ id }: { id: string }) {
+type SetupIntent = "workspace" | "project" | undefined;
+
+async function Access({ id, setup }: { id: string; setup: SetupIntent }) {
   const user = await account();
   if (!user)
     return (
@@ -42,7 +44,9 @@ async function Access({ id }: { id: string }) {
           Use the Google account that owns the workspace. You can review the
           request before granting access.
         </p>
-        <GoogleSignIn callbackURL={`/agents/consent?request=${id}`} />
+        <GoogleSignIn
+          callbackURL={`/agents/consent?request=${id}${setup ? "&setup=" + setup : ""}`}
+        />
       </>
     );
   const response = await request("/api/v1/agents/consent?request=" + id);
@@ -50,16 +54,27 @@ async function Access({ id }: { id: string }) {
     return <Unavailable retry={!!response && response.status >= 500} />;
   const consent: Consent = await response.json();
   return (
-    <Authorize key={id} request={id} consent={consent} email={user.email} />
+    <Authorize
+      key={id}
+      request={id}
+      consent={consent}
+      email={user.email}
+      setup={setup}
+    />
   );
 }
 
 export default async function ConsentPage({
   searchParams,
 }: {
-  searchParams: Promise<{ request?: string }>;
+  searchParams: Promise<{ request?: string; setup?: string }>;
 }) {
-  const id = resourceId.safeParse((await searchParams).request);
+  const params = await searchParams;
+  const id = resourceId.safeParse(params.request);
+  const setup =
+    params.setup === "workspace" || params.setup === "project"
+      ? params.setup
+      : undefined;
   return (
     <main className="mx-auto grid min-h-svh max-w-xl grid-cols-1 content-center gap-6 px-5 py-10">
       <div className="justify-self-center">
@@ -67,7 +82,11 @@ export default async function ConsentPage({
       </div>
       <Card className="[--card-spacing:--spacing(5)] sm:[--card-spacing:--spacing(6)]">
         <CardContent className="grid min-w-0 grid-cols-1 gap-5 wrap-anywhere">
-          {id.success ? <Access id={id.data} /> : <Unavailable retry={false} />}
+          {id.success ? (
+            <Access id={id.data} setup={setup} />
+          ) : (
+            <Unavailable retry={false} />
+          )}
         </CardContent>
       </Card>
     </main>

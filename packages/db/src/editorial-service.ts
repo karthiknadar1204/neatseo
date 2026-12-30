@@ -212,6 +212,18 @@ export async function changeEditorial(
       .where(and(match, eq(runs.id, run.id)));
     await note(actor, tx, scope, message + " · " + idea.keyword);
   };
+  if (command.action === "reject") {
+    history.state = "blocked";
+    history.decisions.push({
+      action: "reject",
+      revision: current.revision,
+      at: now.toISOString(),
+      feedback: command.feedback,
+    });
+    return save("Changes requested", {
+      context: { ...run.context, native: undefined, publication: undefined },
+    });
+  }
   if (command.action === "approve" || command.action === "discard") {
     const approve = command.action === "approve";
     if (

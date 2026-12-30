@@ -106,6 +106,8 @@ export const pageTemplate = z
       z.refine((code) => templateLanguages.includes(code)),
     ),
     purpose: item(templateLimits.purpose),
+    depth: z.optional(item(templateLimits.purpose)),
+    archetype: z.optional(z.enum(articleTypes)),
     reader: item(templateLimits.reader),
     voice: item(templateLimits.voice),
     sample: item(templateLimits.sample),
@@ -126,6 +128,11 @@ export const pageTemplate = z
   })
   .check(
     z.refine((t) => {
+      if (
+        t.archetype &&
+        !availableArchetypes(t.format, []).includes(t.archetype)
+      )
+        return false;
       const all = [
         ...t.requiredBlocks,
         ...t.optionalBlocks,
@@ -136,7 +143,57 @@ export const pageTemplate = z
   );
 
 export type PageTemplate = z.infer<typeof pageTemplate>;
-export type PinnedTemplate = PageTemplate & { conflicts: string[] };
+export type PinnedTemplate = PageTemplate & {
+  conflicts: string[];
+  name?: string;
+  choice?: "explicit" | "default";
+};
+export type TemplateLibrary = {
+  entries: { name: string; versions: PageTemplate[] }[];
+  defaults: Record<string, { name: string; version: number }>;
+};
+
+const templateName = item(80).check(
+  z.regex(/^[\p{L}\p{N}][\p{L}\p{N} _-]*$/u),
+  z.refine((value) => ![...pageFormats, "auto"].includes(value.toLowerCase())),
+);
+export const namedTemplateCommand = z.discriminatedUnion("action", [
+  z.strictObject({
+    action: z.literal("save"),
+    name: templateName,
+    template: pageTemplate,
+  }),
+  z.strictObject({
+    action: z.literal("approve"),
+    name: templateName,
+    language: pageTemplate.shape.language,
+    version,
+  }),
+  z.strictObject({
+    action: z.literal("default"),
+    name: z.nullable(templateName),
+    language: pageTemplate.shape.language,
+    version,
+    previous: z.nullable(z.strictObject({ name: templateName, version })),
+  }),
+]);
+export type NamedTemplateCommand = z.infer<typeof namedTemplateCommand>;
+
+export const articleStop = z.enum(["outline","draft","review","preview","pr","live"]);
+export const writingDirection = z.strictObject({
+  brief: z.optional(z.strictObject({id:resourceId, version:z.iso.datetime()})),
+  stopAfter:z.optional(articleStop),
+  automatic: z.optional(z.boolean()),
+  formatVersion: z.optional(version),
+  name: z.optional(templateName),
+  version: z.optional(version),
+  language: z.optional(pageTemplate.shape.language),
+  audience: z.optional(line(500)),
+  mode: z.optional(z.enum(["immediate", "batch", "agent"])),
+  outlineOnly: z.optional(z.boolean()),
+  draftOnly: z.optional(z.boolean()),
+});
+export type WritingDirection = z.infer<typeof writingDirection>;
 export type PageTemplateEntry = {
   template: PageTemplate;
   articles: number;
@@ -145,8 +202,10 @@ export type PageTemplateEntry = {
 export type PageTemplates = {
   templates: PageTemplateEntry[];
   variants: PageTemplateEntry[];
+  library?: TemplateLibrary;
   language: string;
   disabledBlocks: string[];
+  disabledTypes?: string[];
   canEdit: boolean;
   examples: {
     url: string;
@@ -175,6 +234,9 @@ export type PageTemplateCommand = z.infer<typeof pageTemplateCommand>;
 
 export const pageTemplatePreview = z.strictObject({
   topic: item(templateLimits.topic),
+  audience: z.optional(line(500)),
+  intent: z.optional(line(500)),
+  target: z.optional(item(2048).check(z.refine(safeUrl))),
   language: pageTemplate.shape.language,
   request: resourceId,
 });
@@ -270,6 +332,7 @@ export function canLockTemplate(
   return (
     article.status === "completed" &&
     !article.superseded &&
+    !template?.name &&
     !template?.locked &&
     (article.currentTemplateVersion === undefined ||
       article.currentTemplateVersion === (template?.version ?? 0)) &&

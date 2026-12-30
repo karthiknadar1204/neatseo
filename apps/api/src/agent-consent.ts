@@ -25,7 +25,7 @@ async function ownedProjects(database: Database, actor: CurrentUser) {
   const owned = (await service.listWorkspaces()).filter(
     (w) => w.role === "owner",
   );
-  return (
+  const projects = (
     await Promise.all(
       owned.map(async (w) =>
         (await service.listProjects(w.id)).map((p) => ({
@@ -37,6 +37,7 @@ async function ownedProjects(database: Database, actor: CurrentUser) {
       ),
     )
   ).flat();
+  return { projects, workspaces: owned.map(({ id, name }) => ({ id, name })) };
 }
 export function agentConsent(database: Database) {
   const routes = new Hono<{ Variables: Identity }>();
@@ -81,7 +82,8 @@ export function agentConsent(database: Database) {
       resource,
       scopes,
       redirectUri,
-      projects: await ownedProjects(database, actor),
+      expiresAt: pending.request.expiresAt.toISOString(),
+      ...(await ownedProjects(database, actor)),
     });
   });
   routes.post("/consent", json(decision), async (c) => {

@@ -66,6 +66,7 @@ export type ResearchReceipt = {
   provider: string;
 };
 export type ResearchReport = ResearchRequest & {
+  site?: string;
   canResume?: boolean;
   visibility?: import("./ai-visibility").VisibilityInsight[];
   status: "queued" | "running" | "completed" | "failed" | "skipped";

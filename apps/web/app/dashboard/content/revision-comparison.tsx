@@ -157,7 +157,7 @@ export function Comparison({
   after,
   children,
 }: {
-  before: EditorialRevision;
+  before: DraftText;
   after: DraftText;
   children?: React.ReactNode;
 }) {
@@ -176,7 +176,7 @@ export function Comparison({
   const deletions = removed + description.removed;
   const target = after.revision
     ? "Revision " + after.revision
-    : "Unsaved draft";
+    : before.revision ? "Unsaved draft" : "Proposed revision";
   function edits(rows: Edit[]) {
     return rows.map(({ before: left, after: right }, i) => {
       if (
@@ -221,8 +221,9 @@ export function Comparison({
     <section className="@container min-w-0">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <h4 className="font-medium">
-          Changes from revision {before.revision} to{" "}
-          {after.revision ?? "unsaved draft"}
+          {before.revision
+            ? `Changes from revision ${before.revision} to ${after.revision ?? "unsaved draft"}`
+            : "Proposed changes"}
         </h4>
         {children}
       </div>
@@ -280,8 +281,8 @@ export function Comparison({
           {split && (
             <div className="hidden grid-cols-2 divide-x border-b text-xs font-medium @2xl:grid">
               <span className="flex gap-2 px-4 py-2">
-                <span className="text-destructive">−</span>Revision{" "}
-                {before.revision}
+                <span className="text-destructive">−</span>
+                {before.revision ? "Revision " + before.revision : "Current article"}
               </span>
               <span className="flex gap-2 px-4 py-2">
                 <span className="text-chart-3">+</span>

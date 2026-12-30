@@ -136,7 +136,7 @@ export function authRoutes(
       workflows,
       destinations,
       credentials ?? null,
-      github.configured,
+      github,
     ),
   );
   routes.route(

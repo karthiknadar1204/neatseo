@@ -1,4 +1,6 @@
-import { formatDisabled } from "@repo/contracts";
+import { automationPlan } from "./automation-plan";
+import { saveRankSchedule } from "./keyword-service";
+import { type ResearchSchedule, formatDisabled } from "@repo/contracts";
 import { topicEvidence } from "./topic-evidence";
 import { readOverview, type OverviewServices } from "./content-overview";
 import { resumeReinspection } from "./publication-reinspection";
@@ -7,7 +9,7 @@ import { visibilityGaps } from "./visibility-gaps";
 import { editorial } from "./setup-rules";
 import { researchSite } from "./research-site";
 import { continueHeld } from "./content-continuation";
-import { articleFormat, ongoing } from "./article-input";
+import { articleFormat, ongoing, selectedBrief } from "./article-input";
 import { articleRuns } from "./article-schema";
 import { keywordMarkets } from "./keyword-schema";
 import { auditEvents } from "./workspace-schema";
@@ -382,9 +384,55 @@ export function contentService(
     });
     return dashboard();
   }
-  async function change(command: ContentCommand) {
+  const plan = () =>
+    access("reports.read", async (tx, role) => {
+      const state = await load(tx);
+      const { schedule, counts, nextId, items } = await present(
+        tx,
+        state,
+        role === "owner",
+      );
+      return {
+        ...automationPlan(state),
+        schedule,
+        counts,
+        nextId,
+        calendar: items
+          .filter((i) => i.expectedAt || i.status === "scheduled")
+          .map(({ id, status, title, expectedAt, startedAt, blocked }) => ({
+            id,
+            status,
+            title,
+            expectedAt,
+            startedAt,
+            blocked,
+          })),
+      };
+    });
+  type PolicyChange =
+    | { action: "research"; settings: ResearchSchedule }
+    | {
+        action: "rankings";
+        enabled: boolean;
+        competitors: string[];
+        cadence: "daily" | "weekly";
+      }
+    | {
+        action: "writing";
+        enabled: boolean;
+        quietDays: number[];
+        articlesPerWeek: number;
+        improvements: boolean;
+        timeZone: string;
+      };
+  async function change(
+    command: ContentCommand | PolicyChange,
+    expected?: string,
+  ) {
     await access("spend.write", async (tx) => {
       const state = await load(tx);
+      if (expected && automationPlan(state).version !== expected)
+        throw new WorkspaceError(409, "STALE_REVISION");
       const { config, now, research: r, displayed } = state;
       const { site, input, settings, readiness } = r;
       if (!site) unavailable();
@@ -430,8 +478,26 @@ export function contentService(
               : "Cleared the business priority",
           );
         }
+        case "research": {
+          await research.scheduleIn(tx, command.settings);
+          return log(tx, "Updated automatic keyword research");
+        }
+        case "rankings": {
+          await saveRankSchedule(tx, scope, actor.id, vault, r.market, command);
+          return log(tx, "Updated scheduled rank checks");
+        }
+        case "writing":
         case "settings": {
           if (command.enabled) run();
+          if (
+            command.action === "writing" &&
+            command.timeZone !== state.timeZone
+          ) {
+            await tx
+              .update(siteProfiles)
+              .set({ timeZone: command.timeZone })
+              .where(matches(scope, siteProfiles));
+          }
           if (command.enabled && !config.enabled) config.enabledAt = at;
           config.enabled = command.enabled;
           if (command.improvements !== undefined)
@@ -439,11 +505,18 @@ export function contentService(
           config.check = null;
           config.message = null;
           config.quietDays = command.quietDays;
-          await research.scheduleIn(tx, {
-            ...settings,
-            articlesPerWeek: command.articlesPerWeek,
-            enabled: command.refill,
-          });
+          if (
+            command.action === "settings" ||
+            command.articlesPerWeek !== settings.articlesPerWeek
+          )
+            await research.scheduleIn(tx, {
+              ...settings,
+              articlesPerWeek: command.articlesPerWeek,
+              enabled:
+                command.action === "settings"
+                  ? command.refill
+                  : settings.enabled,
+            });
           if (!config.pause) await promote(tx, state, command.articlesPerWeek);
           return save(
             "Updated automation settings · " +
@@ -470,6 +543,8 @@ export function contentService(
           if ("ideaId" in command && command.ideaId !== state.next?.id)
             changed();
           if (state.next) {
+            if ("direction" in command && command.direction?.brief)
+              await selectedBrief(tx,scope,state.next,command.direction.brief);
             const selected = "format" in command ? command.format : undefined;
             const format = articleFormat({
               selected,
@@ -489,7 +564,11 @@ export function contentService(
             refused: 0,
             ...(command.action === "write-now" && { writeNow: true }),
             ...("ideaId" in command && {
-              page: { ideaId: command.ideaId, format: command.format },
+              page: {
+                ideaId: command.ideaId,
+                format: command.format,
+                ...("direction" in command && { direction: command.direction }),
+              },
             }),
           };
           config.message = null;
@@ -634,6 +713,7 @@ export function contentService(
   }
   return {
     overview,
+    plan,
     evidence: (id: string) =>
       access("reports.read", (tx) => topicEvidence(tx, scope, id)),
     dashboard,

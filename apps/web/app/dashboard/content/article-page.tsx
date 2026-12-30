@@ -82,6 +82,18 @@ type Action = Exclude<
 >;
 type FeedbackNote = { revision: number | string; text: string };
 const prompts = {
+  "approve-outline": [
+    "Approve outline",
+    "Save this outline for writing. Generation starts separately.",
+  ],
+  "generate-draft": [
+    "Generate draft",
+    "Write the draft using the approved outline and run editorial checks. This can use your provider credits. Publication requires a separate decision.",
+  ],
+  reject: [
+    "Request changes",
+    "Keep this revision in review and record your feedback.",
+  ],
   rewrite: [
     "Revise with AI",
     "Send your feedback and draft to the project’s AI provider for revision and verification. This uses provider credits and clears any previous approval. You can restore the earlier text from Activity.",
@@ -141,6 +153,11 @@ function confirmation(
   article: ArticleDetail | undefined,
   hasFeedback: boolean,
 ): readonly [string, string] {
+  if (article?.draftOnly && (action === "approve" || action === "implement"))
+    return [
+      prompts[action][0],
+      "Build an isolated preview. Your AI provider may receive website code and screenshots and use provider credits. Publication requires a separate decision.",
+    ];
   if (action === "verify" && article?.status === "parked")
     return prompts.recover;
   if (action === "cancel" && article?.stage === "verify")
@@ -329,6 +346,11 @@ function Review({
   const params = useSearchParams();
   const { id, status, taskId, reason, nextAt, draft, plan, evidence } = data;
   const { implementation } = data;
+  const awaitingOutline =
+    status === "paused" &&
+    !!plan &&
+    !!data.outlineReview &&
+    !data.outlineReview.releasedAt;
   const inProgress = building(implementation);
   const approved = data.review === "approved" && !data.superseded;
   const ready = readyForApproval(data);
@@ -655,28 +677,60 @@ function Review({
               View queue
             </Link>
           )}
-          {editable && (interrupted || status === "paused") && (
-            <Link
-              href={projectHref(base, "/settings/connections")}
-              className={buttonVariants({ size: "sm", variant: "outline" })}
-            >
-              Check providers
-            </Link>
-          )}
+          {editable &&
+            !awaitingOutline &&
+            (interrupted || status === "paused") && (
+              <Link
+                href={projectHref(base, "/settings/connections")}
+                className={buttonVariants({ size: "sm", variant: "outline" })}
+              >
+                Check providers
+              </Link>
+            )}
           {active(data) && editable && (
             <div className="flex flex-wrap gap-2">
-              {(status === "failed" || status === "paused" || reconcile) && (
-                <Button
-                  size="sm"
-                  onClick={() => confirm({ action: "resume", id })}
-                >
-                  {reconcile
-                    ? "Recheck saved results"
-                    : verifying
-                      ? "Resume verification"
-                      : "Resume article"}
-                </Button>
+              {awaitingOutline && (
+                <>
+                  {tab !== "plan" && (
+                    <Button
+                      size="sm"
+                      variant="outline"
+                      onClick={() => change("plan")}
+                    >
+                      Review outline
+                    </Button>
+                  )}
+                  <Button
+                    size="sm"
+                    onClick={() =>
+                      confirm({
+                        action: data.outlineReview?.approvedAt
+                          ? "generate-draft"
+                          : "approve-outline",
+                        id,
+                        updatedAt: data.updatedAt,
+                      })
+                    }
+                  >
+                    {data.outlineReview?.approvedAt
+                      ? "Generate draft"
+                      : "Approve outline"}
+                  </Button>
+                </>
               )}
+              {!awaitingOutline &&
+                (status === "failed" || status === "paused" || reconcile) && (
+                  <Button
+                    size="sm"
+                    onClick={() => confirm({ action: "resume", id })}
+                  >
+                    {reconcile
+                      ? "Recheck saved results"
+                      : verifying
+                        ? "Resume verification"
+                        : "Resume article"}
+                  </Button>
+                )}
               <Button
                 variant="outline"
                 size="sm"

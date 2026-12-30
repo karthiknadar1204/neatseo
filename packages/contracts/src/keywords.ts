@@ -30,6 +30,7 @@ export const keywordRequest = z.strictObject({
 export type KeywordRequest = z.infer<typeof keywordRequest>;
 export const keywordQuote = z.strictObject({
   id: resourceId,
+  planId: z.optional(resourceId),
   receiptIds: z.array(resourceId),
   request: keywordRequest,
   expiresAt: z.string(),
@@ -74,6 +75,29 @@ export type KeywordHistory = {
   aiOverview: boolean | null;
   aiReferences: NonNullable<KeywordResponse["aiReferences"]>;
 };
+export function rankMovement<
+  T extends Pick<KeywordHistory, "checkedAt" | "position">,
+>(history: readonly T[], cutoff: number) {
+  const checks = history.filter((item) => Date.parse(item.checkedAt) >= cutoff);
+  const prior = history
+    .filter((item) => Date.parse(item.checkedAt) <= cutoff)
+    .at(-1);
+  const first = checks[0];
+  const current = checks.at(-1);
+  function movement(baseline: T | undefined) {
+    return current?.position != null && baseline?.position != null
+      ? baseline.position - current.position
+      : null;
+  }
+  return {
+    checks,
+    prior,
+    first,
+    current,
+    cutoffChange: movement(prior),
+    windowChange: movement(first),
+  };
+}
 export type ReportedKeyword = {
   source: "agent" | "publication";
   recordedAt: string;

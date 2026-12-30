@@ -22,24 +22,32 @@ export const slackStart = z.strictObject({
 const clock = z.nullable(
   z.string().check(z.regex(/^([01]\d|2[0-3]):[0-5]\d$/)),
 );
+const deliveryFields = {
+  email: z.boolean(),
+  slack: z.boolean(),
+  alerts: z.boolean(),
+  frequency: z.enum(["off", "immediate", "daily", "weekly"]),
+  timeZone: timing.shape.timeZone,
+  quietStart: clock,
+  quietEnd: clock,
+};
+function validQuietHours(s: {
+  quietStart: string | null;
+  quietEnd: string | null;
+}) {
+  return s.quietStart === null
+    ? s.quietEnd === null
+    : s.quietEnd !== null && s.quietStart !== s.quietEnd;
+}
+export const notificationPreferences = z
+  .strictObject(deliveryFields)
+  .check(z.refine(validQuietHours));
 export const notificationSettings = z
   .strictObject({
-    email: z.boolean(),
-    slack: z.boolean(),
-    alerts: z.boolean(),
-    frequency: z.enum(["off", "immediate", "daily", "weekly"]),
-    timeZone: timing.shape.timeZone,
-    quietStart: clock,
-    quietEnd: clock,
+    ...deliveryFields,
     threshold: z.optional(z.int().check(z.gte(15), z.lte(100))),
   })
-  .check(
-    z.refine((s) =>
-      s.quietStart === null
-        ? s.quietEnd === null
-        : s.quietEnd !== null && s.quietStart !== s.quietEnd,
-    ),
-  );
+  .check(z.refine(validQuietHours));
 export type NotificationSettings = z.infer<typeof notificationSettings>;
 export const subscriptionInput = z.strictObject({
   scope: z.enum(["workspace", "project"]),

@@ -18,6 +18,10 @@ import {
 } from "./context-schema";
 import { localContext } from "./context-local";
 import { contextRoute } from "./context-public";
+import { articleSelection } from "./article-input";
+import { contextLocale } from "./context-selection";
+import { defaultMarket, validateMarket, type Market } from "./keyword-rules";
+import { siteForKeywords } from "./keyword-store";
 import { searchKnowledge } from "./context-search";
 import { rejectChange, sameRoute } from "./context-relations";
 import { recheckContextArticles } from "./context-dependencies";
@@ -183,6 +187,73 @@ export function businessContext(
     };
   }
   return {
+    brief: (text: string, market: Market | null, publishAt: Date | null) =>
+      write(async (tx) => {
+        const { facts } = await view(tx, false);
+        const site = await siteForKeywords(tx, scope);
+        const selected = market
+          ? validateMarket(market)
+          : defaultMarket(site?.market ?? "", site?.language ?? "");
+        const now = new Date();
+        const { routes, facts: eligible } = await articleSelection(
+          tx,
+          scope,
+          selected,
+          text,
+          now,
+          publishAt,
+        ).catch((error: unknown) => {
+          if (
+            error instanceof WorkspaceError &&
+            error.code === "CONNECTION_UNAVAILABLE"
+          )
+            return { routes: [], facts: [] };
+          throw error;
+        });
+        const included = new Set(eligible.map((f) => f.id));
+        const locale = contextLocale(selected);
+        const reason = (f: BusinessContext["facts"][number]) => {
+          if (f.status !== "approved") return f.status;
+          if (!f.detail?.publicText) return "no_public_text";
+          if (!routes.length) return "missing_model_route";
+          if (routes.some((r) => !sameRoute(f.detail?.route, r)))
+            return "model_permission";
+          if (!f.evidence.length) return "unavailable_evidence";
+          if (
+            f.detail?.effectiveUntil &&
+            new Date(f.detail.effectiveUntil) <= (publishAt ?? now)
+          )
+            return "expired_before_publication";
+          if (
+            !locale.eligible({
+              market: f.detail?.market ?? f.market ?? undefined,
+              language: f.detail?.language ?? f.language ?? undefined,
+            })
+          )
+            return "different_market_or_language";
+          return "outside_topic_or_ineligible_proof";
+        };
+        return {
+          market: selected,
+          at: now.toISOString(),
+          publishAt: publishAt?.toISOString(),
+          routes,
+          selected: eligible.map(
+            ({ id, text, kind, matched, via, proofs, validUntil }) => ({
+              id,
+              text,
+              kind,
+              matched,
+              via,
+              proofCount: proofs.length,
+              validUntil,
+            }),
+          ),
+          excluded: facts
+            .filter((f) => !included.has(f.id))
+            .map((f) => ({ id: f.id, reason: reason(f) })),
+        };
+      }),
     search: (query: string) =>
       write(async (tx) => {
         const data = await view(tx, false);
@@ -406,7 +477,18 @@ export function businessContext(
         });
         const local = await localContext(tx, scope);
         await reconcileFacts(tx, scope, saved, local);
-        return released(rows, saved, key);
+        const sourceIds = reads.map(
+          ({ accountId, externalId }) =>
+            required(
+              saved.find(
+                (s) =>
+                  s.provider === provider &&
+                  s.accountId === accountId &&
+                  s.externalId === externalId,
+              ),
+            ).id,
+        );
+        return { sourceIds, released: released(rows, saved, key) };
       }),
     control: (
       id: string,

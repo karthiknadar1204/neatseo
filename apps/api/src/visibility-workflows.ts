@@ -13,6 +13,8 @@ import {
 } from "@repo/db";
 import type { Inngest } from "inngest";
 
+export const citationEvent = "neatseo/visibility.citation";
+
 export function visibilityWorkflows(
   client: Inngest,
   database: Database,
@@ -81,7 +83,6 @@ export function visibilityWorkflows(
       });
     },
   );
-  const citation = "neatseo/visibility.citation";
   const review = client.createFunction(
     {
       id: "citation-opportunities",
@@ -99,14 +100,17 @@ export function visibilityWorkflows(
       if (due.length)
         await step.sendEvent(
           "scan-projects",
-          due.map((projectId) => ({ name: citation, data: { projectId } })),
+          due.map((projectId) => ({
+            name: citationEvent,
+            data: { projectId },
+          })),
         );
     },
   );
   const compare = client.createFunction(
     {
       id: "compare-cited-pages",
-      triggers: [{ event: citation }],
+      triggers: [{ event: citationEvent }],
       concurrency: { limit: 1, key: "event.data.projectId" },
       retries: 2,
     },

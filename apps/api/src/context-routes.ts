@@ -7,6 +7,8 @@ import {
   type ContextConnection,
   type ContextPreview,
   type ContextProvider,
+  type ContextCommand,
+  type ContextPreviewRequest,
   type ContextRead,
   type BusinessContext,
 } from "@repo/contracts";
@@ -56,7 +58,10 @@ function sign(key: string, value: unknown) {
 function unavailable(): never {
   throw new WorkspaceError(409, "CONTEXT_UNAVAILABLE");
 }
-function pending({ attempt }: Variables, provider: ContextProvider) {
+function pending(
+  { attempt }: Pick<Variables, "attempt">,
+  provider: ContextProvider,
+) {
   if (
     !attempt?.ready ||
     provider !== attempt.provider ||
@@ -66,7 +71,7 @@ function pending({ attempt }: Variables, provider: ContextProvider) {
   return attempt;
 }
 async function selectionFor(
-  vars: Variables,
+  vars: Pick<Variables, "store" | "attempt" | "binding">,
   provider: ContextProvider,
   sourceId?: string,
 ): Promise<Selection> {
@@ -117,6 +122,7 @@ function previewProof(
   url: string,
   result: Extract<ContextRead, { passages: unknown }>,
   expires: number,
+  descendants: boolean | undefined,
 ) {
   return (
     expires +
@@ -124,6 +130,7 @@ function previewProof(
     sign(binding, [
       expires,
       attempt.state,
+      !!descendants,
       url,
       {
         ...result,
@@ -157,6 +164,140 @@ async function read(
   const rows = [];
   for (const url of unique) rows.push(await load(url));
   return rows;
+}
+type PreviewSession = Pick<Variables, "store" | "attempt" | "binding">;
+export function contextAgentSession(
+  store: Variables["store"],
+  key: string | undefined,
+  identity: {
+    workspaceId: string;
+    projectId: string;
+    actor: { id: string };
+    grantId?: string;
+    grantedScopes?: string[];
+  },
+): PreviewSession {
+  if (
+    !identity.grantId ||
+    !identity.grantedScopes?.includes("context") ||
+    !identity.grantedScopes.includes("sources") ||
+    !identity.grantedScopes.includes("setup")
+  )
+    throw new WorkspaceError(403, "FORBIDDEN");
+  if (!key) unavailable();
+  return {
+    store,
+    binding: sign(key, [
+      "context-agent",
+      identity.workspaceId,
+      identity.projectId,
+      identity.actor.id,
+      identity.grantId,
+    ]),
+  };
+}
+export async function previewSources(
+  vars: PreviewSession,
+  input: ContextPreviewRequest,
+): Promise<ContextPreview> {
+  const { provider, urls, descendants, sourceId } = input;
+  const attempt = await selectionFor(vars, provider, sourceId);
+  const results = await read(attempt, urls, descendants);
+  const expires = Date.now() + lifetime * 1000;
+  const items = results.map(
+    ({ url, result }): ContextPreview["items"][number] => {
+      if (result.status === "unchanged") return { url, status: "retry" };
+      if (result.status !== "ok")
+        return {
+          url,
+          status: result.status,
+          retryAfter: result.retryAfter,
+          issues: "issues" in result ? result.issues : undefined,
+        };
+      if (attempt.account && attempt.account !== result.accountId)
+        return { url, status: "denied" };
+      if (attempt.locations?.has(result.externalId))
+        return { url, status: "exists" };
+      return {
+        url,
+        status: "ok",
+        account: result.account,
+        title: result.title,
+        count: result.passages.length,
+        feedback: result.passages.filter((p) => p.kind === "feedback").length,
+        sample: result.passages
+          .slice(0, 3)
+          .map((p) => p.text)
+          .join("\n")
+          .slice(0, 500),
+        proof: previewProof(
+          vars.binding,
+          attempt,
+          url,
+          result,
+          expires,
+          descendants,
+        ),
+      };
+    },
+  );
+  return { items };
+}
+export async function saveSources(
+  vars: PreviewSession,
+  command: Extract<ContextCommand, { action: "connect" }>,
+) {
+  const { store, binding } = vars;
+  const selection = await selectionFor(
+    vars,
+    command.provider,
+    command.sourceId,
+  );
+  const results = await read(
+    selection,
+    command.items.map((i) => i.url),
+    command.descendants,
+  );
+  const saved: Extract<ContextRead, { status: "ok" | "partial" }>[] = [];
+  for (const { url, result } of results) {
+    const expected = command.items.find((i) => i.url === url);
+    const expires = Number(expected?.proof.split(".")[0]);
+    if (
+      result.status === "ok" &&
+      expected &&
+      expires > Date.now() &&
+      equal(
+        previewProof(
+          binding,
+          selection,
+          url,
+          result,
+          expires,
+          command.descendants,
+        ),
+        expected.proof,
+      )
+    )
+      saved.push(result);
+  }
+  if (!saved.length) throw new WorkspaceError(409, "CONTEXT_CHANGED");
+  const { userId, accountId } = selection;
+  const linked = await store.connect(
+    command.provider,
+    {
+      userId,
+      accountId,
+      drive: selection.drive,
+      comments: selection.comments,
+    },
+    saved,
+    command.sourceId,
+  );
+  await release(linked.released);
+  return {
+    skipped: results.length - saved.length,
+    sourceIds: linked.sourceIds,
+  };
 }
 export function contextRoutes(
   database: Database,
@@ -339,45 +480,11 @@ export function contextRoutes(
     return c.redirect(back.href + "&connect=" + provider, 303);
   });
   api.post("/preview", json(contextPreviewRequest), async (c) => {
-    const { provider, urls, descendants, sourceId } = c.req.valid("json");
-    const attempt = await selectionFor(c.var, provider, sourceId);
-    const results = await read(attempt, urls, descendants);
-    const expires = Date.now() + lifetime * 1000;
-    const items = results.map(
-      ({ url, result }): ContextPreview["items"][number] => {
-        if (result.status === "unchanged") return { url, status: "retry" };
-        if (result.status !== "ok")
-          return {
-            url,
-            status: result.status,
-            retryAfter: result.retryAfter,
-            issues: "issues" in result ? result.issues : undefined,
-          };
-        if (attempt.account && attempt.account !== result.accountId)
-          return { url, status: "denied" };
-        if (attempt.locations?.has(result.externalId))
-          return { url, status: "exists" };
-        return {
-          url,
-          status: "ok",
-          account: result.account,
-          title: result.title,
-          count: result.passages.length,
-          feedback: result.passages.filter((p) => p.kind === "feedback").length,
-          sample: result.passages
-            .slice(0, 3)
-            .map((p) => p.text)
-            .join("\n")
-            .slice(0, 500),
-          proof: previewProof(c.var.binding, attempt, url, result, expires),
-        };
-      },
-    );
-    return c.json({ items });
+    return c.json(await previewSources(c.var, c.req.valid("json")));
   });
   api.post("/", json(contextCommand), async (c) => {
     const command = c.req.valid("json");
-    const { store, attempt, binding, cookieName } = c.var;
+    const { store, attempt, cookieName } = c.var;
     if (command.action === "refresh")
       return c.json(list(await store.refresh(), attempt));
     if (command.action === "review")
@@ -401,52 +508,13 @@ export function contextRoutes(
       return c.json(list(await store.get(), undefined));
     }
     if (command.action === "connect") {
-      const selection = await selectionFor(
-        c.var,
-        command.provider,
-        command.sourceId,
-      );
-      const results = await read(
-        selection,
-        command.items.map((i) => i.url),
-        command.descendants,
-      );
-      const saved: Extract<ContextRead, { status: "ok" | "partial" }>[] = [];
-      for (const { url, result } of results) {
-        const expected = command.items.find((i) => i.url === url);
-        const expires = Number(expected?.proof.split(".")[0]);
-        if (
-          result.status === "ok" &&
-          expected &&
-          expires > Date.now() &&
-          equal(
-            previewProof(binding, selection, url, result, expires),
-            expected.proof,
-          )
-        )
-          saved.push(result);
-      }
-      if (!saved.length) throw new WorkspaceError(409, "CONTEXT_CHANGED");
-      const { userId, accountId } = selection;
-      await release(
-        await store.connect(
-          command.provider,
-          {
-            userId,
-            accountId,
-            drive: selection.drive,
-            comments: selection.comments,
-          },
-          saved,
-          command.sourceId,
-        ),
-      );
+      const { skipped } = await saveSources(c.var, command);
       if (!command.sourceId) deleteCookie(c, cookieName, cookie);
       const data = list(
         await store.get(),
         command.sourceId ? attempt : undefined,
       );
-      return c.json({ ...data, skipped: results.length - saved.length });
+      return c.json({ ...data, skipped });
     }
     const { id, action } = command;
     let dispatch = action === "resume" || action === "sync";

@@ -103,7 +103,8 @@ function connection(
       },
     );
     const receipt = await record(safeName, result.status);
-    return { ...result, receipt };
+    const write = catalog.find((o) => o.info.name === safeName)?.info.write;
+    return { ...result, receipt, write };
   }
   return { list, call };
 }
@@ -169,7 +170,7 @@ export function agentAPI(
   workflows: WorkflowControl | undefined,
   channels: AgentContext["channels"],
   reporting: AgentContext["reporting"],
-  githubConfigured: boolean,
+  github: NonNullable<AgentContext["github"]>,
 ) {
   const routes = new Hono<{ Variables: { grant: Grant } }>();
   const store = agentStore(database);
@@ -253,7 +254,10 @@ export function agentAPI(
             workflows,
             channels,
             reporting,
-            githubConfigured,
+            githubConfigured: github.configured,
+            github,
+            grantId: grant.id,
+            grantedScopes: scopes,
           },
           c.req.query("include") === "legacy",
         );
@@ -309,6 +313,7 @@ export function agentAPI(
             : await c.req.json().catch(() => null);
         const result = await api.call(name, input, method);
         if (result.receipt) c.header("X-Neatseo-Receipt", result.receipt);
+        if (result.write) c.header("X-Neatseo-Write", "true");
         return c.body(JSON.stringify(result.data), result.status, {
           "Content-Type": "application/json",
         });

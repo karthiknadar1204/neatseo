@@ -21,7 +21,7 @@ import { researchSite } from "./research-site";
 import { readIdeas } from "./content-store";
 import { readImprovements } from "./improvements";
 import { requestId } from "./research-provider";
-import { modelExecution } from "./model-execution";
+import { ModelBusy, modelExecution } from "./model-execution";
 import { lockedMarket, marketWhere, domainOf } from "./discovery-service";
 import { retainTrendWork } from "./discovery-state";
 import { discover, Stop } from "./discovery-research";
@@ -165,6 +165,7 @@ export async function runDiscoveryJob(
         },
       );
       const last = row.attempts.at(-1);
+      delete pending.modelRetries;
       return {
         value: {
           text: last?.text,
@@ -380,10 +381,32 @@ export async function runDiscoveryJob(
     });
     completed = true;
   } catch (error) {
+    if (error instanceof ModelBusy) {
+      const attempts = pending.modelRetries ?? 0;
+      const retry = error.retryAt(attempts);
+      if (retry) {
+        await access("spend.write", async (tx) => {
+          const row = await lockedMarket(tx, scope, market);
+          if (row?.discovery?.pending?.lease !== lease) return;
+          pending.modelRetries = attempts + 1;
+          pending.due = retry.toISOString();
+          pending.lease = null;
+          job.status = "queued";
+          job.step = "Waiting for the research model";
+          await tx
+            .update(keywordMarkets)
+            .set({ discovery: state })
+            .where(where);
+        });
+        return;
+      }
+    }
     note(
-      error instanceof Stop
-        ? error.message
-        : "Discovery stopped. Check the project, provider access and available balance.",
+      error instanceof ModelBusy
+        ? "The research model stayed busy. Retry when other model requests finish."
+        : error instanceof Stop
+          ? error.message
+          : "Discovery stopped. Check the project, provider access and available balance.",
     );
   }
   await access("spend.write", async (tx) => {

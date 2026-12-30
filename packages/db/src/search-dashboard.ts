@@ -25,6 +25,7 @@ import { authorize, required, tenant, WorkspaceError, type Tx } from "./tenant";
 import { day, pageKey, sitePage } from "./search-history";
 import { loadSearch } from "./search-report";
 import { readSearchEvidence, type ReferralSource } from "./search-evidence";
+import { analyticsRows, landingPage } from "./google-report";
 import { organicTraffic } from "./organic-traffic";
 
 type Hours = SearchDashboard["hours"];
@@ -370,6 +371,105 @@ export function searchService(
       return readSearchEvidence(tx, scope, filters, referralSource);
     });
   }
-  return { dashboard, active, mark, markMany, visibility };
+
+  function traffic(from: string, to: string) {
+    return scoped(workspaceId, projectId, "read", async (tx, role) => {
+      authorize(role, "reports.read");
+      const { analytics } = await context(tx, scope);
+      if (!analytics) return null;
+      const period = {
+        from,
+        to,
+        days: 1 + (Date.parse(to) - Date.parse(from)) / day,
+      };
+      const organic = await organicTraffic(tx, scope, analytics, period, null);
+      const rows = await analyticsRows(tx, scope, analytics, period);
+      const totals = rows.find(
+        (row) => row.source === null && row.key === null,
+      );
+      const byPage = rows.flatMap(
+        ({ key, source, sessions, keyEvents, purchases, signups }) =>
+          key !== null && source === null
+            ? [
+                {
+                  page: landingPage(key, analytics.property.siteUrl),
+                  sessions,
+                  keyEvents,
+                  purchases,
+                  signups,
+                },
+              ]
+            : [],
+      );
+      const bySource = rows.flatMap(
+        ({ key, source, sessions, keyEvents, purchases, signups }) =>
+          source !== null && key === null
+            ? [
+                {
+                  source: source || "(not set)",
+                  sessions,
+                  keyEvents,
+                  purchases,
+                  signups,
+                },
+              ]
+            : [],
+      );
+      return {
+        property: analytics.property,
+        status: analytics.status,
+        lastSyncedAt: analytics.lastSyncedAt,
+        limited: analytics.limited,
+        period,
+        organicSessions: organic.siteOrganicSessions,
+        organicDays: organic.days,
+        totals: totals
+          ? {
+              sessions: totals.sessions,
+              keyEvents: totals.keyEvents,
+              purchases: totals.purchases,
+              signups: totals.signups,
+            }
+          : null,
+        landingPages: byPage.slice(0, 500),
+        referrals: bySource.slice(0, 500),
+        truncated: byPage.length > 500 || bySource.length > 500,
+      };
+    });
+  }
+  function indexingStatus(page?: string) {
+    return scoped(workspaceId, projectId, "read", async (tx, role) => {
+      authorize(role, "reports.read");
+      const state = await context(tx, scope);
+      const { link, url, articles, requested, inspections, indexing } = state;
+      if (page && !sitePage(page, url))
+        throw new WorkspaceError(400, "INVALID_INPUT");
+      const pending = pendingRequests(state, Date.now());
+      const rows = articles
+        .filter((item) => !page || pageKey(item.page) === pageKey(page))
+        .map((item) => ({
+          ...item,
+          manualRecordAt: requested[item.page] ?? null,
+          latestCheck: inspections.get(pageKey(item.page) ?? "") ?? null,
+          inspect: pending.find((p) => p.page === item.page)?.inspect ?? null,
+        }));
+      return {
+        property: link?.property ?? null,
+        lastSyncedAt: link?.lastSyncedAt ?? null,
+        verified: state.verified,
+        observed: indexing?.pages.length ?? 0,
+        rows,
+      };
+    });
+  }
+  return {
+    dashboard,
+    active,
+    mark,
+    markMany,
+    visibility,
+    traffic,
+    indexingStatus,
+  };
 }
 export { context as searchContext };

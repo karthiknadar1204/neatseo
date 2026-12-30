@@ -46,6 +46,7 @@ const origins = {
 };
 const decisions = {
   approve: "Approved",
+  reject: "Changes requested",
   discard: "Discarded",
   automatic: "Automatically approved",
 };
@@ -402,6 +403,11 @@ export function Revisions({
                 .map((d, i) => (
                   <p key={i}>
                     {decisions[d.action]} · {time(d.at)}
+                    {d.feedback && (
+                      <span className="mt-1 block whitespace-pre-wrap text-muted-foreground">
+                        {d.feedback}
+                      </span>
+                    )}
                   </p>
                 ))}
               <HistoryComparison revision={r} revisions={history.revisions} />

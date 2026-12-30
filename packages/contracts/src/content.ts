@@ -1,7 +1,11 @@
 import { z } from "zod/mini";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
-import { pageFormats, type PageFormat } from "./page-templates";
+import {
+  pageFormats,
+  writingDirection,
+  type PageFormat,
+} from "./page-templates";
 import { businessPriority, type BusinessPriority } from "./setup";
 
 const weekdays = z.array(z.int().check(z.minimum(0), z.maximum(6))).check(
@@ -44,7 +48,17 @@ export const contentCommand = z.union([
   z.strictObject({
     action: z.literal("check"),
     ideaId: resourceId,
-    format: z.enum(pageFormats),
+    format: z.optional(z.enum(pageFormats)),
+    direction: z.optional(writingDirection),
+  }),
+  z.strictObject({
+    action: z.literal("write-now"),
+    ideaId: resourceId,
+    format: z.optional(z.enum(pageFormats)),
+    direction: z.strictObject({
+      ...writingDirection.shape,
+      draftOnly: z.literal(true),
+    }),
   }),
   z.strictObject({
     action: z.literal("settings"),
@@ -173,6 +187,8 @@ export type ContentDashboard = {
     canWriteNow: boolean;
     asOf: string;
     startsThisWeek: string[];
+    spacingDays?: number;
+    startHold?: string | null;
     indexingSample?: IndexingSample | null;
     domainRating: number | null;
     replenishment: {
@@ -315,3 +331,11 @@ export type TopicEvidence = {
       })
     | null;
 };
+
+export function demandScore(row: {
+  volume: number | null;
+  difficulty: number | null;
+}) {
+  const kd = Math.min(100, Math.max(0, row.difficulty ?? 50));
+  return Math.max(0, row.volume ?? 0) / (1 + kd / 20);
+}

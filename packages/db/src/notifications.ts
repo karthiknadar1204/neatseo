@@ -1,3 +1,4 @@
+import { isDeepStrictEqual } from "node:util";
 import {
   defaultNotifications,
   type CurrentUser,
@@ -190,8 +191,25 @@ export function notificationService(
       ),
     };
   }
-  function save(input: SubscriptionInput) {
+  function save(
+    input: SubscriptionInput,
+    expected?: {
+      inherited: boolean;
+      settings: NotificationDashboard["workspace"];
+    },
+  ) {
     return access("write", async (tx) => {
+      if (expected) {
+        const current = await dashboard(tx);
+        if (
+          expected.inherited !== (current.project === null) ||
+          !isDeepStrictEqual(
+            current.project ?? current.workspace,
+            expected.settings,
+          )
+        )
+          throw new WorkspaceError(409, "STALE_REVISION");
+      }
       const target = input.scope === "project" ? projectId : null;
       await tx
         .delete(subscriptions)

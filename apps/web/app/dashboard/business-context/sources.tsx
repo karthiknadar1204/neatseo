@@ -553,7 +553,7 @@ function AccessCard({
   const resume = data.pending === provider;
   const useSaved = saved && !another && !resume;
   return (
-    <Card className="min-w-0 gap-4 p-5">
+    <Card id={"connect-" + provider} className="min-w-0 gap-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2">
           <span className="rounded-md bg-muted p-2 text-primary">

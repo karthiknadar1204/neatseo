@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { rankMovement } from "./keywords";
 import {
   bestRank,
   difficultyBand,
@@ -137,4 +138,27 @@ test("five weekly sweeps rotate all four dormant groups and retain recently obse
   }
   expect(new Set(slots).size).toBe(4);
   expect(slots[0]).toBe(slots[4]);
+});
+
+test("rank movements compare against a cutoff separately from the first observation within the period", () => {
+  const history = [
+    { checkedAt: "2026-01-01T00:00:00Z", position: 17 },
+    { checkedAt: "2026-01-04T00:00:00Z", position: 13 },
+    { checkedAt: "2026-01-10T00:00:00Z", position: 9 },
+  ];
+  const cutoff = Date.parse("2026-01-03T00:00:00Z");
+  expect(rankMovement(history, cutoff)).toMatchObject({
+    cutoffChange: 8,
+    windowChange: 4,
+  });
+  expect(rankMovement(history.slice(1), cutoff)).toMatchObject({
+    cutoffChange: null,
+    windowChange: 4,
+  });
+  expect(
+    rankMovement(
+      [...history, { checkedAt: "2026-01-12T00:00:00Z", position: null }],
+      cutoff,
+    ),
+  ).toMatchObject({ cutoffChange: null, windowChange: null });
 });

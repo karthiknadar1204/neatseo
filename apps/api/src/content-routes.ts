@@ -48,9 +48,14 @@ export async function changeArticle(
         : control?.article;
   const needsWorker =
     ("build" in input && input.action !== "stop-auto-merge") ||
-    ["start", "resume", "verify", "rewrite", "implement"].includes(
-      input.action,
-    );
+    [
+      "start",
+      "resume",
+      "verify",
+      "rewrite",
+      "implement",
+      "generate-draft",
+    ].includes(input.action);
   if (needsWorker && (!dispatch || (await control?.health()) !== "ready"))
     throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
   const state = await service.change(input);

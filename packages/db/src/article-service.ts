@@ -1,4 +1,9 @@
+import { isDeepStrictEqual } from "node:util";
 import { approvedPageTemplate } from "./page-templates";
+import { templateVersions } from "./template-library";
+import { changeOutline } from "./article-outline-review";
+import { evidenceMinimum, sufficient } from "./article-evidence";
+import type { OutlineChange } from "@repo/contracts";
 import { proofChanged } from "./context-dependencies";
 import { articleRequestId, tracePreviews } from "./trace-previews";
 import { articleTrace, reconcileArticleSearches } from "./provider-trace";
@@ -12,6 +17,8 @@ import { readArticlePerformance } from "./article-performance";
 import { and, eq, desc, isNotNull, sql } from "drizzle-orm";
 import type {
   ArticleDashboard,
+  WriterSettings,
+  PublishingSettings,
   ArticleInventory,
   ArticleCommand,
   ArticleDetail,
@@ -160,7 +167,7 @@ function destinationHelp(
   }
 }
 
-function currentSummary(site: Verified) {
+export function currentSummary(site: Verified) {
   const { review, recheck } = currentReview(
     site.setup?.editorial?.ownerFacts ?? [],
   );
@@ -354,14 +361,19 @@ export function articleService(
   function history({
     limit = 25,
     offset = 0,
+    ideaId,
   }: {
     limit?: number;
     offset?: number;
+    ideaId?: string;
   }) {
     return access("reports.read", async (tx) => {
       const { site } = await researchSite(tx, scope);
       if (!site) return { rows: [], offset, total: 0 };
-      const condition = forSite(site.url);
+      const condition = and(
+        forSite(site.url),
+        ideaId ? eq(runs.ideaId, ideaId) : undefined,
+      );
       const total = await tx.$count(runs, condition);
       const rows = await tx
         .select(currentSummary(site))
@@ -411,6 +423,10 @@ export function articleService(
         .select({
           ...currentSummary(required(site)),
           recoverable: recoverableReview,
+          outlineReview: sql<
+            ArticleDetail["outlineReview"]
+          >`${runs.context}->'outlineReview'`,
+          draftOnly: sql<boolean>`coalesce((${runs.context}->>'draftOnly')::boolean,false)`,
           format: sql<ArticleDetail["format"] | null>`${runs.input}->>'format'`,
           template: sql<ArticleDetail["template"]>`${runs.input}->'template'`,
           writing:
@@ -430,6 +446,14 @@ export function articleService(
           reviewedFacts: sql<string[]>`${runs.input}->'ownerFacts'`,
           job: sql<NativeJob | null>`${runs.context}->'native'`,
           publicationJob: sql<PublicationJob | null>`${runs.context}->'publication'`,
+          pinnedBrief:
+            role === "owner"
+              ? sql<
+                  ArticleDetail["pinnedBrief"]
+                >`${runs.input}#>'{selection,brief}'`
+              : sql<null>`null`,
+          requireSources: sql<boolean>`(${runs.input}->>'requireSources')::boolean`,
+          minFacts: sql<number>`(${runs.input}->>'minFacts')::integer`,
           evidence: runs.evidence,
           plan: runs.plan,
           draft: runs.draft,
@@ -453,6 +477,8 @@ export function articleService(
         publicationJob,
         reviewedFacts,
         recoverable,
+        requireSources,
+        minFacts,
         ...rowData
       } = data;
       const disabled =
@@ -524,21 +550,37 @@ export function articleService(
           : null;
       if (role !== "owner") {
         rowData.template = null;
+        rowData.outlineReview = null;
         if (rowData.plan) delete rowData.plan.avoidTerms;
         for (const revision of rowData.editorial?.revisions ?? [])
           delete revision.support;
       }
+      const minimum = evidenceMinimum({ requireSources, minFacts });
       const article = dates({
         ...rowData,
+        evidencePolicy: {
+          minimum,
+          strict: requireSources,
+          sufficient: rowData.evidence
+            ? sufficient(rowData.evidence.facts, minimum)
+            : null,
+        },
         ...(format && { format }),
         ...(role === "owner" &&
           format && {
-            currentTemplateVersion:
-              approvedPageTemplate(
-                site?.setup,
-                format,
-                rowData.template?.language ?? rowData.focus.language,
-              )?.version ?? 0,
+            currentTemplateVersion: rowData.template?.name
+              ? (templateVersions(
+                  site?.setup?.templateLibrary,
+                  rowData.template.name,
+                  rowData.template.language,
+                )
+                  ?.versions.filter((t) => t.approvedAt)
+                  .at(-1)?.version ?? 0)
+              : (approvedPageTemplate(
+                  site?.setup,
+                  format,
+                  rowData.template?.language ?? rowData.focus.language,
+                )?.version ?? 0),
           }),
         receipts: data.receipts.map(({ receipt }, i) => ({
           ...receipt,
@@ -632,7 +674,35 @@ export function articleService(
       };
     });
   }
-  function performance(id: string) {
+  function pageHistory(url: string, id?: string) {
+    return access("spend.read", async (tx) => {
+      const site = required(await verifiedSite(tx, scope));
+      if (!sitePage(url, site.url)) throw new WorkspaceError(404, "NOT_FOUND");
+      const rows = await tx
+        .select({
+          id: runs.id,
+          revision: summary.revision,
+          title: sql<string>`${runs.plan}->>'title'`,
+          description: sql<string>`${runs.plan}->>'description'`,
+          mergeSha: sql<string>`${runs.context}#>>'{publication,view,mergeSha}'`,
+          verifiedAt: sql<string>`${runs.context}#>>'{publication,live,verifiedAt}'`,
+          history: sql<unknown>`${runs.context}#>'{publication,live,history}'`,
+          ...(id ? { body: sql<string>`${runs.draft}->>'markdown'` } : {}),
+        })
+        .from(runs)
+        .where(
+          and(
+            forSite(site.url),
+            id ? eq(runs.id, id) : undefined,
+            sql`${runs.context}#>>'{publication,live,url}'=${url} and ${runs.context}#>>'{publication,live,verifiedAt}' is not null`,
+          ),
+        )
+        .orderBy(desc(runs.createdAt))
+        .limit(100);
+      return { url, rows };
+    });
+  }
+  function performanceState(id: string) {
     return access("reports.read", async (tx) => {
       const { site } = await researchSite(tx, scope);
       const [data] = await tx
@@ -641,8 +711,16 @@ export function articleService(
         .where(and(forSite(required(site).url), eq(runs.id, id)));
       const run = required(data);
       const live = run.context.publication?.live;
-      if (!live?.verifiedAt) throw new WorkspaceError(404, "NOT_FOUND");
-      return readArticlePerformance(
+      if (!live?.verifiedAt)
+        return {
+          id,
+          available: false as const,
+          verifiedAt: null,
+          status: live?.status ?? "unpublished",
+          nextCheck: live?.nextCheck ?? null,
+          reason: live?.reason ?? "Tracking begins after live verification.",
+        };
+      const report = await readArticlePerformance(
         tx,
         scope,
         run,
@@ -653,7 +731,27 @@ export function articleService(
         },
         new Date(),
       );
+      const view = run.context.publication?.view;
+      return {
+        ...report,
+        release: {
+          id,
+          commit: view?.mergeSha ?? null,
+          pr: view?.url ?? null,
+          mergedAt: live.mergedAt,
+          deployment: live.deployment,
+          sitemap: live.sitemap,
+          indexing: live.indexing,
+          nextCheck: live.nextCheck,
+          tracking: live.tracking,
+        },
+      };
     });
+  }
+  async function performance(id: string) {
+    const state = await performanceState(id);
+    if ("available" in state) throw new WorkspaceError(404, "NOT_FOUND");
+    return state;
   }
   async function currentRun(tx: Tx, id: string) {
     const [row] = await tx
@@ -690,8 +788,48 @@ export function articleService(
       });
     }
   }
-  async function change(command: ArticleCommand) {
+  async function outline(id: string, updatedAt: string, change: OutlineChange) {
     if (!vault) unavailable();
+    await access("spend.write", async (tx) => {
+      const run = await currentRun(tx, id);
+      const state = await contentState(
+        tx,
+        scope,
+        actor.id,
+        vault,
+        new Date(),
+        null,
+      );
+      if (
+        state.active?.id !== run.ideaId ||
+        run.requesterId !== actor.id ||
+        state.research.site?.url !== run.input.profile.url
+      )
+        changed();
+      if (change.action === "generate")
+        await authorizeArticle(tx, scope, run, vault, actor.id).catch(() =>
+          unavailable(),
+        );
+      const step = await changeOutline(tx, scope, run, change, updatedAt);
+      await note(actor, tx, scope, step + " · " + run.input.keyword);
+    });
+    return detail(id);
+  }
+  async function change(
+    command: ArticleCommand,
+    expected?: WriterSettings | PublishingSettings,
+  ) {
+    if (!vault) unavailable();
+    if (
+      command.action === "approve-outline" ||
+      command.action === "generate-draft"
+    ) {
+      await outline(command.id, command.updatedAt, {
+        action:
+          command.action === "approve-outline" ? "approve-outline" : "generate",
+      });
+      return dashboard();
+    }
     if (command.action === "cancel") await stopBatch(command.id, vault);
     await access("spend.write", async (tx, role) => {
       if (command.action === "publishing") {
@@ -700,6 +838,14 @@ export function articleService(
           ? await contentState(tx, scope, actor.id, vault, new Date(), null)
           : undefined;
         const { site } = state?.research ?? (await researchSite(tx, scope));
+        if (
+          expected &&
+          !isDeepStrictEqual(
+            expected,
+            publishingSettings(required(site), actor.id),
+          )
+        )
+          changed();
         await setPublishing(
           tx,
           scope,
@@ -751,6 +897,11 @@ export function articleService(
         return changeEditorial(tx, actor, state, vault, command);
       const record = (text: string) => note(actor, tx, scope, text);
       if (command.action === "settings") {
+        if (
+          expected &&
+          !isDeepStrictEqual(expected, site.content?.writer ?? defaultWriter)
+        )
+          changed();
         if (
           command.settings.mode === "agent" &&
           !command.settings.delegate.length
@@ -826,7 +977,14 @@ export function articleService(
           (idea.status === "approved" && !state.timing.canStart)
         )
           unavailable();
-        await enqueueArticle(tx, state, idea, command.target, command.format);
+        await enqueueArticle(
+          tx,
+          state,
+          idea,
+          command.target,
+          command.format,
+          command.direction,
+        );
         if (idea.status !== "scheduled")
           await changeIdea(tx, state, idea, {
             status: "scheduled",
@@ -882,6 +1040,12 @@ export function articleService(
         );
         return record(config.message + " · " + idea.keyword);
       }
+      if (
+        run.context.outlineReview &&
+        !run.context.outlineReview.releasedAt &&
+        run.plan
+      )
+        changed();
       const reconcile =
         run.status === "uncertain" &&
         Object.values(run.memo).some(
@@ -973,7 +1137,10 @@ export function articleService(
         );
       }),
     livePreview,
+    pageHistory,
+    outline,
     performance,
+    performanceState,
     change,
     tasks,
     submit,

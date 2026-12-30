@@ -1,17 +1,22 @@
 {
   "name": "@repo/cli",
+  "version": "0.1.0",
   "private": true,
   "type": "module",
   "bin": {
     "neatseo": "./dist/neatseo.js"
   },
   "scripts": {
+    "pack": "bun --no-env-file scripts/package.ts",
     "build": "bun build src/index.ts --target bun --outfile dist/neatseo.js",
     "lint": "eslint --max-warnings 0",
     "check-types": "tsc --noEmit",
     "test": "bun test tests"
   },
   "dependencies": {
+    "@repo/contracts": "workspace:*",
+    "diff": "8.0.4",
+    "marked": "18.4.4",
     "oauth4webapi": "3.8.9"
   },
   "devDependencies": {

@@ -87,7 +87,7 @@ export function LiveRevision({
       <div className="flex gap-3 text-sm text-muted-foreground">
         <GitPullRequest className="mt-1 size-4 shrink-0" />
         <p>
-          Neatseo checks the text and previews before{" "}
+          Review the proposed changes first. After approval, Neatseo checks the text and previews before{" "}
           {source.pull
             ? "updating the existing pull request."
             : "opening a pull request."}{" "}
@@ -116,8 +116,8 @@ export function LiveRevision({
         >
           <DialogDescription>
             Neatseo will send your feedback and the current article to your
-            project’s AI provider. Revision and verification use provider
-            credits. {policy} The live page changes after deployment.
+            project’s AI provider. Generating the proposal uses provider
+            credits. GitHub stays unchanged until you approve the revision.
           </DialogDescription>
           {error && <p role="alert">{error}</p>}
           <div className="flex justify-end gap-2">

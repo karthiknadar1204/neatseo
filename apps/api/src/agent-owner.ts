@@ -121,7 +121,7 @@ export const ownerOperations = [
 
   operation(
     "get_live_pages",
-    "List published articles, pending AI revisions, pull requests and verification results. Supply an exact URL from the list to read the current GitHub article, head and file sha before editing it.",
+    "List published articles, pending AI revisions, pull requests and verification results. Supply an exact URL to read the current GitHub article, its head and file sha, and any proposed revision. Compare title, description and body before approval.",
     z.strictObject({ url: z.url().optional() }),
     "publication",
     async (c, { url }) => {
@@ -139,7 +139,7 @@ export const ownerOperations = [
   ),
   destructiveMutation(
     "change_live_page",
-    "Revise a published article with AI, edit its Markdown or remove it through GitHub. For a rewrite, set change.action to rewrite and include url, fresh head and sha from get_live_pages, and feedback describing the requested changes. Set change.confirm to true only after explicit owner approval. The project’s AI provider receives the article and feedback and may charge for revision and review. After checks pass, the pull request can merge automatically under the project policy. Poll get_live_pages without a URL for progress. Use sync to reconcile a pending change. Also supports adopting a page or selecting its directory.",
+    "Use rewrite with url, head, sha and feedback to generate a proposal with the project’s paid model. Poll get_live_pages for proposalId, then read the URL and show the diff. Only after explicit owner approval use approve-rewrite with revision set to the proposal ID, url, head and sha. This starts GitHub checks and may merge under project policy. Use discard-rewrite with url and revision to discard it. Also supports adoption, direct editing, removal, sync and directory selection.",
     z.strictObject({ change: changePage }),
     "publication",
     async (c, { change }) => {

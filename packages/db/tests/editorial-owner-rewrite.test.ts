@@ -118,3 +118,66 @@ test("unsafe, ambiguous, incomplete and stale patches fail together without modi
     "REWRITE_UNCHANGED",
   );
 });
+
+test("60Q · only verified page edits retain the previous and actually merged GitHub sources", () => {
+  const site = "https://studio.example.org/";
+  const owner = randomUUID();
+  const setup = articleRepository(owner, site, 9, "/notes/{slug}", true);
+  const repo = setup.repository;
+  const page = {
+    url: site + "notes/start",
+    path: "notes/start.md",
+    title: "Before",
+  };
+  const first = {
+    ...page,
+    change: {
+      id: randomUUID(),
+      action: "edit" as const,
+      baseSha: repo.sha,
+      headSha: "b".repeat(40),
+      number: 13,
+      prior: null,
+      started: new Date().toISOString(),
+    },
+  };
+  const busy = updatePages(setup, site, owner, repo, {
+    before: null,
+    page: first,
+  });
+  expect(busy.ownerPages?.pages[0]?.revisions).toBeUndefined();
+  const verifiedHead = "c".repeat(40);
+  const verified = {
+    ...page,
+    title: "After",
+    verification: {
+      action: "edit" as const,
+      status: "verified" as const,
+      checkedAt: new Date().toISOString(),
+      reason: "Verified",
+    },
+  };
+  const done = updatePages(busy, site, owner, repo, {
+    before: first,
+    page: verified,
+    ownerHash: randomUUID(),
+    verifiedHead,
+  });
+  const current = done.ownerPages!.pages[0]!;
+  expect(current.revisions).toMatchObject([
+    { origin: "before-edit", head: repo.sha },
+    { origin: "edit", head: verifiedHead, id: first.change.id },
+  ]);
+  expect(
+    updatePages(done, site, owner, repo, { before: current, page: first })
+      .ownerPages?.pages[0]?.revisions,
+  ).toEqual(current.revisions);
+  expect(() =>
+    updatePages(done, site, owner, repo, {
+      before: first,
+      page: verified,
+      ownerHash: randomUUID(),
+      verifiedHead,
+    }),
+  ).toThrow("CONTENT_CHANGED");
+});

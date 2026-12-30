@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import {
   bestRank,
+  rankMovement,
   keywordLanguage,
   keywordLocations,
   keywordCountry,
@@ -209,14 +210,7 @@ export function trackedRanks(
       );
       const last = history.at(-1);
       function delta(days: number) {
-        const prior = history
-          .filter(
-            (point) => Date.parse(point.checkedAt) <= at.getTime() - days * day,
-          )
-          .at(-1);
-        return last?.position != null && prior?.position != null
-          ? prior.position - last.position
-          : null;
+        return rankMovement(history, at.getTime() - days * day).cutoffChange;
       }
       return {
         ...term,

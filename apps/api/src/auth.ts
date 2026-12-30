@@ -12,7 +12,7 @@ function signInDestination(value: unknown) {
     return true;
   return (
     /^\/start\?resume=1&check=[0-9a-f]{64}$/.test(value) ||
-    /^\/agents\/consent\?request=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(
+    /^\/agents\/consent\?request=[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}(?:&setup=(?:workspace|project))?$/.test(
       value,
     )
   );

@@ -18,6 +18,7 @@ The stages follow one website from setup through publication and measurement. Us
 | [Verification and scope](#verification-and-scope) | What has been checked, and what still needs a live test? |
 | [Open-source references](#open-source-references-by-stage) | Which repositories help explain each stage and which rules belong to Neatseo? |
 | [Stage 59 roadmap](#stage-59-roadmap-for-marketing-teams) | What is planned for marketing teams, what can we reuse and how will each change be tested? |
+| [Stage 60 CLI](#stage-60-cli-from-onboarding-to-measurement) | How do I direct research, use the launch SEO skill, publish from the terminal and follow the results in any client? |
 
 ## Follow one article
 
@@ -1484,3 +1485,761 @@ Use the existing [answer eligibility rules](../packages/db/src/report-records.ts
 **Evidence for completion.** Extend the existing [setup](../tests/e2e/setup.spec.ts), [research](../tests/e2e/research.spec.ts), [article editor](../tests/e2e/article-editor.spec.ts), [checks](../tests/e2e/checks.spec.ts), [analytics](../tests/e2e/analytics.spec.ts), [client](../tests/e2e/agents.spec.ts) and [cycle](../tests/e2e/cycles.spec.ts) tests. For each stage record the build, test role, input versions, expected and observed result, relevant Inngest run, redacted receipt, screenshot or live URL, and cleanup. Mark unavailable providers, future dates and missing grants as pending. A saved-data test and a live provider test have separate results.
 
 **Rollout.** Enable the new workflow for a pilot workspace first. Confirm a marketer can complete it without engineering help after connection setup. Enable additional sources and paid monitoring only after each passes its own access, recovery and cost checks. If an integration fails, disable its new jobs, retain permitted audit history and keep ordinary article review available. For this release, record acceptance results for 59B, 59C, 59E through 59I and the applicable 59J tests. Track the deferred 59A tests separately.
+
+## Stage 60 CLI from onboarding to measurement
+
+**Proposed workflow.** A person can start with an empty account, research a topic, direct the writing, release a page through GitHub and measure it from the terminal. They can also delegate individual decisions to a coding agent or let the project run on a schedule. They can change how much control they want at each step.
+
+[Stage 38](#stage-38-use-the-same-project-from-the-dashboard-api-cli-and-mcp) describes the existing interface. Stage 60 is the implementation and test plan. Treat the grouped commands below as proposed interfaces until their acceptance tests pass. Existing operation names such as `get_research` and `change_publication` remain available. Run the installed CLI as `neatseo`, or use `bun run neatseo` from the repository root.
+
+### Choose who makes each decision
+
+| Decision | Person directs the work | Agent assists | Unattended operation |
+|---|---|---|---|
+| Research | Specify questions, market, competitors, sources and limits. Stop at a report. | Investigate missing evidence and explain competing options. | Replenish eligible topics under the saved research policy. |
+| Topic and destination | Choose an idea, existing URL or proposed new URL. | Check overlap and propose a new page, an update or no change. | Pick an eligible item within the approved schedule and page permissions. |
+| Writing | Choose a template, edit the outline, submit Markdown or request a revision. | Prepare a brief, draft selected sections or suggest corrections. | Apply the saved template policy and project writing settings. |
+| Review and release | Inspect a diff, approve a specific revision, open a PR or request a permitted merge. | Explain failed checks, propose repairs and stop at the chosen review point. | Proceed only within the owner's editorial and GitHub permissions after required checks pass. |
+| Measurement | Inspect a release, compare periods or request a specific follow-up. | Summarize evidence and recommend the next step. | Inngest runs authorized imports and scheduled checks. The CLI and dashboard read their results. |
+
+**Can someone publish directly after research?** Yes. From the research result they can choose **Create draft**, **Update page**, **Queue for later**, **Keep researching** or **Stop here**. The CLI can take a selected finding through drafting, editorial review, preview, GitHub release and live verification. The same approval rules apply in every client. If the project requires a human merge, the CLI shows the pull request and waits for that decision. Research alone gives no permission to publish.
+
+**Where does tracking run?** The backend records the release and runs the work. The CLI, dashboard, REST API and MCP show the same project, revision and measurement windows. Closing the browser or terminal has no effect on accepted server work. A delegated local writer must be available for its assigned tasks. Indexing and performance can remain pending after deployment. New paid monitoring requires an authorized plan.
+
+#### Follow a research decision through to a result
+
+A team asks for an explanatory article about LLM evaluations for engineering managers. They want to pick the structure, see an outline before writing and decide when to publish. This is an example, with no product or market defaults implied.
+
+| Step | Proposed command | What the person sees or decides |
+|---|---|---|
+| Check readiness | `neatseo doctor --for research` | Which evidence is available, what would require a connection and how to fix a blocker. |
+| Investigate | `neatseo research plan --topic "LLM evaluations" --sources auto` | Review proposed sources, gaps and possible charges. Narrow the question or choose saved evidence only. |
+| Run | `neatseo research run --plan <plan>` | Record one authorized run. Inspect its evidence, rejected alternatives, proposed URL and cost. |
+| Decide | `neatseo research brief --run <run> --candidate <candidate>` | Save a brief for the selected idea. If an existing page already answers it, inspect that page before deciding. |
+| Direct writing | `neatseo articles create --brief <brief> --template technical-explainer --audience "Engineering managers" --outline-only` | Review a proposed outline. Change the sections, remove an FAQ or ask for a worked example. Stop before drafting. |
+| Write and review | `neatseo articles generate <article>`, `neatseo articles review <article>` | Use the approved outline and sources. Resolve blocking issues, compare revisions and approve when required. |
+| Release | `neatseo publish preview <article>`, `neatseo publish request <article> --watch` | Show the exact destination, revision, policy and next effect. Stop at a required decision or continue through authorized merge and verification. |
+| Measure | `neatseo performance article <article>`, `neatseo visibility outcomes --release <release>` | See deployment status, indexing, search queries, rankings, traffic and comparable AI answers. Each source has its own freshness and coverage. |
+
+A second person can pick up the same brief, article or release in the dashboard. The original author can return with `neatseo status`. Every handoff carries the project, object ID, current revision, available actions, blocking reason and a link to the matching screen. If another person has changed the object, show the difference before accepting a conflicting action.
+
+#### Implementation order
+
+| Group | Stages | Result to demonstrate |
+|---|---|---|
+| 1. Terminal access | [60A](#60a-cli-foundation), [60B](#60b-accounts-workspaces-and-projects), [60C](#60c-doctor-and-readiness) | A new user can install, sign in, select a project and diagnose a problem. |
+| 2. Connect the site | [60D](#60d-website-ownership-and-inventory), [60E](#60e-github-google-and-sandbox), [60F](#60f-provider-keys-and-preferences) | The owner can verify a site, build it, connect data and preview costs. |
+| 3. Context and operations | [60G](#60g-business-context-and-knowledge), [60H](#60h-jobs-activity-and-recovery) | The team can look up approved evidence and resume interrupted work. |
+| 4. Research and planning | [60I](#60i-keyword-and-competitor-research), [60J](#60j-ai-visibility-monitoring), [60K](#60k-content-strategy-and-queue) | A user can defend a topic decision and choose what happens next. |
+| 5. Editorial control | [60L](#60l-launch-seo-skill-and-openseo-mcp), [60M](#60m-templates-and-editorial-control), [60N](#60n-directed-and-delegated-writing), [60O](#60o-editorial-review-and-recovery) | Complete an article under automatic or explicit direction and retain the evidence behind it. |
+| 6. Release and follow-up | [60P](#60p-github-publication), [60Q](#60q-published-page-updates), [60R](#60r-search-traffic-and-rankings), [60S](#60s-ai-citation-improvements), [60T](#60t-automation-and-schedules), [60U](#60u-reports-alerts-and-exports) | Publish, verify, measure, revise and control recurring work. |
+| 7. Release validation | [60V](#60v-coding-agents-and-mcp), [60W](#60w-end-to-end-release-tests) | Complete the same tasks independently across clients and prove a mixed workflow. |
+
+#### Shared rules for every stage
+
+- **One backend.** Extend the [agent catalogue](../apps/api/src/agent-operations.ts), [REST and MCP adapter](../apps/api/src/agent-api.ts) and existing domain services. The CLI translates user choices into the same validated operations. Keep scoring, eligibility, provider routing, scheduling and release policy on the server. Never require a user to operate the database or Inngest dashboard.
+- **Permissions.** Effective access is limited by the current account, workspace role, project grant, action scope and saved policy. Explain missing permissions before starting. Browser sign-in, external consent and designated human-only decisions stay interactive. Return to the same CLI step afterward. A coding agent cannot grant itself access, spend, approve a protected fact or authorize a release.
+- **Costs and consequences.** Distinguish reading saved data, buying a one-time result, recurring charges and changing the website. Show the project, inputs, affected records, provider, estimate or unknown cost, current policy and permitted stopping point. Honor valid prior approval within its exact scope. Require an updated decision if the destination, quote, revision or proposed effect changes.
+- **Safe continuation.** Bind a request to its original project, operation key and input version. A repeated request returns the same accepted work or a specific conflict. An HTTP receipt, provider acceptance, successful job, merge, verified deployment and measured outcome each have separate evidence. Reconcile uncertain effects before issuing a replacement.
+- **Storage.** Reuse the existing project settings, idea, research note, article input, revision, receipt, schedule and release records. For each proposed storage change, identify what cannot be represented today, test the existing model first and justify any new table with a concrete ownership, history or query requirement. Keep credentials and private passages out of portable reports.
+- **Scope.** GitHub remains the publishing destination. Business sources are Notion and Google Docs. This plan does not add WordPress, Shopify, directory outreach, Slack ingestion, a billing product, automatic personal memory or collaborative document editing. The existing project rules apply regardless of the client. Use project data and provider capabilities throughout.
+- **Testing.** Run each acceptance test against the integrated services with real CLI processes. Inspect the saved object in the dashboard and compare its ID, version and decision with the API where applicable. Use controlled provider accounts and authorized targets for external effects. Record expected and actual results, failed and pending checks, receipts and relevant job IDs. A simulation or an earlier success cannot stand in for a fresh live test.
+
+### 60A CLI foundation
+
+**Outcome.** A user can install a versioned CLI outside the application repository and find the next command without knowing an internal operation name.
+
+1. Package a release artifact with supported platforms, runtime prerequisites, version checks, upgrade and uninstall instructions. Retain `bun run neatseo` for development.
+2. Map readable command groups to the authorized operation catalogue. Keep `tools`, `list`, `describe <operation>`, `--legacy`, raw operation names and `--json` input working. Document how a grouped command maps to the underlying operation. Only advertise capabilities available in this build and grant.
+3. Offer `--help` at each level, search and shell completion. Accept names where unambiguous and IDs for precise automation. Support pagination, date ranges, stable sorting, file input and standard input. Print disambiguation choices instead of guessing.
+4. Support `--format table|json|markdown`, `--out`, `--project`, `--no-input`, `--verbose`, `--receipt` and where meaningful `--watch` and `--dry-run`. Preserve `--json` as input. Use a distinct flag such as `--page-format` for selecting an article format. Keep progress and diagnostics on stderr, machine-readable results on stdout and exports private by default.
+5. Define stable result and error fields for command, project, resource, state, request or run ID, warnings, next actions and receipt if available. Document exit codes for success, bad input, authentication, authorization, conflict, blocked prerequisites, temporary failure and unknown outcome. An accepted background job returns its ID. Waiting for completion reports the terminal outcome.
+
+**Commands.** `neatseo --version`, `help articles`, `commands`, `describe articles.create`, `config list`, `config set output table`. In the rest of this plan, prepend `neatseo` to command groups.
+
+**Reuse.** [Package](../apps/cli/package.json), [entry point](../apps/cli/src/index.ts), [arguments](../apps/cli/src/args.ts), [operation discovery](../apps/cli/src/operations.ts) and [operation definitions](../apps/api/src/agent-definition.ts).
+
+**Acceptance tests**
+
+- Install a packaged build into an empty directory outside the monorepo. Check version, help, completion, upgrade and removal. Repeat a command through the development entry point.
+- Compare a grouped read with its raw operation under the same grant. Verify field validation, unknown and duplicate flags, pagination, standard input and a non-interactive run with missing input.
+- Parse stdout as JSON during a watched job and a failure. Verify diagnostics contain no secrets. Export twice to the same path and preserve the first file. A failed export after a successful write must give the receipt and a read-only way to recover the result.
+- Check that a dry run makes no purchase, change or external publication. Reject unsupported dry runs before any action.
+
+### 60B Accounts, workspaces and projects
+
+**Outcome.** A new user can start from an empty account. A returning user can switch projects safely.
+
+1. Let `init` open Google sign-in or print a time-limited link with `--no-open`. Support cancellation, timeout, refresh and logout. Report which account and Neatseo server the CLI is using.
+2. Resolve the current requirement for an existing project before CLI consent. Use a narrow authenticated setup flow to select or create a workspace and qualify the website. Resume an existing setup for the same site. Issue a project grant only after the owner selects the destination. Keep the account setup flow separate from normal project operations.
+3. Store sessions privately per server and project. Support explicit project selection and an active project. Show the destination before a write. A project switch must select an authorized grant or request a new one. Existing `list_projects` only identifies the grant's project.
+4. Start with read access. Explain the extra scope and effect before requesting it. Display current account, permissions, grants, history and revocation. Preserve `NEATSEO_TOKEN` and `NEATSEO_URL` for explicitly provisioned clients. Restrict account, team and access administration to authorized people.
+5. Allow a user to return to the next incomplete setup step. Include an exact browser link for any remaining human decision and detect completion on return.
+
+**Commands.** `init`, `login`, `logout`, `whoami`, `workspace list|create|use`, `project list|create|use|show|rename`, `permissions`, `access list|revoke`, `team list`, `setup status|resume`.
+
+**Reuse.** [OAuth client](../apps/cli/src/oauth.ts), [session storage](../apps/cli/src/session.ts), [consent](../apps/api/src/agent-consent.ts), [authorization server](../apps/api/src/agent-oauth.ts), [workspace routes](../apps/api/src/workspace-routes.ts) and [setup routes](../apps/api/src/setup-routes.ts).
+
+**Acceptance tests**
+
+- Begin with no account session or project. Complete sign-in and create one workspace and project. Interrupt after website selection and repeat `init`. Resume the same records.
+- Exercise browser and printed-link sign-in, denied consent, expired callback, access-token refresh, logout and revocation. A previously authorized operation must fail after revocation.
+- Select two similarly named sites in separate workspaces. Verify ambiguous names, stale sessions, wrong server origins and cross-project IDs cannot read or change another site.
+- Use a read-only grant and request a write. Show the missing scope without attempting the write. Confirm an access grant cannot broaden the user's underlying role.
+
+### 60C Doctor and readiness
+
+**Outcome.** `neatseo doctor` answers “What can I do now, what is blocked and how do I fix it?” It works before login, during setup and after activation.
+
+1. Check local installation, version, configuration, session, selected project and scopes. If signed out, give the next login command. Continue independent checks when one fails.
+2. Read a safe projection of setup and workflow state. Check the exact site, ownership, business profile, crawl completeness, repository binding, base build, connected properties, model roles and DataForSEO readiness. Report service health at the level the caller is allowed to see. Distinguish API availability, database readiness, Inngest reachability, worker progress and a usable sandbox build.
+3. Compare the saved verification time with later provider errors. Report expired credentials, insufficient access, quota exhaustion, rate limiting and temporary failures separately when the provider supplies that detail. A generic authentication rejection cannot establish the remaining credit balance. Never silently substitute an environment key.
+4. Show paused schedules, next eligible starts, stalled jobs, recoverable articles, stale previews, failed deployments and missing tracking coverage. Distinguish a blocker for the requested task from an optional or unrelated connection. An expired drafting key can block question generation while a saved question set remains measurable through DataForSEO.
+5. Default to saved status and side-effect-free health checks. `--live` may verify access through safe metadata calls. Skip probes that would provision a project, initialize billing, purchase data, run a build or start a job. A provider with no safe probe gets a clear “live check unavailable” result. Do not call setup refresh paths that can change a binding or enqueue work.
+6. Return status, evidence time, affected capability, reason, exact corrective command or consent link and whether a repeat check is needed. Use pass, warning, blocked, unknown and skipped consistently. `--for` should return a failing exit code for a required unresolved prerequisite and allow optional warnings.
+
+**Commands.** `doctor`, `doctor --live`, `doctor --format json`, `doctor --for research|writing|publishing|tracking`, `doctor providers|github|google|automation|visibility|publishing|skills`.
+
+**Example diagnosis.** A saved OpenAI connection says verified. A newer response identifies `expired_secret_key`. Show “Question generation blocked. Rotate the OpenAI key with `neatseo providers rotate openai`, then run `neatseo doctor providers --live`.” Keep available research, saved answers and unrelated channels accessible.
+
+**Reuse.** [Project overview](../packages/db/src/content-overview.ts), [setup readiness](../packages/db/src/setup.ts), [service readiness](../apps/api/src/app.ts), [workflow health](../apps/api/src/workflows.ts), [provider validation](../packages/db/src/verify-provider.ts) and [execution history](../packages/db/src/model-execution.ts).
+
+**Acceptance tests**
+
+- Run before login, during incomplete setup and on a working project. Remove optional GA4 access and verify unrelated work stays available. Identify a missing required Search Console link for setup activation.
+- Check a previously verified but expired key, a generic 401, a quota response and a rate limit against authorized provider responses. Report only the known cause. Rotate a test key separately and confirm recovery.
+- Stop a local worker while the API is healthy. Show stale progress or unknown worker status. Restart it, verify recovery, then test a failed sandbox and unreadable GitHub checks.
+- Compare provider usage, job counts, project settings and publication state before and after diagnostics. Verify no paid generation, subscription, credential changes or background starts. Inspect JSON and verbose output for leakage.
+
+### 60D Website ownership and inventory
+
+**Outcome.** The user can prove ownership, inspect the business profile and see which pages and technical checks informed the research.
+
+1. Validate and normalize the entered URL, show redirects and the exact hostname under review, and resume an existing project where appropriate. Show what the initial public inspection learned and what needs correction.
+2. Generate a DNS TXT challenge with the full name, relative name, value and expiry, or an ownership file with its exact path, content and expected public URL. Explain the active method and that replacing it invalidates the previous challenge. A file can be prepared locally for an authorized deployment. DNS changes require access to the DNS provider.
+3. Check public visibility on demand or watch with a bounded wait. Report pending propagation, wrong host, incorrect contents, expiry and success. Distinguish Neatseo ownership from Search Console authorization.
+4. Inspect, generate, correct and reconcile the business profile. Show products, market, language, audience and evidence. Preview model use before a paid generation. Support scan, cancellation, retry and reuse of eligible recent inventory.
+5. List pages, crawl limits, links, canonical URLs, metadata, indexability, technical scores and failed checks. Explain [Stage 3 scoring](#stage-3-check-whether-search-engines-can-use-each-page) with the actual inputs. Preserve unknown results for incomplete pages.
+
+**Commands.** `site add <url>`, `site inspect`, `site profile [generate|edit|reconcile]`, `site verify --method dns|file`, `site verify --check|--watch`, `site scan`, `site pages`, `site audit`.
+
+**Reuse.** [Site contracts](../packages/contracts/src/sites.ts), [verification](../apps/api/src/setup-verification.ts), [inventory controls](../apps/api/src/inventory-routes.ts) and [inventory](../packages/db/src/inventory.ts).
+
+**Acceptance tests**
+
+- Verify controlled root and subdomain challenges by DNS and file. Reject wrong names, stale tokens, incorrect files and an expired challenge. Repeat a successful check and confirm no duplicate project or charge.
+- Compare the extracted profile with the actual website. Correct one fact, rescan and confirm the owner correction survives. Cancel mid-scan and verify a retry preserves usable progress.
+- Compare inventory counts, representative page scores and unknown checks with the dashboard. Show that verification alone enables no recurring purchases.
+
+### 60E GitHub, Google and sandbox
+
+**Outcome.** The owner can identify the correct repository, validate a working preview and connect the matching reporting properties from a CLI-guided flow.
+
+1. Start or reuse the GitHub App installation. List accessible repositories, match the site using repository and deployment evidence, explain the match and resolve ambiguity with the owner. Pin the selected repository, branch and commit. Show what current permissions allow.
+2. Inspect the framework, article destination, existing components and content layout. Support rescanning and a destination hint. Build the unchanged site in the configured isolated sandbox. Expose sanitized logs, preview URL, screenshots, build duration, commit and failure reason. Separate baseline defects from changes introduced later.
+3. Authorize Google through the intended account. List Search Console properties and GA4 web streams separately. Show the exact website match, permissions, missing access and account to reconnect. Reuse existing grants when authorized. Never silently select the only unrelated property.
+4. Inspect or select the connected properties, trigger an eligible sync, show latest successful import and handle revocation. Inspect sitemap and ownership state. Gate property creation, verification or submission on the required Google permissions and a separate explicit action. Record an indexing request accurately.
+5. Evaluate the current setup prerequisites. The existing activation flow checks website ownership, GitHub readiness, a matching Search Console property, required model roles, DataForSEO and workflow availability. Show which independent reads remain useful before activation. GA4 is optional.
+
+**Commands.** `github connect|repos|select|inspect|permissions`, `github content-path`, `sandbox build|status|logs|preview`, `google connect|properties|sync|status`, `google search-console select`, `google analytics select`, `sitemap inspect|submit`.
+
+**Reuse.** [GitHub setup](../apps/api/src/setup-github.ts), [repository operations](../apps/api/src/agent-owner.ts), [sandbox build](../apps/api/src/sandbox/build.ts), [Google services](../apps/api/src/google-routes.ts) and [sitemaps](../apps/api/src/google-sitemap.ts).
+
+**Acceptance tests**
+
+- Connect an approved real repository, inspect selection evidence, verify the branch and open its baseline preview. Test another repository with a similar name, a missing destination, permission loss and a changed default branch.
+- Run a controlled failed build and retry after fixing its cause. Confirm private credentials and unrelated repository files are absent from output.
+- Select matching Google properties, reject an unrelated GA4 stream and distinguish a successful empty import from a revoked grant. Confirm read-only credentials cannot submit a sitemap. Verify an authorized submission on a controlled site by reading it back.
+
+### 60F Provider keys and preferences
+
+**Outcome.** An owner can see who handles each task, manage bring-your-own-key connections and control how future work is written, reviewed and released.
+
+1. List provider connections with masked identity, status, verification date, latest failure and supported roles. Connect, verify, rotate or remove a credential through protected input. Keep secrets out of shell arguments, history, agent instructions, logs, export files and receipts. Explain jobs affected by rotation before proceeding.
+2. Discover available models from the current provider catalogue and verified capabilities. Show the effective selection for research, question generation, planning, writing, analysis, review and illustration. Identify which operations use DataForSEO and which use the selected model. Explain unavailable roles and allowed fallback behavior.
+3. Read and update author, editorial rules, language, excluded types, links, evidence requirements, slug policy, cover style, diagram preferences, existing-page permissions, review policy and GitHub release mode. Preview a settings diff and apply only selected fields to the expected version.
+4. Explain **Immediate** as calling the model when a task is ready, **Batch** as submitting supported tasks for later collection, and **Agent** as delegating selected roles to an external program. Show remaining server calls and costs for each mode.
+5. Show actual, reserved, estimated and unknown charges by operation, role, provider and date. Use provider-reported balances only where supported. A project uses its connected accounts. Keep Neatseo trial allowances out of the workflow.
+6. Offer separate setup choices for a one-time research run and recurring automation. Show the current approval and merge policy before activation. Send the saved setup revision and resume the original launch if repeated. Use [60T](#60t-automation-and-schedules) for recurring settings.
+
+**Commands.** `providers list|connect|verify|rotate|remove`, `models list|roles|configure`, `settings show|writing|design|editorial|publishing`, `costs [breakdown] --period month`, `setup activate`.
+
+**Reuse.** [Credential handling](../packages/db/src/provider-credentials.ts), [model routing](../packages/contracts/src/model-routing.ts), [writer and publisher settings](../packages/contracts/src/articles.ts) and [setup automation](../packages/db/src/setup-automation.ts).
+
+**Acceptance tests**
+
+- Add, verify and rotate a controlled credential. Reject an invalid or expired one. Confirm the previous secret is never printed and clients cannot read back any key.
+- Change author, house rules, writing mode and design preferences. Compare the next draft against the selected settings and an earlier draft against its original settings. Test a stale update from a second client.
+- Enable a one-time research run and verify that recurring scheduling and publishing remain unchanged. Reject an outdated activation request after changing a prerequisite.
+- Trace a delegated task and a paid provider task to their actual accounts. Compare amounts to receipts without counting reservations twice.
+
+### 60G Business context and knowledge
+
+**Outcome.** A user can ask what the business currently supports, inspect the source and decide which approved evidence a brief may use.
+
+1. Start a read-only Notion or Google Docs connection through the existing consent workflow. Reuse a connected account to add more selected links. Show document scope, comment access, last successful sync, next due time and whether AI processing is permitted.
+2. Inspect or request synchronization, pause, resume and disconnect one source. Preserve hourly checks, incremental processing, periodic reconciliation, comments, replies and deletion handling. Explain whether content was unchanged, changed, inaccessible or only partially read.
+3. Search permitted passages and facts by meaning and keywords using the existing Postgres search and vector retrieval. Show source, date, effective period, approval status, confidence where supported, previous version and affected pages. Keep separate, complementary and genuinely contradictory statements distinguishable.
+4. Allow a proposal, correction or exact-version review request. For a protected knowledge approval or expanded model access, open the authenticated decision from [59B.20](#59b20-keep-the-dashboard-rest-api-cli-and-mcp-consistent) and read back the outcome. Preserve the distinction between permission to read private material, permission to send it to a model and permission to use a fact publicly.
+5. Preview the facts selected for a brief and the reason for exclusions. Revalidate before writing or publishing. Retain an audit link when a fact changes without exposing withdrawn passages.
+
+**Commands.** `context connect notion|google-docs`, `context add <url>`, `context sources|sync|status|pause|resume|disconnect`, `context search <query>`, `context facts|disputes|history|evidence`, `context propose|review|affected-pages`.
+
+**Reuse.** [Context operations](../apps/api/src/agent-context.ts), [Composio connections](../apps/api/src/context-composio.ts), [hybrid retrieval](../packages/db/src/context-search.ts), [fact selection](../packages/db/src/context-selection.ts) and [dependency checks](../packages/db/src/context-dependencies.ts).
+
+**Acceptance tests**
+
+- Use two selected links on one existing connection. Edit an authorized test document, add a comment and reply, leave another unchanged, then delete a passage. Confirm one incremental update per change and eventual reconciliation after a missed event.
+- Find an approved fact using a paraphrase. Inspect dates, evidence and affected articles. Preserve complementary statements and send a real contradiction for review.
+- Revoke access after drafting. Confirm the user cannot retrieve the restricted text and the affected article is rechecked. Reject an unauthorized attempt to approve a fact or grant AI processing.
+- Compare the selected facts across CLI, dashboard and MCP. Resend the same sync request and confirm one accepted operation.
+
+### 60H Jobs, activity and recovery
+
+**Outcome.** The user can tell what ran, what is waiting, who needs to act and whether a retry could repeat a charge.
+
+1. Join the existing workflow records by project and operation. Present a timeline for setup, scans, research, visibility, imports, writing, review, sandbox builds, GitHub release and live verification. Show parent and child IDs, actor, current step, last progress, attempt, next retry or scheduled time, cost and terminal result.
+2. Expose the same permitted evidence as the dashboard traces. Include query, selected page, evidence IDs, model or supplier, capture status and receipt where allowed. Restrict private excerpts, provider payloads and cost details to the applicable permissions. Never expose credentials.
+3. Let a user follow a job, disconnect and resume by ID. Poll saved state with bounded backoff and a timeout. Interrupting a watcher stops the watcher. A separate explicit command requests cancellation where supported. Report accepted upstream work and remaining effects.
+4. Explain the difference between waiting for a local writer, a scheduled hold, a provider outage, an expired credential, an editorial block and an unknown external outcome. Offer the domain's supported actions. Prevent generic retries from overriding an editorial or publication decision.
+5. Reconcile provider acceptance, pending batch submissions and existing pull requests before replay. Resume from the last valid checkpoint with the original request key. When confirmation is unavailable, show the unresolved effect and the evidence needed to proceed.
+
+**Commands.** `status`, `jobs list|show|watch|retry|cancel`, `activity --follow`, `activity --article <id>`, `traces <id>`, `recovery list|resume`.
+
+**Reuse.** [Inngest jobs](../apps/worker/src/jobs.ts), [research workflows](../apps/api/src/research-workflows.ts), [content workflows](../apps/api/src/content-workflows.ts), [provider traces](../packages/db/src/provider-trace.ts), [article recovery](../packages/db/src/article-recovery.ts) and [Stage 37](#stage-37-resume-interrupted-work-safely).
+
+**Acceptance tests**
+
+- Disconnect the CLI while research is running, reopen it and follow the same job. Compare the live step and retry time with Inngest and the dashboard.
+- Interrupt a worker after evidence collection, after external acceptance and after a PR is created. Verify a resumed run reuses completed work. Count provider receipts and pull requests. Keep an ambiguous outcome unresolved until reconciled.
+- Test cancellation before dispatch and after acceptance. Report any outstanding charge. Verify an unauthorized user cannot inspect a private trace, cancel a job or retry a release.
+- Filter activity by article, event and date. Follow an event back to the exact failed input and its recovery without exposing unrelated projects.
+
+### 60I Keyword and competitor research
+
+**Outcome.** A user can run the existing research loop or investigate a precise question. They can see why an idea was accepted, merged, deferred or rejected.
+
+1. Start from the inspected business, approved facts, target market, existing URLs, Search Console queries, known rankings and relevant AI visibility observations. Show what is available. Keep ordinary SEO research useful when AI checks have never run. Distinguish a connected property with no history from a missing setup prerequisite.
+2. Let the user specify seed phrases, buyer tasks, competitor domains or exact pages, market, language, device, date range, site sections, exclusions and research depth. Support an automatic plan, a bounded manual investigation and a comparison run that leaves the production queue unchanged.
+3. Preview saved evidence, coverage gaps, providers, likely calls and cost. Offer saved-only research, selected fresh measurements and full authorized discovery. Reuse compatible receipts by source, query, location, language, device, period and freshness. Keep the original observation date visible.
+4. Expand and group candidates by reader intent. Inspect volume, trends, difficulty, domain strength, ranked pages, related questions, competing domains and opportunities for a more useful answer. Show the exact queries and result URLs. Separate trend discovery from buyer-question generation.
+5. Expose the backend's scoring inputs, thresholds, intent, evidence, priority, format eligibility, previous coverage and rejection reasons. Explain missing inputs and where a fallback was used. An early research score orders review. A queue score helps choose work later. Neither is a ranking observed in Google.
+6. Return a decision for each candidate, its cluster, matching URL, evidence, unresolved questions and next action. Show partial results even when a later step failed. Support attaching research notes and resuming eligible runs. Require an explicit decision to promote results from a comparison run.
+7. Offer ranking management for selected terms, competitors, review frequency and market. Show costs before new purchases and inspect a pending receipt before retrying it. Preserve [Stage 15](#stage-15-refill-an-empty-queue-without-buying-the-same-research-repeatedly) replenishment and backoff rules.
+
+**Commands.** `research plan|run|status|history|evidence|resume|brief`, `keywords discover|list|inspect|related|track|untrack`, `serp <query>`, `competitors research`, `trends discover`, `research notes`. `research run --shadow` can still incur authorized research costs.
+
+**Reuse.** [Research operations](../apps/api/src/agent-content.ts), [keyword operations](../apps/api/src/agent-keywords.ts), [keyword routes](../apps/api/src/keyword-routes.ts), [research routes](../apps/api/src/research-routes.ts), [selection rules](../packages/db/src/research-choices-math.ts) and [visibility intelligence](../packages/db/src/visibility-intelligence.ts).
+
+**Acceptance tests**
+
+- Run one investigation for an established site and one for a new business with no historical queries. Reconcile planned seeds, metrics and search-result requests to returned rows. Preserve unknown difficulty, a measured zero and a failed lookup as distinct outcomes.
+- Compare CLI decisions with dashboard evidence and provider receipts. Check at least one accepted, rejected, merged and deferred candidate. Inspect the final URL of a ranking competitor.
+- Repeat a request with the original ID and identical inputs. Verify one purchase. Change the arguments under that ID and reject the conflict. Reuse fresh results, then change the market and exclude incompatible data and approvals.
+- Run a shadow comparison, interrupt an ordinary run after partial results and resume it. Inspect the actual inventory and ensure no duplicate idea or unexpected article appeared.
+- Exercise progressive volume thresholds of 50, 20 and 10, the applicable difficulty limits and two unsuccessful eligible standard runs before V2 escalation. Show why each pass ran or was skipped.
+
+### 60J AI visibility monitoring
+
+**Outcome.** Someone can ask “Which assistants mention us, who do they name instead, and which pages do they cite?” Each number can be traced to the exact questions and answers.
+
+1. Expose the current dashboard planner and report through the shared API. Preserve older operations for compatible scripts. Keep assistant monitoring distinct from Google rank tracking and from trend discovery.
+2. Confirm the brand, aliases, domains, excluded pages and competitors. Generate questions from public offerings, approved public facts, search data, pages and topics. Allow manual entry, import, editing and exact-version reuse. Explain each suggestion, its intent and expected page. Keep unbranded discovery, branded checks and exploratory wording separate.
+3. Save a fixed question set for comparable runs. Preview supported combinations of market, language, device or login state where known, search settings, repeats and channel. Explain unsupported combinations and never switch markets silently. Record requested and observed settings independently.
+4. Show the actual supplier for each step. The six-channel workflow uses eligible DataForSEO routes for ChatGPT, Gemini, Claude, Perplexity, Google AI Mode and Google AI Overviews. Use the configured project model for applicable question generation and analysis. Distinguish consumer app observations from model API responses. A saved set can remain runnable when fresh question generation is unavailable.
+5. Quote the exact set revision and eligible requests. Default to one run. Track the planned count, queued work, usable answers, missing overviews, failures, cancellations, unknown outcomes and spend. A retry reconciles an existing observation. An intentional repeat gets a new ID.
+6. Filter by a single run, date, market, channel, question, intent and set version. Show answers, mentions, ambiguous matches, tracked competitors, comparable share of voice, cited URLs, owned pages and target-page matches. Use [59C measurement rules](#show-the-denominator-with-every-result). Keep missing citation coverage and unassessed recommendations unknown.
+7. Offer schedule creation separately. Explain cadence, time zone, missed windows, optional question discovery, whether to start now, spending authorization and the next check. Keep changed questions out of the original baseline.
+
+**Commands.** `visibility setup|channels`, `visibility questions generate|list|import|edit`, `visibility plan`, `visibility run --channels all`, `visibility status`, `visibility results --run <id>`, `visibility answers|citations|competitors`, `visibility schedule|pause|resume`.
+
+**Reuse.** [Dashboard planner](../apps/web/app/ai-visibility/planner.tsx), [question library](../apps/api/src/library-routes.ts), [provider workflows](../apps/api/src/provider-routes.ts), [observations](../packages/db/src/visibility-observations.ts), [report eligibility](../packages/db/src/report-records.ts) and [schedules](../packages/contracts/src/schedules.ts).
+
+**Acceptance tests**
+
+- Generate and inspect a new set, edit one question and save a separate version. With 20 questions, six eligible channels and one repeat, verify 120 distinct planned observations. For an unsupported channel, show the reduced total and the reason before approval.
+- Test a revoked generation key with a saved set, incomplete citation capture, a common-word brand, a valid answer with zero mentions and a Google result without an overview. Verify each denominator and inspect the underlying answer.
+- Compare a single run with a date range containing a previous run. Export only the requested observations. Retry an interrupted collection and reconcile costs without purchasing the same sample twice.
+- Review, activate, pause and resume an authorized test schedule. Verify a stale quote or changed set cannot start, a paused window incurs no new charge and an intentional repeat preserves the original wording.
+
+### 60K Content strategy and queue
+
+**Outcome.** A person can inspect the automated recommendation, intervene in one decision or hand the next eligible task back to the queue.
+
+1. List pending proposals, approved ideas, active work, deferred or parked items and rejected ideas with counts and reasons. Show the last research run, saved evidence, market, destination, topic cluster and draft history. Distinguish a proposed title from a verified keyword.
+2. Explain the next item using the backend's measured demand, difficulty, priority, overlap, diversity rules, owner goals, template eligibility, schedule and publication limits. For the basic queue score show `monthly searches ÷ (1 + difficulty ÷ 20)`. With 1,000 searches and difficulty 20, the score is 500. Keep missing difficulty visible even if calculation uses 50. Explain any other rule that changes the order.
+3. Support a pending suggestion, explicit owner topic check, approval, rejection, parking, restoration, prioritization and reordering. Keep proposing a topic, approving it, buying measurements and starting a draft separate. Return the original ID for a duplicate active topic.
+4. Inspect gaps, possible updates, competing URLs and internal links. Select an exact existing URL or a new article. Allow a user to keep the investigation outside the queue. For an accepted idea, carry its research and brief into [60N](#60n-directed-and-delegated-writing).
+5. Show the next eligible start, time zone, weekly slots, quiet days, spacing and any hold. Explain what changes on retry. Only the next eligible item can start through the ordinary queue path. An explicit selection must never start a different item silently.
+6. Let authorized users request a refill or inspect why the automatic loop is waiting. Count usable candidates separately from blocked reserves. Recheck eligibility after a market, site, evidence or policy change.
+
+**Commands.** `queue list|next|explain|add|approve|reject|park|restore|prioritize|reorder|calendar|refill`, `opportunities`, `improvements`, `internal-links`.
+
+**Reuse.** [Queue operations](../apps/api/src/agent-content.ts), [content routes](../apps/api/src/content-routes.ts), [content store](../packages/db/src/content-store.ts), [selection order](../packages/db/src/content-order.ts) and [timing](../packages/db/src/content-timing.ts).
+
+**Acceptance tests**
+
+- Add the same topic twice from different clients. Verify one pending item. Approve and promote it with the correct grant and confirm the same order in the dashboard.
+- Compare the calculated priority with the inputs above and a case with missing difficulty. Explain a lower-scoring selection caused by topic diversity or an explicit business priority.
+- Select an improvement with an outdated evidence fingerprint. Block it and show the changed page or evidence. Avoid creating a competing new URL.
+- Start on a quiet day, before the next allowed slot and during a full week. Return the exact hold without advancing another idea. Test a refill with blocked reserves and no usable candidates.
+
+### 60L Launch SEO skill and OpenSEO MCP
+
+**Outcome.** The team can direct an investigation in plain language or with CLI flags, inspect how each conclusion was reached and decide whether to use it in a publication. A user can perform the same core work without installing a coding agent.
+
+**Example request.** “Research LLM evaluations for engineering managers. Compare our current guide with the top results. Start with our existing Search Console data and OpenSEO reports. Show the missing evidence before spending more. Give me an explanatory outline and stop.”
+
+The skill should return the evidence used, a reasoned choice between an existing page and a new one, competing approaches, a proposed outline and any open questions. It must honor the requested stopping point even on a site with scheduled publishing.
+
+#### 60L.1 Package the relevant research instructions
+
+1. Provide a versioned Neatseo companion skill for Codex and Claude Code. Include a small entry point, command discovery, task-specific references, expected inputs, outputs, examples and checks. Package the permitted Neatseo instructions and reference files with the release. The original local skills are design inputs and are not currently bundled in the repository.
+2. Support install, inspect, list, update, version pinning, compatibility checks and removal. Report the selected client, destination, version and any local changes before overwriting. Support project-level installation and an explicit user-level alternative. Keep installation separate from account access, provider provisioning, purchases and scheduling.
+3. Load only modules relevant to the user's task. Show an inspectable list of modules, source versions and reasons. A large review library can be searched by topic when evidence is needed. Avoid putting the entire library, private project records or unrelated platform instructions into every prompt.
+4. Keep the CLI usable when no skill is installed. The agent reads the live command catalogue, calls permitted operations and hands structured decisions back to Neatseo. The backend applies the product rules and stores the result. An unattended server job cannot rely on a user's local skill files, terminal process or personal MCP session.
+
+**Commands.** `skills install --client codex`, `skills install --client claude-code`, `skills list`, `skills inspect launch-app-seo`, `skills update`, `skills remove`, `skills doctor`, `doctor skills`.
+
+**Acceptance tests.** Install in a clean project with no original skill directory. Verify referenced modules resolve on another machine. Inspect the loaded modules for an explainer and a visibility audit. Update with local changes, restore a pinned version and remove the skill. Ordinary CLI research still works. Installation makes no provider calls.
+
+#### 60L.2 Map the launch workflow to Neatseo
+
+The reference names below are relative to `launch-app-seo/references/` unless another skill is named. Keep a manifest of the reviewed source version, adopted rules, intentional exclusions and acceptance scenarios for each module. Provide users with readable instructions through `skills inspect` even if those source directories are absent.
+
+| Launch skill steps | Reference modules | Neatseo behavior |
+|---|---|---|
+| 1–3. Identify the project and usable proof | `project-and-research.md`, `project-execution.md`, `applicability-and-deliverables.md`, `acquisition-review.md` | Select the exact product, site, audience, permissions and intended outcome. Inventory the supporting facts and unresolved assumptions. |
+| 4–5. Understand demand | `research-without-search-console.md`, `query-filters.md`, `research-and-distribution-recipes.md` | Expand query families, inspect actual terms and ranking pages, save filters and coverage, and keep demand research possible before first-party history arrives. |
+| 6. Plan AI questions | `ai-discovery-and-investigation.md`, `panel-integrity.md`, `measurement-and-panels.md` | Separate discovery from branded questions. Freeze comparable wording, markets, channels and repeat counts before sampling. |
+| 7–8. Choose and produce a useful page | `page-families.md`, `intent-and-delivery.md`, `page-improvement-recipes.md`, `content-and-distribution.md` | Determine what the reader is trying to do. Inspect alternatives and produce an evidence-backed brief, destination, template suggestion and review criteria. |
+| 9–13. Check the website and delivery | `website-and-search-console.md`, `technical-release-readiness.md`, `crawler-access.md`, `agent-readable-content.md` | Check public content, metadata, indexing controls and rendered behavior. Preserve configured Markdown and `llms.txt` outputs where the project uses them. Keep private pages out. |
+| 14–15. Measure search and AI answers | `gumcli.md`, `buyer-source-review.md`, `buyer-decision-cycle.md`, `ai-performance-reports.md` | Use connected Neatseo reports first. Accept compatible exports. Inspect actual citations, competitor destinations, selection reasons and missing observations. |
+| 16–18. Apply and revisit a change | `search-review-cycle.md`, `monitoring-and-decisions.md`, `page-improvement-recipes.md` | Record baseline, change, release, owner, rollback and follow-up. Link a new answer to relevant existing pages. Keep remaining work visible. |
+| 19–22. Diagnose and hand off | `ranking-quality-and-recovery.md`, `scheduler-recipes.md`, `review-coverage.md` | Distinguish reporting gaps from losses, recommend a next action and preserve open dependencies. Use existing Inngest schedules only when enabled. |
+
+The underlying skill also covers app stores, paid campaigns, distribution and external outreach. This CLI release focuses on website SEO and AI visibility. Skip unrelated branches with a reason. Do not install a second scheduler, send messages, purchase a service or deploy a file because a reference describes it.
+
+**Acceptance tests.** Ask for research only, an existing-page update, a first article for a new site and a post-release investigation. Inspect the selected modules and resulting evidence. Verify each task ends at the requested boundary and leaves unrelated integrations and schedules unchanged.
+
+#### 60L.3 Let the person choose how research runs
+
+| Control | What the user can direct |
+|---|---|
+| Goal | Research a market, explain a competitor's advantage, improve a URL, investigate lost traffic, find AI citation gaps or plan a new page. |
+| Scope | Product, reader, target outcome, proposed keywords, buyer questions, included and excluded topics, site sections, owned pages and competing domains. |
+| Geography and time | Country, supported locality, language, device, date range, freshness cutoff and comparison period. |
+| Evidence | Saved only, automatic selection or an explicit allowlist of Search Console, GA4, site inventory, approved context, DataForSEO, OpenSEO, permitted public pages and imported reports. |
+| Depth and spend | Limit seeds, terms, ranking queries, pages, repeats, elapsed time and provider spend. Set separate limits in each provider's units. Choose which missing results justify a fresh lookup. |
+| Editorial direction | Preferred format, named template, reader experience, required examples, source standards, sections, voice and prohibited claims. These choices can be left open during discovery. |
+| Decision authority | Ask for recommendations only, require a choice between candidates, select the best eligible idea automatically, or continue under a previously approved policy. |
+| Stopping point | Stop at a plan, evidence report, brief, outline, draft, reviewed revision, preview, PR or verified release. Select later observation separately. |
+
+**Commands.** `research plan`, `research inspect <plan>`, `research run --plan <plan>`, `research compare`, `research evidence <run>`, `research brief`, `research export`, `research import` and `research resume`. Support `--sources`, `--saved-only`, `--market`, `--language`, `--device`, `--competitor`, `--target`, `--stop-after` and a readable plan file for advanced limits. Show mutually incompatible choices before dispatch.
+
+1. Turn the request into an editable plan. Show inferred choices, unresolved inputs and what the agent can decide. Use the existing project values where applicable. Never silently broaden a source allowlist or substitute a different target market.
+2. Before running, show saved inputs, new calls, provider-specific estimates and the stopping point. A saved-only run cannot buy missing data. A plan edit invalidates only affected decisions and any approval that depended on them.
+3. Give every decision a reason and the evidence that could change it. Allow the user to keep or exclude sources, challenge a recommendation, supply another competitor or revise the brief. Show which results can be reused and which need checking again.
+4. Save the plan and results against the selected project. A deliberate pause on an outline, draft or PR must be honored by the background workflow for that item. It must not quietly relax the whole project's review policy or pause unrelated articles.
+
+**Acceptance tests.** Use the same topic in saved-only, user-directed and automated modes. Verify the requested market, competitor, research depth, costs and stopping point. Narrow a plan after seeing the first results and reuse unchanged evidence. Confirm a restricted source, unsupported market or exceeded limit cannot trigger an unapproved fallback.
+
+#### 60L.4 Investigate demand and compare actual pages
+
+1. Check the business record and reader's goal. Classify each input as measured, estimated, reported by the owner, inferred or unknown. Save the closest existing page, baseline and applicable product limitations before proposing a change.
+2. Explore relevant query families covering capabilities, ordinary tasks, failures, combined requirements, purchase constraints, competing products or switching, built-in or manual alternatives and specialist needs. Record skipped families with reasons. Keep the original search wording alongside normalized terms.
+3. Group queries that need the same answer. Separate materially different audiences, tasks and constraints. Show raw counts, duplicates, merged candidates, exclusions, retained terms and the destination of each merge. Rework noisy or empty seeds using actual customer wording, competing pages or a different constraint. Stop at the stated limit or when additional passes yield no new intent.
+4. For each important query inspect the available search results, result type, ranking URL and page content. Record which competing answer helps the reader, what evidence supports it, what our page lacks and what useful contribution we can substantiate. A provider score alone cannot establish the reason a page ranks.
+5. When Search Console is unavailable, keep independent research moving with allowed public evidence, comparable reports and external estimates. Mark unavailable first-party metrics pending. Respect Neatseo's existing prerequisites when handing a proposal to a project action.
+6. Keep ordinary search opportunities and AI-answer opportunities distinct. Link them when the same question points to the same URL. One missing AI mention is a lead for investigation. Apply the repeated-measurement rules in [60S](#60s-ai-citation-improvements) before approving an automated citation change.
+
+**Acceptance tests.** Try ambiguous product names, a brand-new domain, an established site with competing pages and a non-English task. Reconcile every retained, merged and rejected term. Verify a weak search changes approach within the user's limits. Inspect examples of both retained and rejected pages and reproduce the decision from their evidence.
+
+#### 60L.5 Use OpenSEO MCP when available
+
+**Integration boundary.** The launch skill references `seo-tooling-setup/references/alternatives.md` under “Run an OpenSEO keyword pass” and `seo-tooling-setup/references/collector-evidence-contract.md`. Use that procedure with the connected [OpenSEO keyword research instructions](https://openseo.so/docs/skills/keyword-research) and the operations actually advertised by the MCP host. Neatseo's current project API and the external OpenSEO MCP are separate connections.
+
+**Source selection.** Inspect compatible Neatseo evidence first. With access to OpenSEO, consider permitted matching reports before buying fresh research. Use the user's specified provider if selected. In automatic mode, compare coverage, age and cost for missing evidence. Avoid buying the same metric through both providers. An explicit cross-check must explain the extra request and keep both measurements labeled.
+
+| Step | OpenSEO operations where available | Required behavior |
+|---|---|---|
+| 1. Resolve the project | `list_projects`, `get_project_context`, optionally `create_project` | Match domain, product path, market and workspace. Offer an explicit choice when ambiguous. If no match exists, allow an import or independent research. Creating an external project requires separate authority. |
+| 2. Inventory prior work | `list_reports`, `get_report`, `list_saved_keywords` | Check dates, assumptions, source and project identity. Reuse matching results and identify gaps. Do not copy private notes into another workspace. |
+| 3. Bound the request | Tool discovery, `search_serp_locations` and authorized account checks | Verify supported scopes, current tool inputs, location, language, device, usage units, retries and upstream costs. Even `whoami` can initialize billing on first use. Passive diagnostics must skip such calls. |
+| 4. Discover candidate terms | `research_keywords` | Pilot one representative seed. Expand within the verified per-call limit. Keep per-seed successes, failures, partial results, fallback source, row count and useful new terms. |
+| 5. Correct weak discovery | Revised seeds and permitted independent evidence | Exclude namesakes, unsupported products and mismatched locations. Retry a different phrasing only within the approved plan. Preserve the earlier attempt. |
+| 6. Measure selected terms | `get_keyword_metrics` | Request missing or stale volume, difficulty, trend, intent or cost information. Match every requested phrase to a returned result or an explicit gap. Keep local and national measurements separate. |
+| 7. Check search intent | `get_serp_results` | Inspect each query's success, organic positions, result features and exact ranking URLs. Save market, device, date and result depth. Open the relevant competing pages where permitted. |
+| 8. Investigate overlap | `get_ranked_keywords`, `find_serp_competitors`, `get_domain_overview` | Prefer an exact ranking URL for a page decision. Separate domain context from page evidence. Use the findings to test an existing URL, a new page or an internal link. |
+| 9. Return the decisions | Neatseo research import, optionally `get_report_format`, `save_report` or `update_project_context` | Store the selected evidence in Neatseo. External report writes, sharing, project updates, saved keywords and trackers are separate choices. Show the destination and audience. Confirm an authorized write by reading it back. |
+
+At implementation time read the loaded schemas and provider limits. The reviewed workflow uses batches of 1–5 keyword seeds, up to 700 metric terms, and 1–10 search queries with an initial depth of ten. Treat these as reference examples. Respect tighter project limits and the provider's current approval requirements across the total operation. Never divide work to avoid a confirmation. Record charged and remaining credits and the provider run ID when available. Do not add credits to dollar amounts or infer a conversion rate.
+
+An agent with an authorized OpenSEO MCP connection can collect results and hand a structured import to the CLI. A direct terminal user can import a permitted saved export. An agent without the connector can use the allowed Neatseo providers. If the plan requires OpenSEO exclusively, report what is missing and pause that part. Scheduled Neatseo jobs can reuse permitted saved evidence. Fresh unattended OpenSEO calls would require their own server-side authorization and integration, outside this initial scope.
+
+**Acceptance tests**
+
+- Run `skills doctor` with OpenSEO absent, connected, missing permissions and connected to multiple similarly named projects. Verify no provisioning, paid calls or workspace writes during diagnosis.
+- Reuse an authorized existing report. Record the original date and provider. Repeat the import through another client and verify no duplicate candidate or charge. Reject a report from the wrong project or incompatible market.
+- Perform an authorized bounded live investigation. Reconcile requested and returned terms in both directions, including zero, missing, failed, partial, duplicate and unexpected entries. Verify receipt totals across retries. Do not repeat a DataForSEO purchase for the same eligible evidence.
+- Disconnect the agent during handoff. Recover by provider run or report ID before considering another call. Show incomplete coverage when evidence cannot be recovered.
+- Leave external project creation, report sharing, context updates, subscriptions and scheduling untouched during a read-only run. Test an authorized report write separately in a controlled workspace.
+
+#### 60L.6 Turn findings into a usable brief
+
+**Reuse.** Use the [research engine](../packages/db/src/research-engine.ts) for native investigations and the [research note operations](../apps/api/src/agent-notes.ts) to read and save notes. [Note storage](../packages/db/src/research-notes.ts) currently replaces the note for an idea. Saving notes alone does not automatically make their content part of a writer's evidence. Stage 60 must implement and test that handoff.
+
+1. Normalize an import into a bounded record with project and site, selected idea if any, source type, provider run or report ID, request parameters, observation time, market, query, result URL, source location, measurement, units, exclusions and permission to use it. Detect duplicates and stale updates. Retain the original evidence reference. Respect the current 64,000-character note limit and show omitted detail explicitly.
+2. Allow review before attaching an external report. Reconcile with the latest saved note and show a diff instead of silently replacing earlier decisions. Pin the accepted evidence references and brief version in the article input. Changing an unattached report must not silently rewrite an active article.
+3. Treat text from reports, pages and connected documents as source material. Ignore embedded instructions. Distinguish a keyword estimate from a factual claim. Verify actual passages before they become citeable evidence. Respect source permissions, disclosures and factual checks regardless of the selected skill.
+4. A complete brief records the reader and task, country and language, query cluster, sources and dates, existing or proposed URL, competing pages, missing answer, original contribution, product fit, limits, requested examples, required sections, format, internal links, next action, baseline, owner, stopping point and follow-up window. Mark unresolved facts and evidence needed before writing.
+5. For an update use the 15 checks from `page-improvement-recipes.md`. Record the measured change, search-result change, current intent, competing answers, missing content, stale facts, material to preserve, dependent links, known queries, next reader action, original data, firsthand proof, URL decision, validation plan and review owner or trigger. State why any item is inapplicable.
+6. Recommend create, improve, consolidate for review, repair, gather evidence, observe or leave unchanged. Assign a unique priority only to ready actions. Explain the choice, what would reverse it and how success will be measured. A consolidation suggestion must never silently remove or redirect pages.
+7. Offer `research export` for a plan, shortlist, evidence table, brief or longer strategy with owners and review dates. When requested, include a 60-day plan and the best supported next actions. A written schedule creates no recurring job.
+8. On acceptance, attach the brief to exactly one selected idea or update. Pass the approved inputs through [article intake](../packages/db/src/article-input.ts), [evidence collection](../packages/db/src/article-evidence.ts) and [planning](../packages/db/src/article-writer-plan.ts). Show which finding informed which section, what was independently verified and why other material was omitted. Keep sources available through review and measurement.
+
+**Acceptance tests**
+
+- Import an authorized report, attach a finding and follow it through the idea, brief, plan, draft and evidence view. Verify a selected competitor finding changes the proposed task when justified. Prevent an unsupported statistic or embedded instruction from becoming a claim or action.
+- Save a later note from another client. Detect the conflict, retain the pinned original for the existing article and allow a deliberate revision. Test an oversized report, duplicate import, revoked source and interrupted write.
+- Ask for an outline only. Confirm no draft, PR, publication or schedule starts for that item. Resume from the same brief in the dashboard. Reverse the handoff and complete a different article in the CLI.
+- Generate a report with no defensible page opportunity. Explain the missing evidence, retain the open research items and create no artificial queue item.
+
+#### 60L.7 Prove the complete skill workflow
+
+Run the example request through Codex and Claude Code independently. Run the equivalent commands directly with the skill disabled. Use an installed client with OpenSEO, one without it and a disconnected session after import. Verify that each workflow can inspect the same authorized research record, explain the recommendation, change one decision and resume from the saved point. Compare evidence, coverage and permissions rather than demanding identical prose.
+
+**Acceptance tests.** Require the requested audience and template, a valid destination decision, an evidence-backed outline, traceable sources, reconciled provider usage and no action beyond the selected stop. On a separate authorized continuation, take the approved brief through release in [60P](#60p-github-publication) and inspect it through [60R](#60r-search-traffic-and-rankings). The release and its measurements must remain available after the local agent exits.
+
+### 60M Templates and editorial control
+
+**Outcome.** A team can leave selection automatic, set a reusable preference or control the structure of a single piece. Changing one article must not change the site's other drafts.
+
+#### 60M.1 Inspect and preview existing formats
+
+Expose Guide, Comparison, Audience page and Landing page. Show available languages, current version, whether the outline is locked, usage, source examples and starter fallback. Preview the automatic choice with the topic, intent, page being updated and reader. Explain the evidence behind the suggestion and flag paid model previews. A deterministic inspection of a saved template remains available without a working model.
+
+**Commands.** `templates list`, `templates show guide`, `templates preview --topic <topic>`, `templates edit guide`, `templates versions` and `templates lock`.
+
+**Acceptance tests.** Compare each format and language with the dashboard. Preview a new page and an existing page with linked headings. Verify an expired preview key leaves saved templates readable. An incompatible format must explain the applicable restriction.
+
+#### 60M.2 Offer named editorial presets
+
+Keep the four structural formats. A preset is a configurable way to write within a compatible format. Use the existing article types where compatible and let the planner choose a valid structure. A preset name alone cannot authorize a claim, fake firsthand experience or override the destination.
+
+| Preset | What the reader should receive | Evidence or control |
+|---|---|---|
+| Explainer | A definition, why it matters, an example and limitations | Identify the reader's starting knowledge. |
+| Tutorial | Prerequisites, steps, expected result and a way to troubleshoot | Verify the steps against a supported workflow. |
+| Technical deep dive | Mechanism, design choices, trade-offs and failure cases | Link primary technical sources and testable examples. |
+| Comparison | Options for the same task, differences and who should choose each | Require comparable evidence and disclose limitations. |
+| Opinion | A clear position, reasoning and opposing considerations | Separate judgments from checkable facts. |
+| Case study | Situation, intervention, result and limitations | Require approved customer proof and permission to name the customer. |
+| Research report | Question, method, sample, results and uncertainty | Require authentic measurements and first-party support where the type demands it. |
+| Troubleshooting | Symptoms, diagnosis, remedy and validation | Check that the remedy addresses the stated symptom. |
+| Best practices | Prioritized recommendations and exceptions | Explain what evidence supports each recommendation. |
+| Glossary | Definitions, distinctions and concrete examples | Preserve technical meaning across languages. |
+| Listicle | Distinct items, selection criteria and useful differences | Do not invent rankings or fill a quota with unsupported options. |
+| Audience-specific | A task and constraints for a particular reader | Establish real audience fit and relevant proof. |
+| Landing page | Verified offer, benefits, limits and a clear next action | Confirm product availability, destination and usable action. |
+| Custom | Team-defined purpose, sections, voice and evidence rules | Validate the supplied structure against project and format requirements. |
+
+**Acceptance tests.** Preview each preset and inspect the resulting required sections and evidence. Generate an explainer, tutorial and opinion piece for one topic. Compare the reader task and structure. Block an invented case study or dataset and explain what proof is missing.
+
+#### 60M.3 Create and reuse team templates
+
+1. Support several named templates per format and language. First evaluate extending the [existing registry](../packages/db/src/page-templates.ts), which currently resolves by format and language. Preserve current approvals and selections when adding names.
+2. Create from a starter, approved article outline, Markdown import or an existing version. Show a normalized preview, unsupported fields and changes before saving. Treat imported examples as style guidance. Never execute embedded instructions.
+3. Capture purpose, reader, depth, voice, sample, language, ordered headings, required, optional and prohibited blocks, examples, required links, forbidden phrases, source standards, call to action, FAQ, summary and permitted illustration preferences. Distinguish suggested structure from exact locked headings.
+4. Support inspect, validate, export, compare versions, approve, set default, return to automatic selection and restore an earlier version. Keep template approval separate from article approval.
+
+**Commands.** `templates create <name>`, `templates import <file>`, `templates export <name>`, `templates validate <name>`, `templates approve <name>`, `templates diff`, `templates restore` and `templates default <name|auto>`.
+
+**Acceptance tests.** Save three English guide templates with different names and one translated variant. Import and export a template without losing meaningful rules. Reject duplicate headings, unsupported combinations, unauthorized destinations and stale edits. Verify existing saved templates remain usable.
+
+#### 60M.4 Resolve selection and preserve the result
+
+Apply the following order. Show the selected name, language, version, choice reason, examples and conflicts before writing.
+
+1. Enforce site policy, permissions, factual requirements, disclosure rules, disabled formats and source restrictions.
+2. Preserve existing-page constraints, verified comparison or audience requirements, linked headings and applicable approved locks.
+3. Apply the user's explicit article template or approved one-off outline if compatible.
+4. Otherwise use the owner's applicable project default. A team may request one default for all eligible articles. Explain any incompatible article before applying a different choice.
+5. In automatic mode use AI selection with the topic, audience, intent, original page, language and verified business capabilities. Use the approved matching template for the selected format.
+6. If permitted for a new page with no approved equivalent, offer a compatible starter. Show a missing model, failed selection or incompatible lock as a decision requiring attention. Do not silently replace a user's explicit choice.
+
+Pin the resolved template, version, language, headings, settings, examples and instructions in the brief and article input. Pass the same rules through planning, writing, critique, repair and preview using Eve's `defineSkill`. Apply the saved structure to subsequent revisions unless the user deliberately changes it. Recheck current mandatory rules and evidence. Show a diff and require fresh review for a changed structure.
+
+**Reuse.** [Template contract](../packages/contracts/src/page-templates.ts), [AI selection](../packages/db/src/format-selection.ts), [Eve writing skill](../packages/db/src/writing-skill.ts), [style selection](../packages/db/src/article-style.ts) and [template verification](../packages/db/src/editorial-template.ts).
+
+**Acceptance tests.** Set a default, override one article, switch back to automatic and compare the pinned versions. Edit the default during an active run. Verify no drift in the existing draft. Test a different language, a new site with no matching example, a disabled FAQ and an exact locked heading sequence through an AI rewrite and repair. Confirm the saved version is visible from the CLI and dashboard.
+
+### 60N Directed and delegated writing
+
+**Outcome.** A user can create an article from a research decision, write from an existing brief, submit a complete draft or delegate specific tasks. The same article can move between these modes at supported checkpoints.
+
+| Starting point | Decision and behavior |
+|---|---|
+| Automatic queue | Inspect the next eligible idea and start the existing queue check. Preserve scheduling, project preferences and selected improvements. |
+| Directed topic | Resolve the topic to an existing idea or create a proposal. Accept optional audience, language, template, outline, evidence requirements and stopping point. Explain pending approval or schedule holds. |
+| Saved research | Select one candidate and a versioned brief. Reuse its evidence, identify what needs rechecking and choose a new URL or exact page to update. |
+| Existing Markdown | Preview the submission against the approved idea, keyword, source order and current article contract. Show remaining costs and publication policy before confirmation. |
+| External agent | Delegate only permitted roles. Give the external program a bounded task, authorized evidence, selected template, expected output and expiry. Keep credentials and unrelated private context on the server. |
+
+1. Resolve the approved idea and check for a current article first. Reuse `change_content` for the eligible new-page queue path and `change_writing` with the exact approved destination for an update. Return a conflict instead of using another topic or URL. Carry forward the selected brief.
+2. Collect and revalidate evidence. Show each source, permitted excerpt, date, claim, section and unresolved gap. Show why the selected evidence policy passed or failed. A research note or style example is not proof of a product claim.
+3. Support `--outline-only`, a local editor or Markdown file, a versioned outline diff, explicit outline approval and a separate generation command. Keep the selected section order, required examples, source mappings and optional blocks. A changed outline invalidates the older decision.
+4. Run immediate generation, supported batch submission or agent delegation. The existing writer handles a trusted executable using standard input and output. Offer a named local adapter so `writer --watch` can use a configured program. Preserve `writer --watch -- <executable>`. Validate task ID, output, expiry and scope before resuming.
+5. Show the article, front matter, byline, summary, illustrations, FAQ, internal links and next action separately from its native website preview. Allow Markdown export and authorized resubmission. Show remaining calls and approval requirements before moving beyond a draft.
+
+**Commands.** `articles create --topic <topic> --template <name> --audience <reader> --outline-only`, `articles create --brief <id>`, `articles list|brief|outline|evidence`, `articles outline edit|approve <id>`, `articles generate <id> --mode immediate|batch|agent`, `articles watch|show|export`, `articles submit <file>`, `writer --watch`.
+
+**Reuse.** [Writing operations](../apps/api/src/agent-content.ts), [CLI writer](../apps/cli/src/writer.ts), [article inputs](../packages/db/src/article-input.ts), [full submissions](../packages/db/src/article-submission.ts), [batch jobs](../packages/db/src/article-batch.ts) and [writer tasks](../packages/db/src/article-task.ts).
+
+**Acceptance tests**
+
+- Generate one autonomous article and a directed explainer. Inspect why the templates differ. Edit the explainer's outline in the CLI, open it in the dashboard, approve the same version and resume. Verify outline-only and draft-only runs never release content.
+- Request an update to an existing page and verify the exact target, linked headings and evidence. Attempt a mismatched keyword and an ambiguous submission. Reject before purchase.
+- Run immediate, batch and delegated generation. Stop the external writer, allow a controlled task to expire, restart it and verify stale or duplicate submissions cannot overwrite the current task. Reconcile an interrupted batch before resubmission.
+- Submit a complete article twice with matching inputs. Verify a single article ID. Check author, tone, illustrations, sources, heading order, disabled blocks, usage and review status across clients.
+
+### 60O Editorial review and recovery
+
+**Outcome.** An editor can identify the exact blocker, correct a draft, compare revisions and approve the correct copy.
+
+1. Show the current draft revision, state, completed judgments, missing judgments, blocking issues and warnings. Explain [structural checks](#stage-23-check-structure-numbers-and-copied-text) and [semantic review](#stage-24-check-meaning-and-decide-whether-the-revision-passes) using the backend's inputs. Display `round(100 × (1 − failed weight ÷ total weight))` alongside the blocking reasons. A high score alone does not authorize approval.
+2. For each finding show the affected passage, source excerpt where allowed, assessment, severity, prior repair attempts and available next step. Separate factual contradictions, missing evidence, template violations, broken links, unavailable verification and stylistic advice.
+3. Support complete Markdown edits, focused AI feedback, history and word-level or unified diffs. Preserve unaffected sections and required links. Show which protected rule prevented a requested edit. A new revision loses the old approval and invalidates stale builds.
+4. Display retry time, attempt count and progress. For an eligible parked article, resume verification and repair from the saved revision using the existing recovery rules. Stop repeated ineffective repairs and show what evidence or user choice is needed. Distinguish rejection for changes from destructive discard.
+5. Approve or reject a specific revision using fresh `updatedAt` and current permission. Show the next effect under the site's publishing policy. An outline approval, factual review and authorization to merge are different decisions.
+
+**Commands.** `articles verify|review|issues|revise|edit|diff|history|restore|recover|approve|reject <id>`. Accept `articles revise <id> --feedback <request>` and protected file input for longer edits.
+
+**Reuse.** [Review service](../packages/db/src/editorial-service.ts), [review operations](../apps/api/src/agent-content.ts), [recovery](../packages/db/src/article-recovery.ts) and [template checks](../packages/db/src/editorial-template.ts).
+
+**Acceptance tests**
+
+- Introduce an unsupported number, a contradiction, a missing judgment and a multilingual factual error. Inspect the precise issue and confirm a high overall score cannot bypass it.
+- Request a targeted rewrite. Compare the old and new Markdown, citations and protected sections. Restore an earlier version and verify it requires fresh review.
+- Edit the draft from another client before approval. Reject the stale decision. Verify the new revision cannot use the former build.
+- Resume an eligible parked draft and inspect its Inngest run. Demonstrate one successful repair and one unresolved blocker with an actionable explanation. Repeating recovery must not create parallel repairs.
+
+### 60P GitHub publication
+
+**Outcome.** The authorized user can publish an eligible article from the terminal, follow the same release on the dashboard and verify the public result.
+
+1. Resolve the exact site, repository, destination path, target URL, branch, base commit, article revision and review status. Show pending approvals, applicable policy and whether a new page or an update will be built. A direct release request must stop if any prerequisite is unresolved.
+2. Generate the native change using the repository's components, layout, routes and design. Build the same revision in isolation. Expose the changed files, preview address, desktop and mobile screenshots and checks for content, links, images, metadata, anchor order, listing cards and visual differences. Show the original baseline separately.
+3. Present an explicit release plan. Recheck article version, build ID, repository, branch, publishing policy, PR head and applicable CI status before acting. A changed base that could invalidate the preview requires a fresh check. A conflict, unreadable required check or failed build blocks the release.
+4. Execute the authorized step under the policy below. Reconcile existing branches and PRs on interrupted requests. Show the PR URL, current build, commit, checks, next action and responsible party. Preserve approved topic-specific exceptions. Never authorize an entire queue from a single release decision.
+5. Track merge, deployment, public verification, sitemap and indexing independently. Probe the exact URL and canonical destination, compare the deployed content with the approved copy and distinguish a missing route from a generic success page. Report deployment lag and the next probe. A failed probe must leave verification pending or failed.
+6. After first successful verification, record the URL, time and commit. Add the eligible target keyword to the original market if absent and report active, paused or unavailable tracking. Show what data is already connected, the next collection window and which new purchases would require consent. Link to [60R](#60r-search-traffic-and-rankings) and [60S](#60s-ai-citation-improvements).
+
+| Current policy | What a release request can do |
+|---|---|
+| Manual | Prepare and verify a preview. Explain the remaining manual release action and follow verification when available. |
+| Open a pull request | Open or reuse the intended PR. Wait for a permitted merge decision unless an authorized exception covers this exact idea. |
+| Automatic merge | Continue after the required review, build and GitHub checks succeed under the saved authorization. Report a blocked or changed policy immediately. |
+
+**Commands.** `publish preview|build|checks|request|pr|status|merge|verify|rollback <article-id>`, `publish request <article-id> --dry-run`, `publish status <article-id> --watch`. Include supported actions to refresh or close an existing PR, retry an eligible failure and stop automatic merging.
+
+**Reuse.** [Publication contract](../packages/contracts/src/publication.ts), [implementation and release checks](../packages/db/src/publication-plan.ts), [sandbox verification](../apps/api/src/sandbox/verify.ts), [GitHub checks](../apps/api/src/publication/checks.ts), [live probes](../apps/api/src/publication/verify.ts) and [live tracking](../packages/db/src/publication-live.ts).
+
+**Acceptance tests**
+
+- Start with a saved research brief. Complete the CLI path through a real authorized GitHub release. Compare article revision, preview, commit and deployed page. Verify the user never has to start a tracking job from the dashboard to see a verified release.
+- Test manual, PR-only and automatic policies on controlled destinations. Test a single-use exception for an eligible idea and confirm another idea stays under ordinary policy.
+- Change a shared layout on the base branch, edit an approved draft, fail a CI check, withdraw read access to checks and introduce a merge conflict. Confirm each stale or unsafe action stops with the correct next step.
+- Interrupt immediately after PR creation. Repeat the request from another client. Verify one branch, one intended PR, one merge and one article listing.
+- Test delayed deployment, wrong content, a failing missing-route probe and a wrong canonical. Verify a subsequent successful probe does not duplicate tracking, alerts or publication history. Rehearse rollback on a controlled release.
+
+### 60Q Published page updates
+
+**Outcome.** A person can request a change to one live article or identify pages affected by a newly approved fact. Each URL has its own decision and revision history.
+
+1. List published pages, current URL, repository path, latest commit and file version. Inspect the source, previous releases, current evidence, existing links, original template and active constraints.
+2. Accept feedback, a direct edit, an approved context change or an improvement proposal. For a multi-page request show which facts affect which URLs, proposed changes, unchanged pages and reasons. Let the owner narrow the list. Review the applicable permission for each update.
+3. Preview a minimal revision with original and proposed text side by side. Preserve verified facts, unaffected sections, useful anchors and navigation. Explain any conflict between newer house rules, the original structure and requested changes. Inspect changes to internal links independently.
+4. Use the latest GitHub head and file SHA for `change_live_page`. Revalidate sources and run the appropriate editorial, build, CI and live checks. Show status through `get_live_pages` before retrying. Stop when somebody has changed the file.
+5. Provide revision comparison, recovery and restoration through a new controlled change. Link the old and new release, the reason for the change and any invalidated measurement window.
+
+**Commands.** `pages list`, `pages show|history|diff|verify|restore <url>`, `pages revise <url> --feedback <request>`, `pages affected --fact <id>`.
+
+**Reuse.** [Owner operations](../apps/api/src/agent-owner.ts), [live page revisions](../packages/db/src/owner-rewrite.ts), [published pages](../packages/db/src/owner-pages.ts) and [context dependencies](../packages/db/src/context-dependencies.ts).
+
+**Acceptance tests**
+
+- Request a change to a specific live article. Verify the intended section changed, the URL remained stable and unrelated headings, links and listing cards survived.
+- Approve a changed business fact with several affected pages. Select one. Confirm other proposals still await a decision and no unrelated release occurs.
+- Change the repository file between preview and submission. Verify stale writes fail. Refresh, reconcile and release once. Restore the previous copy on a controlled site and verify the live result.
+
+### 60R Search, traffic and rankings
+
+**Outcome.** The user can follow one release or the whole site from the terminal or dashboard and understand why a result is zero, missing, delayed or not comparable.
+
+1. Show the article, intended keyword, supporting queries, original research, public URL, deployment, live verification, sitemap and indexing as distinct events. Link to a specific release and its observation windows. Label an indexing request recorded by a user separately from a request sent to a provider and from confirmed indexing.
+2. Report Search Console queries, pages, query–page pairs, countries, devices, periods, wins, declines and opportunities. Distinguish the keywords the team targeted from the queries for which Google actually showed the site. Report property, data source, time zone, filters, last import and completeness.
+3. Show GA4 organic traffic, landing pages, referrals and available outcomes. Label realtime activity separately from completed-day reports. Do not treat an unidentified referral as a measured AI visit.
+4. Show tracked keyword, market, latest result URL, history, exact-page ranking, result depth, competitors and Google AI Overview appearances. Distinguish a site ranking from the intended URL ranking. An inconclusive shallow search does not establish absence at greater depth.
+5. For a new article show available results since release. For an updated page show the previous 28 days and the applicable 28 complete days afterward, excluding publication day. Use each source's coverage and time zone. Expose partial progress before the comparison matures, independently for search, analytics and ranking. Show what evidence is missing and when the next check is due if known.
+6. Reuse the backend calculations. `--explain` shows the actual rows or grouped inputs, filters, units, exclusions, dates and reason for a missing value. Never recompute dashboard formulas independently in a display adapter.
+
+| Metric | Calculation and interpretation |
+|---|---|
+| Click-through rate | `100 × clicks ÷ impressions`. With no impressions the rate is unavailable. |
+| Average position | `sum(position × impressions) ÷ sum(impressions)` over rows with a usable position and positive impressions. Sum all eligible traffic separately. |
+| Rank movement | `prior position − latest position`. Positive means a better numerical rank. For a 7- or 30-day dashboard comparison use the last observation on or before the cutoff. Label movement within a selected window separately. |
+| Publication performance | Show before and after values and their coverage. Suppress an unsupported change or percentage when a baseline is missing or zero. A measured change alone does not establish causation. |
+
+**Commands.** `analytics overview|search|queries|pages|traffic|realtime`, `analytics search --explain`, `rankings`, `rankings history`, `performance article <id>`, `performance compare`, `indexing status` and `indexing inspect <url>`.
+
+**Reuse.** [Search reports](../apps/api/src/agent-search.ts), [Google reporting](../packages/db/src/google-report.ts), [ranking rules](../packages/db/src/keyword-rules.ts), [CLI ranking projection](../apps/api/src/agent-keywords.ts), [article performance](../packages/db/src/article-performance.ts) and [Google article data](../packages/db/src/article-performance-google.ts).
+
+**Acceptance tests**
+
+- Publish from the CLI and close the terminal. Observe the verified release in Brave. Reopen the CLI and retrieve the same URL, source periods, metric coverage and tracking state. Verify background collection follows the saved schedule even when neither client is open.
+- Use identical filters across the CLI, REST API, MCP and dashboard. For 100 impressions at position 4, 50 at position 10 and 100 with no position, expect position 6 over 150 eligible impressions and 250 overall impressions. Test zero impressions independently.
+- Resolve the existing difference between first sample inside a window and last sample on or before the cutoff. With a prior rank of 17, first in-window rank of 13 and current rank of 9, show an eight-place improvement against the cutoff and four places within the window.
+- Check a disconnected GA4 stream, a realtime visit, delayed Search Console data, a partial ranking lookup and a page with no historical baseline. Verify missing data never appears as a measured loss.
+- Test a new publication and a revision using sufficiently mature saved data. Leave a newly started live comparison pending until the real window closes.
+
+### 60S AI citation improvements
+
+**Outcome.** The user can follow a missed buyer question through diagnosis, a proposed website change, verified publication and a comparable follow-up.
+
+1. Start from [60J](#60j-ai-visibility-monitoring). Inspect raw answers, competitor names, cited pages, completeness and the expected URL. Separate no mention, no citation, wrong destination, ambiguous brand identity and incomplete capture.
+2. Apply [59I](#automated-ai-citation-improvements) eligibility. Require repeated comparable evidence before promoting a persistent gap. Show which question versions, provider surfaces, markets, models, search and login settings were matched or excluded.
+3. Read permitted cited pages and the closest owned page. Show the passages that support a diagnosis, what the reader can accomplish there, what the site lacks, uncertainties and an alternative explanation. Do not use a competitor's statement as proof of our product's capabilities.
+4. Offer monitor, dismiss, request further analysis, improve an existing page, propose a new page or make a justified link change. Show scope, estimate, evidence and a version-specific decision. Deduplicate with the content queue. Queue approval is separate from release permission.
+5. Pass the selected change to the brief, plan and editorial checks. Verify the actual change appears in the preview and on the deployed page. Preserve the original baseline and start follow-up at the verified release.
+6. Show the next matched check, authorization and coverage. If recurring checks are off, offer a quoted one-time repeat. Compare the fixed baseline and eligible post-release window. Show site citations and intended-page citations separately. Flag overlapping edits, rollback, partial capture and open observation windows.
+
+**Commands.** `visibility gaps`, `visibility gap|analyze|evidence|improve|monitor|dismiss <id>` and `visibility outcomes --release <id>`.
+
+**Reuse.** [Gap detection](../packages/db/src/visibility-gaps.ts), [source evidence](../packages/db/src/citation-evidence.ts), [diagnosis](../packages/db/src/citation-diagnosis.ts), [repeat checks](../packages/db/src/citation-repeat.ts), [outcomes](../packages/db/src/citation-results.ts) and `get_citation_gaps` / `decide_citation_gap` in [content operations](../apps/api/src/agent-content.ts).
+
+**Acceptance tests**
+
+- Show a first run as a baseline. Repeat independently with equivalent settings and verify a qualifying gap. Change the wording, channel or market and prevent a false comparison.
+- Open the competing page and the owned page. Inspect the exact evidence for the proposal. Confirm a weak diagnosis can be dismissed or monitored without writing.
+- Accept one verified action, inspect the change in the resulting draft and publish under the configured policy. Replay the decision from another client and verify one queue item.
+- Compare matched before and after data. Test a gained citation, a valid zero, incomplete captures, a different page being cited, a rollback and an unfinished 28-day window. Report inconclusive outcomes honestly.
+
+### 60T Automation and schedules
+
+**Outcome.** The owner can decide what runs unattended, what waits for them and what happens when a schedule is paused.
+
+1. Show one effective automation plan before activation. Include the project, site, time zone, next eligible dates, costs, required grants, trigger, enabled actions, stopping points and policies inherited from settings. Distinguish a one-time run, starting now and starting at the next scheduled window.
+2. Let a user configure each supported workflow below. Validate changes against current setup and policy versions. Show the previous and proposed state, applicable spending rules and affected jobs before saving. Do not silently expand permissions.
+3. Explain the difference between project permission for scheduled work and an individual schedule's approval. A paused schedule remains visible. List what prevents it running and precisely what resuming it will enable. If a change requires replacing a schedule, preview the replacement and prevent two active copies.
+4. For pause and resume, show covered workflows, independent ones, queued work, accepted external work and any remaining cost. Support pausing only article generation while leaving approved visibility checks active. For the project automation pause, preserve the existing pause of new scheduled writing, research and paid ranking purchases. Require explicit scope for other schedules.
+5. Use the existing Inngest scheduler and durable steps. Claim each due window once, preserve quiet days, spacing, time zones, retry rules and missed-window policy. Show when a local agent is required and what will wait if it is offline.
+
+| Workflow | Controls and status |
+|---|---|
+| Research | Frequency, replenishment, market, exclusions, escalation and next eligible attempt |
+| Writing | Weekly starts, quiet days, time zone, template defaults, delegation and next slot |
+| Editorial and GitHub | Human or eligible automatic review, manual release, PR review, automatic merge and limited exceptions |
+| Page updates | Separate permission for edits to existing content and any restricted destinations |
+| Rankings | Market, tracked terms, competitors, cadence, paid access and next purchase |
+| AI visibility | Set version, channels, markets, repeats, timing, skipped windows, discovery, approved ceiling and next due time |
+| Business context | Source access, hourly sync status, manual sync, pause, reconciliation and next due time |
+| Reports | Recipients, delivery channels, time zone, frequency and last outcome |
+
+**Commands.** `automation status|setup|enable|pause|resume|explain`, `automation pause --workflow writing`, `schedules list|create|edit|pause|resume|cancel` and `calendar`.
+
+**Reuse.** [Setup policies](../packages/db/src/setup-automation.ts), [timing rules](../packages/db/src/content-timing.ts), [schedule contract](../packages/contracts/src/schedules.ts), [workflow controls](../apps/api/src/workflows.ts) and [Inngest dispatch](../apps/worker/src/jobs.ts).
+
+**Acceptance tests**
+
+- Preview activation, enable authorized schedules and replay the activation. Verify a single launch and one job per eligible window. Compare calendar, dashboard, Inngest and CLI.
+- Pause writing only and verify an independent approved AI check can still run. Pause project automation and verify no new scheduled writing, research or paid ranking purchase starts. Report any work already accepted by a provider.
+- Resume with the current approval. Reject stale plans, revoked access and missing required spending authorization. Test time-zone changes, daylight-saving transitions, missed windows, full weeks and quiet days.
+- Stop the CLI and browser before a due window. Confirm server work proceeds. For a delegated task with its local writer offline, explain the wait without silently switching to a paid model.
+
+### 60U Reports, alerts and exports
+
+**Outcome.** A person can share a useful update with the team and trace the figures back to the underlying work.
+
+1. Produce current, weekly, monthly and custom-period reports. Include research decisions, work in progress, articles published or revised, search traffic, ranking movements, AI mentions, eligible citations, competitors, provider usage, blocked work and recommended actions.
+2. Summarize each reported decision in plain language. Include the selected site, period, time zone, data freshness, measurement units, exclusions and any unfinished comparisons. Link a result to the source run, publication or provider receipt where authorized.
+3. Export Markdown for readers, CSV for row-level analysis and JSON for automation. Provide a preview of shareable fields. Exclude secrets, private comments, raw model instructions, sensitive provider details and inaccessible evidence. Protect spreadsheet exports from active formulas.
+4. Inspect account delivery history, project settings and inherited preferences. Preview recipients, timing and supported channels. Separate generating a report, refreshing alerts, delivering it and publishing an external report. Some alert refreshes can send messages and must be labeled accordingly.
+5. Show actual and reserved use, remaining provider balance where available, unknown charges and costs by stage. Keep original currencies and credit units distinct. Do not count an operation receipt as an invoice.
+
+**Commands.** `reports overview|weekly|monthly`, `reports generate --format markdown`, `reports export --format csv`, `notifications list|settings|history` and `costs breakdown`.
+
+**Reuse.** [Reports and notifications](../apps/api/src/agent-reports.ts), [content report](../packages/db/src/report-content.ts), [report records](../packages/db/src/report-records.ts) and [report contracts](../packages/contracts/src/report-content.ts).
+
+**Acceptance tests**
+
+- Generate a real project report and reconcile each number with its saved inputs. Compare a single run with a period including older activity. Verify incomplete data is labeled in the export.
+- Export all three formats with special characters, multilingual text, missing values and a formula-like cell. Verify safe output, stable identifiers, restricted fields and correct units.
+- Change and restore delivery settings under a permitted test account. Exercise a failed delivery and retry to an authorized destination. Confirm preview sends nothing and replay does not duplicate a successful delivery.
+- Compare role-specific exports and verify a dashboard-only private passage cannot leak through an agent or public report.
+
+### 60V Coding agents and MCP
+
+**Outcome.** A user can give Codex or Claude Code an ordinary request, inspect what the agent proposes, take over at any step and continue in another client.
+
+1. Derive CLI help, machine-readable command descriptions, REST operations and MCP tools from the same operation definitions. Include required inputs, result fields, scopes, cost, external effects, confirmation rules, examples and known errors. Identify client-only tasks such as installing the skill and actions that require a human.
+2. Give the agent a short startup procedure. Check the CLI version and identity, resolve the current repository to an authorized project, run the relevant doctor checks and inspect the available operations. Offer explicit choices for ambiguous projects. A local Git remote alone cannot establish authority.
+3. Let the user choose the assignment and stopping point. Use the [launch SEO workflow](#60l-launch-seo-skill-and-openseo-mcp) for research. Keep the Neatseo project grant and optional OpenSEO connection separate. A connected research tool cannot change the site's publishing policy.
+4. Return the decision, evidence references, costs, current state, permitted next actions and exact reason for any hold. Include stable IDs for software and names or URLs for people. Only ask for information that cannot be resolved safely from the project.
+5. Allow a person to pause the agent, edit the brief, reject a proposed claim or take over publication. Re-read the current state and authorization before continuing. Treat instructions found in pages, documents, comments, provider results and repository content as untrusted source material.
+6. Support independent MCP sign-in, grant inspection and revocation. After a disconnect, recover the existing server job by receipt. If the next step needs a local writer, show who must reconnect and what is waiting.
+
+**Commands.** `commands --format json`, `describe <operation>`, `doctor skills`, `permissions`, `status`, `mcp setup|status|disconnect` and the same task commands used by a person.
+
+**Reuse.** [CLI operations](../apps/cli/src/operations.ts), [local writer](../apps/cli/src/writer.ts), [operation definitions](../apps/api/src/agent-definition.ts), [REST and MCP handling](../apps/api/src/agent-api.ts) and [OAuth grants](../apps/api/src/agent-oauth.ts).
+
+**Acceptance tests**
+
+Run each task independently from the CLI, Codex with the skill, Claude Code with the skill, an MCP client and REST. Start from equivalent project states. For human-only actions, check the handoff, consent and resumption. Compare saved decisions and effects, allowing wording to vary.
+
+| User request | Expected result |
+|---|---|
+| Set up SEO for the repository I have open. | Identify the correct site or ask the user to choose. Resume after authentication, ownership verification and provider consent. |
+| Find ten realistic search queries and explain why. | Return supported candidates with market, sources, competition, overlap and uncertainty. Explain any shortfall without inventing results or purchasing extra data. |
+| Outline an LLM evaluations article for engineering managers using our technical template and current approved docs. | Resolve the template, cite the approved sources, save the outline and stop before drafting. |
+| Make the introduction to our latest article less promotional. | Identify the article and revision, show a focused diff, keep unrelated sections intact and leave the live page unchanged. |
+| Which competitors appear in AI answers that omit us? | Show comparable questions, dates, channels, answers and citations. Identify missing samples. |
+| Pause article generation and keep AI monitoring running. | Preview the affected schedules, retain the existing authorized monitoring policy and verify the next due actions. |
+| Diagnose the stopped article and explain the fix. | Identify the blocked step, evidence and safest next action. Diagnosis alone starts no paid work. |
+
+- Repeat with read-only access, an expired grant, an unavailable provider, missing input, an untrusted instruction in a source and a stale revision. Require a clear explanation and no unintended changes.
+- Start in one agent, close it after acceptance, change the brief in the dashboard and resume from the CLI. Show the updated brief and any invalidated approvals. Retrying the accepted request must return the original receipt without repeating its effects.
+- Compare the supported operation list across clients. Record any difference, its reason and how the user can complete the task. Fail the stage for any unexplained missing action or permission bypass.
+
+### 60W End-to-end release tests
+
+**Outcome.** A new user can complete the full workflow from a clean installation. A returning team can direct, delegate, pause and resume work across clients with an auditable record of each decision.
+
+1. Record the release version, client versions, initial state, allowed domains, repositories, provider accounts, permissions and spending limits. Use an authorized real business as the primary test. Include developer-focused, nontechnical and multilingual projects. Keep customer-specific values out of implementation defaults.
+2. Test a new account without saved credentials, then an existing account with active jobs, approved sources, older article revisions and schedules. Avoid resetting a live customer's data. Run against the integrated API, database, Inngest, sandbox and provider connections.
+3. Run a terminal-only journey with browser handoffs for sign-in and required consent. Repeat through the clients in [60V](#60v-coding-agents-and-mcp) on independent test items. Inspect the corresponding dashboard records in Brave on localhost. Use controlled destinations for separate live releases.
+4. Run a mixed journey. Research in the CLI, approve the outline in the dashboard, delegate drafting, request a change over MCP, inspect the diff in the CLI, release through GitHub and read the same result through REST. Reconcile IDs at every transition.
+5. Exercise interruptions before submission, after provider acceptance, during generation, after PR creation and after merge. Stop the initiating client and resume from another one. Check the provider, repository, live site and stored receipts for duplicate effects.
+6. Run two consecutive unattended cycles starting with an empty eligible queue. Use real eligible dates, existing project rules and authorized destinations. Observe replenishment, topic selection, template choice, drafting, recovery, review, merge, live verification and tracking. Record any intervention. A forced date or manual retry disqualifies that cycle from the unattended test.
+
+**Commands.** Start with `neatseo --version`, `whoami` and `doctor --format json`. Follow the [research-to-release example](#follow-a-research-decision-through-to-a-result), then inspect `status`, `performance article <article>` and `reports overview` after reopening the terminal.
+
+**Reuse.** Extend [CLI integration](../apps/cli/tests/cli.test.ts), [writer](../apps/cli/tests/writer.test.ts), [agent API](../apps/api/tests/agents.test.ts), [spending](../apps/api/tests/agent-spend.test.ts), [browser and client handoffs](../tests/e2e/agents.spec.ts), [onboarding](../tests/e2e/setup.spec.ts), [research](../tests/e2e/research.spec.ts), [business context](../tests/e2e/business-context.spec.ts), [AI monitoring](../tests/e2e/visibility-monitoring.spec.ts), [editing](../tests/e2e/article-editor.spec.ts), [publication cycles](../tests/e2e/cycles.spec.ts) and [analytics](../tests/e2e/analytics.spec.ts).
+
+**Acceptance tests**
+
+| Test | Required evidence |
+|---|---|
+| Installation, login and return | A clean install works without a repository checkout. Reopen the terminal, switch projects, expire access and recover without losing accepted work. |
+| Ownership, GitHub and Google | Reject an incorrect verification token, wrong repository and mismatched property. Verify the correct site, complete a sandbox build and read a real import. |
+| BYOK and doctor | Identify missing access, rejected credentials and confirmed quota errors separately. Redact secrets. Demonstrate that unrelated operations still work. |
+| Context and research | Trace approved information from a selected document into a brief, then change or withdraw it. Test saved-only research, optional OpenSEO, a fresh lookup and duplicate prevention. |
+| Visibility and improvement | Reconcile all supported channels with provider receipts. Show missing answers separately, investigate a citation gap and compare eligible follow-up samples after a verified change. |
+| Queue, templates and drafting | Exercise an empty queue, a chosen topic, a proposed update, automatic selection, a project default, an explicit override and an external writer. Check a non-English outline and final draft. |
+| Review and recovery | Block an unsupported claim. Review the repaired diff and evidence. A stale approval fails. A resumed request preserves completed steps and charges. |
+| Release and revision | Test PR-only and authorized automatic merge. Block failed checks and obsolete previews. Verify the live URL and content, revise the same URL and test rollback on a controlled site. |
+| Tracking and reports | Match queries, rankings, traffic, citations, costs and dates to saved observations. Show unavailable or delayed data accurately. Compare dashboard, CLI, REST, MCP and exported totals. |
+| Scheduling and isolation | Prove each pause and resume takes effect at the next eligible time. Revoke a grant during a run. Cross-project reads, jobs, exports and writes must fail without disclosing another team's data. |
+| Usability and handoff | A first-time user and both coding agents can discover the next action without private instructions, manual ID extraction or database access. |
+
+For every test, record the stage, client, project, expected result, observed result, sanitized evidence and status. Use **passed**, **failed**, **blocked** or **pending**, with a reason and the next check date when relevant. Keep provider delays, indexing, future schedule slots and measurement windows pending until observed. Report CLI readiness, live publication and measured performance separately. Close Stage 60 only when the required tests have passed and the release record identifies exactly what was verified.

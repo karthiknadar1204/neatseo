@@ -95,6 +95,7 @@ export function Address({
   projectName,
   projects,
   handoff,
+  onSaved,
 }: {
   initial: CheckedWebsite | null;
   checkExpired: boolean;
@@ -104,6 +105,7 @@ export function Address({
   projectName?: string;
   projects: SetupSummary[];
   handoff?: string;
+  onSaved?: (project: SetupSummary) => void;
 }) {
   const router = useRouter();
   const signedIn = !!workspaceId;
@@ -111,6 +113,10 @@ export function Address({
   const { pending: opening, run, error, clearError } = useMutation();
   const [expired, setExpired] = useState(checkExpired);
   const form = useWebsiteCheck(initial, (value) => {
+    if (onSaved) {
+      clearError();
+      return;
+    }
     const url = new URL(window.location.href);
     url.searchParams.delete("resume");
     url.searchParams.set("check", value.fingerprint);
@@ -146,6 +152,7 @@ export function Address({
         },
       );
       const project: SetupSummary = await response.json();
+      if (onSaved) return onSaved(project);
       if (handoff) {
         await openGithub(project, send, false, handoff);
         return;

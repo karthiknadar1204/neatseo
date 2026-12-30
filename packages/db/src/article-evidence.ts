@@ -354,6 +354,9 @@ async function searchEvidence(
     ) ?? []),
     ...(trend?.seed ? [trend.seed] : []),
     ...(input.submission?.sources ?? []),
+    ...(input.selection?.brief?.evidence.flatMap((row) =>
+      row.url ? [{ url: row.url }] : [],
+    ) ?? []),
     ...(trend?.evidence ?? []),
   ];
   const urls = preferred.length

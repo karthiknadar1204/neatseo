@@ -123,3 +123,16 @@ export function isPictureSvg(svg: string) {
   const payload = svg.slice(svg.indexOf(";base64,") + 8, -pictureEnd.length);
   return pictureSvg(payload) === svg;
 }
+
+export const outlineChange = z.union([
+  z.strictObject({
+    action: z.literal("edit-outline"),
+    sections: articleOutline.shape.sections,
+  }),
+  z.strictObject({ action: z.literal("approve-outline") }),
+  z.strictObject({
+    action: z.literal("generate"),
+    mode: z.optional(z.enum(["immediate", "batch", "agent"])),
+  }),
+]);
+export type OutlineChange = z.infer<typeof outlineChange>;

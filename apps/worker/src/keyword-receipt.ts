@@ -2,6 +2,7 @@ import {
   count,
   dataForSeoTaskId,
   object,
+  partialSerpCode,
   records,
   type KeywordResponse,
   type ObjectFields,
@@ -84,10 +85,19 @@ function readResult(
     plan.operation === "live" ||
     plan.operation === "snapshot"
   ) {
-    return {
+    const search: Partial<KeywordResponse> = {
       results: organicResults(items),
       ...(plan.advanced ? searchFeatures(items) : {}),
     };
+    if (task.status_code === partialSerpCode) {
+      if (!search.results?.length) delete search.results;
+      if (!search.aiOverview) delete search.aiOverview;
+      if (!search.aiReferences?.length) delete search.aiReferences;
+      if (!search.forumBlocks) delete search.forumBlocks;
+      if (!search.peopleAlsoAsk?.length) delete search.peopleAlsoAsk;
+      if (!search.relatedSearches?.length) delete search.relatedSearches;
+    }
+    return search;
   }
   return {
     metrics: keywordMetrics(items, plan.operation, plan.language),
@@ -139,18 +149,32 @@ export function keywordReceipt(
     if (plan.id || !same || !tagMatches) return ambiguous;
     return { ...ambiguous, id, costMicros: billed ?? total ?? 0 };
   }
+  const partial =
+    code === partialSerpCode &&
+    (plan.operation === "snapshot" ||
+      plan.operation === "live" ||
+      (plan.operation === "rank" && !!plan.id));
   const costMicros =
-    plan.id && (code !== 20000 || !billed) ? plan.postedMicros : billed;
+    plan.id && ((code !== 20000 && !partial) || !billed)
+      ? plan.postedMicros
+      : billed;
   const receipt = { id, code, costMicros };
   if (plan.operation === "rank" && [20100, 40601, 40602].includes(code))
     return { ...receipt, status: "pending" };
-  if (code >= 40000)
+  if (!partial && code >= 40000)
     return { ...receipt, status: "failed", failure: reason(code) };
-  if (code !== 20000 || (plan.operation === "rank" && !plan.id))
+  if (!partial && (code !== 20000 || (plan.operation === "rank" && !plan.id)))
     return { ...receipt, status: "uncertain", failure: "invalid" };
   try {
-    return { ...receipt, status: "complete", ...readResult(plan, row) };
+    const result = readResult(plan, row);
+    return partial
+      ? { ...receipt, ...result, status: "failed", failure: "partial" }
+      : { ...receipt, ...result, status: "complete" };
   } catch {
-    return { ...receipt, status: "failed", failure: "invalid" };
+    return {
+      ...receipt,
+      status: "failed",
+      failure: partial ? "partial" : "invalid",
+    };
   }
 }

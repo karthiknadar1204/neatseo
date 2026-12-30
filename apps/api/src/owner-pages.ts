@@ -71,6 +71,17 @@ export const changePage = z.discriminatedUnion("action", [
     feedback: z.string().trim().min(1).max(2000),
   }),
   z.strictObject({
+    action: z.literal("approve-rewrite"),
+    ...expected,
+    revision: z.uuid(),
+  }),
+  z.strictObject({
+    action: z.literal("discard-rewrite"),
+    ...approved,
+    url: address,
+    revision: z.uuid(),
+  }),
+  z.strictObject({
     action: z.literal("edit"),
     ...expected,
     title: z.string().trim().min(3).max(200),
@@ -98,7 +109,9 @@ function summary(source: Source, page: Page, title: string): ManagedPage {
     title,
     path,
     verification: page.rewrite ? undefined : page.verification,
-    ...(page.rewrite && { rewriting: true as const }),
+    ...(page.rewrite?.proposal
+      ? { proposalId: page.rewrite.id }
+      : page.rewrite && { rewriting: true as const }),
     status: removed
       ? "removed"
       : page.rewrite
@@ -285,8 +298,50 @@ async function loadFile(
     head,
     sha: blob.sha,
   };
+  const rewrite = page?.rewrite;
+  if (rewrite?.proposal) {
+    if (
+      rewrite.head !== head ||
+      rewrite.sha !== blob.sha ||
+      rewrite.policy !== source.policy?.id ||
+      (change && change.baseSha !== git.head.sha)
+    ) changed();
+    row.proposal = { ...rewrite.proposal, id: rewrite.id };
+  }
   if (!page) row.status = "available";
   return { row, file, tree };
+}
+
+export async function ownerPageRevisions(
+  service: Service,
+  url: string,
+  id: string | undefined,
+  env: Env,
+) {
+  const source = await readWithRetry(() => service.trackedPages());
+  const page = source?.pages.find((p) => p.url === url);
+  if (!source || !page?.revisions) return [];
+  const rows = page.revisions.map((r) => ({
+    ...r,
+    path: page.path,
+    verifiedAt: r.origin === "edit" ? r.at : null,
+  }));
+  if (!id) return rows;
+  const saved = rows.find((r) => r.id === id);
+  if (!saved) return [];
+  const git = await connect(service, source, page, env);
+  const tree = await git.snapshot(saved.head);
+  const slug = pageSlug(source.site, source.native, url);
+  if (!slug || pagePath(source.native, slug, [...tree.keys()]) !== page.path)
+    return changed();
+  const doc = readDocument(
+    source.native,
+    page.path,
+    url,
+    slug,
+    await readBlob(git, tree, page.path),
+  ).current;
+  return [{ ...saved, ...doc }];
 }
 
 async function readBlob(git: Github, tree: Tree, path: string) {
@@ -492,6 +547,8 @@ async function confirmDeployment(
           ...("status" in result ? { removed: true } : { title: result.title }),
         }
       : { ...page, verification },
+    verifiedHead:
+      result.ok && change.action === "edit" ? pr.head.sha : undefined,
     ownerHash:
       result.ok && "ownerHash" in result ? result.ownerHash : undefined,
   });
@@ -840,7 +897,6 @@ async function prepareChange(
   );
   const pending: Pending = {
     id: page.change?.id ?? page.rewrite?.id ?? randomUUID(),
-    ...(page.rewrite && { request: row.head }),
     action: edit ? "edit" : "remove",
     paths: [
       ...new Set([
@@ -925,7 +981,10 @@ async function revisePage(
   );
   validateRewrittenBody(original.body, edit);
   if ((await git.tip(source.repo.branch)) !== base) changed();
-  await prepareChange(service, source, page, git, loaded, edit);
+  await service.ownerPages(source.repo, {
+    before: page,
+    page: { ...page, rewrite: { ...rewrite, proposal: edit } },
+  });
 }
 
 export async function watchOwnerChange(
@@ -943,14 +1002,14 @@ export async function watchOwnerChange(
       ? (p.change?.id ?? p.rewrite.id) === id && p.rewrite.head === head
       : p.change?.id === id && (p.change.request ?? p.change.headSha) === head,
   );
-  if (!page) return false;
+  if (!page || page.rewrite?.proposal) return false;
   if (page.rewrite) {
     let reason: string | null =
       "The revision timed out. Check the page before starting another.";
     if (!last && Date.now() - Date.parse(page.rewrite.started) < 3600000) {
       try {
         await revisePage(service, source, page, env, vault);
-        return "advance" as const;
+        return false;
       } catch (error) {
         if (
           error instanceof WorkspaceError &&
@@ -1016,7 +1075,15 @@ export async function ownerCommand(
     const page = source.pages.find((p) => p.url === url) ?? null;
     if (!page && !(await inventory(service, source)).some((p) => p.url === url))
       return changed();
+    if (command.action === "discard-rewrite") {
+      if (!page?.rewrite?.proposal || command.revision !== page.rewrite.id) changed();
+      const next = { ...page };
+      delete next.rewrite;
+      await service.ownerPages(source.repo, { before: page, page: next });
+      return ownerInventory(service);
+    }
     if (command.action === "sync") {
+      if (page?.rewrite?.proposal) return ownerInventory(service);
       if (page?.rewrite) {
         if (!control?.owner)
           throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
@@ -1048,7 +1115,9 @@ export async function ownerCommand(
         });
       return ownerInventory(service);
     }
-    if (page?.rewrite || (command.action === "remove" && page?.change))
+    if (command.action === "approve-rewrite") {
+      if (!row.proposal || row.proposal.id !== command.revision) changed();
+    } else if (page?.rewrite || (command.action === "remove" && page?.change))
       return changed();
     if (!control?.owner) throw new WorkspaceError(409, "WORKFLOW_UNAVAILABLE");
     if (
@@ -1091,7 +1160,7 @@ export async function ownerCommand(
       page,
       git,
       { row, file, tree },
-      command.action === "edit" ? command : null,
+      command.action === "edit" ? command : row.proposal ?? null,
     );
     const pending = next.change;
     try {

@@ -14,6 +14,9 @@ export type AgentContext = {
   reporting: Reporting;
   workflows: WorkflowControl | undefined;
   githubConfigured: boolean;
+  github?: import("./setup-github").SetupGithub;
+  grantId?: string;
+  grantedScopes?: string[];
   channels: { email: boolean; slack: boolean };
 };
 

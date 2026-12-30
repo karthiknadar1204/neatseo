@@ -85,6 +85,7 @@ export function applyEditorialDecision(
     return;
   }
   if (
+    row.context.draftOnly ||
     row.context.verification?.manual ||
     row.context.verification?.rewrite ||
     history.decisions.length ||
@@ -480,10 +481,12 @@ export async function runArticleJob(
       );
       return await access("spend.write", (tx) =>
         checkpoint(tx, {
-          status: "queued",
-          nextAt: new Date(),
+          status: run.context.outlineReview ? "paused" : "queued",
+          nextAt: run.context.outlineReview ? null : new Date(),
           stage: "write",
-          step: "Writing the article",
+          step: run.context.outlineReview
+            ? "Waiting for outline approval"
+            : "Writing the article",
           plan: outline,
           signature,
         }),

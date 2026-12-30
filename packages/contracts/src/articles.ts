@@ -1,5 +1,6 @@
 import {
   pageFormats,
+  writingDirection,
   type PageFormat,
   type PinnedTemplate,
 } from "./page-templates";
@@ -78,6 +79,7 @@ export const githubArticleCommand = z.union([
   publicationCommand,
   z.strictObject({
     action: z.literal("implement"),
+    previewOnly: z.optional(z.boolean()),
     id: resourceId,
     updatedAt: z.iso.datetime(),
   }),
@@ -88,11 +90,22 @@ export const writingCommand = z.union([
     action: z.literal("start"),
     format: z.optional(z.enum(pageFormats)),
     ideaId: resourceId,
+    direction: z.optional(writingDirection),
     target: z.nullable(item(2048)),
   }),
   z.strictObject({ action: z.enum(["resume", "cancel"]), id: resourceId }),
 ]);
 export const articleCommand = z.union([
+  z.strictObject({
+    action: z.literal("approve-outline"),
+    id: resourceId,
+    updatedAt: z.iso.datetime(),
+  }),
+  z.strictObject({
+    action: z.literal("generate-draft"),
+    id: resourceId,
+    updatedAt: z.iso.datetime(),
+  }),
   z.strictObject({
     action: z.literal("settings"),
     settings: writerSettings,
@@ -191,6 +204,23 @@ export type ArticleDetail = ArticleSummary & {
   format?: PageFormat;
   template?: PinnedTemplate | null;
   currentTemplateVersion?: number;
+  pinnedBrief?:
+    | (import("./research-brief").DirectedBrief & {
+        id: string;
+        version: string;
+      })
+    | null;
+  evidencePolicy?: {
+    minimum: { sources: number; facts: number };
+    strict: boolean;
+    sufficient: boolean | null;
+  };
+  outlineReview?: {
+    approvedAt: string | null;
+    history: ArticlePlan[];
+    releasedAt?: string;
+  } | null;
+  draftOnly?: boolean;
   canRecover?: boolean;
   writing?: {
     skills?: { path: string; text: string }[];

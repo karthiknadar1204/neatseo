@@ -4,7 +4,8 @@ import { contentIdeas } from "../src/content-schema";
 import { recordResearchIdeas } from "../src/content-store";
 import * as provider from "../../../apps/worker/src/keyword-provider";
 import { researchMeasurements } from "../src/research-engine-measurements";
-import { ResearchPaused } from "../src/research-pause";
+import { ResearchPaused, ResearchWaiting } from "../src/research-pause";
+import { executionPlan } from "../src/automation";
 import {
   mergedDifficulty,
   requestId,
@@ -18,6 +19,7 @@ import { and, eq, sql } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   candidateTask,
+  defaultAutomationModel,
   jevModel,
   websiteProfile,
   type KeywordInput,
@@ -25,6 +27,8 @@ import {
 } from "@repo/contracts";
 import {
   authSchema,
+  discoveryService,
+  runDiscoveryJob,
   inventoryService,
   openDatabase,
   siteService,
@@ -182,6 +186,121 @@ async function createResearchProject() {
     throw error;
   }
 }
+
+test("Research and trend scans wait for a busy model without accepting mismatched requests", async () => {
+  const { api, admin, owner, scope, vault, close } =
+    await createResearchProject();
+  try {
+    const { workspaceId, projectId } = scope;
+    await projectCredential(
+      api,
+      owner,
+      workspaceId,
+      projectId,
+      defaultAutomationModel.supplier,
+      vault,
+    );
+    const { input, plan } = await tenant(api, owner).scoped(
+      workspaceId,
+      projectId,
+      "read",
+      async (tx) => ({
+        input: required(
+          (await researchInput(tx, scope, owner.id, vault, new Date())).input,
+        ),
+        plan: required(await executionPlan(tx, scope, "researcher")),
+      }),
+    );
+    const id = randomUUID();
+    const running = {
+      ...scope,
+      requesterId: owner.id,
+      role: "researcher" as const,
+      task: {
+        kind: "generate" as const,
+        instructions: "Suggest related searches.",
+        state: {},
+        format: "json" as const,
+        maxOutputTokens: 100,
+        search: false,
+      },
+      plan,
+      attempts: [],
+    };
+    await admin.db.insert(modelExecutions).values({
+      ...running,
+      requestKey: randomUUID(),
+      status: "running",
+    });
+    const scan = discoveryService(api, owner, scope, vault);
+    const started = required((await scan.change({ action: "scan" })).active);
+    await runDiscoveryJob(api, vault, projectId, provider);
+    expect((await scan.dashboard()).active).toMatchObject({
+      id: started.id,
+      status: "queued",
+      step: "Waiting for the research model",
+      receipts: [],
+    });
+    await admin.db.insert(researchRuns).values({
+      ...scope,
+      id,
+      requesterId: owner.id,
+      input,
+      status: "running",
+      nextAt: new Date(Date.now() + 60000),
+      request: {
+        id,
+        policy: "default",
+        ignoreDead: false,
+        shadow: false,
+        scheduled: false,
+      },
+    });
+    async function saved() {
+      const [run] = await admin.db
+        .select()
+        .from(researchRuns)
+        .where(eq(researchRuns.id, id));
+      return required(run);
+    }
+    async function widen() {
+      const io = researchProvider(
+        api,
+        owner,
+        scope,
+        vault,
+        provider,
+        await saved(),
+      );
+      return io.model("researcher", running.task, "widen");
+    }
+    for (let retries = 1; retries <= 7; retries++) {
+      await expect(widen()).rejects.toBeInstanceOf(ResearchWaiting);
+      expect((await saved()).checkpoints.widen).toEqual({
+        ids: [],
+        reused: [],
+        receipts: [],
+        retries,
+      });
+    }
+    await expect(widen()).rejects.toThrow("The research model stayed busy");
+    expect(
+      await admin.db
+        .select()
+        .from(modelExecutions)
+        .where(eq(modelExecutions.projectId, projectId)),
+    ).toHaveLength(1);
+    await admin.db.insert(modelExecutions).values({
+      ...running,
+      requestKey: requestId(id, "widen"),
+      status: "completed",
+      task: { ...running.task, instructions: "A different request." },
+    });
+    await expect(widen()).rejects.toThrow("REQUEST_CONFLICT");
+  } finally {
+    await close();
+  }
+});
 
 test("Research pauses on workspace lock timeouts and replays the same seed without purchasing it again", async () => {
   const { api, admin, owner, scope, vault, credential, config, close } =

@@ -23,7 +23,7 @@ import {
   ResearchInterrupted,
   ResearchWaiting,
 } from "./research-pause";
-import { modelExecution } from "./model-execution";
+import { ModelBusy, modelExecution } from "./model-execution";
 import { keywordService } from "./keyword-service";
 import { keywordTasks as tasks, type KeywordTask } from "./keyword-schema";
 import { runKeywordJobs } from "./keyword-jobs";
@@ -176,10 +176,27 @@ export function researchProvider(
       throw new ResearchPaused("Configuration changed");
   }
   async function recorded<T>(key: string, perform: () => Promise<T>) {
+    const attempts = checkpoints[key]?.retries ?? 0;
     try {
       return await perform();
     } catch (error) {
       if (error instanceof ResearchInterrupted) throw error;
+      if (error instanceof ModelBusy) {
+        const retry = error.retryAt(attempts);
+        if (!retry)
+          throw new ResearchInterrupted(
+            "The research model stayed busy. Retry when other model requests finish.",
+          );
+        await access("spend.write", (tx) =>
+          checkpoint(tx, key, {
+            ids: [],
+            reused: [],
+            receipts: [],
+            retries: attempts + 1,
+          }),
+        );
+        throw new ResearchWaiting(retry, "Waiting for the research model");
+      }
       const databaseError = databaseFailure(error);
       if (databaseError) {
         console.warn(
@@ -209,7 +226,10 @@ export function researchProvider(
             reason: error instanceof Error ? error.name : "unknown",
           }),
         );
-        throw new ResearchWaiting(new Date(Date.now() + 15000));
+        throw new ResearchWaiting(
+          new Date(Date.now() + 15000),
+          "Waiting for a saved provider receipt",
+        );
       }
       const code =
         error instanceof WorkspaceError ? error.code : incompleteCheckpoint;
@@ -372,7 +392,11 @@ export function researchProvider(
     if (rows.length !== saved.ids.length)
       throw new ResearchInterrupted("Recorded keyword receipt unavailable");
     const waiting = rows.find((row) => row.nextAt)?.nextAt;
-    if (waiting) throw new ResearchWaiting(waiting);
+    if (waiting)
+      throw new ResearchWaiting(
+        waiting,
+        "Waiting for a saved provider receipt",
+      );
     const settled = ordered(rows, saved.ids);
     const index = settled.findIndex((r) => r.id === paid);
     if (

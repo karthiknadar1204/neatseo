@@ -34,6 +34,10 @@ export type ArticleInput = {
   keyword: string;
   intent: string;
   selection?: {
+    brief?: import("@repo/contracts").DirectedBrief & {
+      id: string;
+      version: string;
+    };
     trend?: import("./content-schema").Verification["trend"];
     suggestedTitle: string;
     rationale: string | null;

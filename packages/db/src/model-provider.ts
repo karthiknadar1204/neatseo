@@ -307,7 +307,12 @@ export function readModelAttempt(
       !data.usage &&
       !data.usageMetadata &&
       (data.error || data.detail);
-    return declined ? { ...initial, failure: "rejected" } : initial;
+    if (!declined) return initial;
+    const code = object(data.error) ? data.error.code : undefined;
+    const rejected = { ...initial, failure: "rejected" as const };
+    if (code === "expired_secret_key" || code === "insufficient_quota" || code === "credit_balance_exhausted" || code === "invalid_api_key")
+      return { ...rejected, issue: code };
+    return rejected;
   }
   let receipt = initial;
   try {

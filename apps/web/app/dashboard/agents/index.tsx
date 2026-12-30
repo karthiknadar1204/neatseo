@@ -73,7 +73,8 @@ export async function Agents({
             return (
               <div
                 key={grant.id}
-                className="flex flex-wrap items-center justify-between gap-3 p-4"
+                id={"grant-" + grant.id}
+                className="flex scroll-mt-24 flex-wrap items-center justify-between gap-3 p-4 target:bg-accent"
               >
                 <div className="grid min-w-0 flex-1 basis-60 gap-2 wrap-anywhere">
                   <div className="flex flex-wrap items-center gap-2">

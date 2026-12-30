@@ -1,6 +1,7 @@
 import {
   bestRank,
   domainDifficulty,
+  partialSearch,
   type KeywordReceipt,
   type KeywordDashboard,
   type DomainStrength,
@@ -332,7 +333,9 @@ function SearchResults({
       <p className="text-muted-foreground">
         {best
           ? domain + " ranked #" + best.position
-          : domain + " did not appear in these results."}
+          : partialSearch(response)
+            ? "The site's rank is unknown."
+            : domain + " did not appear in these results."}
         {forumBlocks != null && " · Forum blocks " + amount(forumBlocks)}
       </p>
       <Overview seen={aiOverview ?? null} references={aiReferences ?? []} />
@@ -390,6 +393,8 @@ const receiptMessages: Record<string, string> = {
   paused: "Content automation was paused before this check started.",
   interrupted: "The worker stopped before recording a receipt.",
   expired: "The task expired without a confirmed result.",
+  partial:
+    "DataForSEO returned only part of the search. This check is excluded from rank tracking.",
   invalid:
     "DataForSEO could not process this request. Review the terms and market.",
   transient: "DataForSEO reported a temporary error.",
@@ -407,7 +412,9 @@ export function Receipt({
   select,
 }: Actions & { receipt: KeywordReceipt; select: (keyword: string) => void }) {
   const { input, response, source, id, status, reason } = receipt;
-  const issue = reason ?? response?.failure;
+  const issue = partialSearch(response)
+    ? "partial"
+    : (reason ?? response?.failure);
   const { run, pending, error, clearError } = useMutation();
   const [providerId, setProviderId] = useState("");
   const [confirm, setConfirm] = useState(false);
@@ -449,7 +456,9 @@ export function Receipt({
           input.operation === "live" ||
           input.operation === "snapshot") && (
           <div>
-            <dt className="text-muted-foreground">Search depth</dt>
+            <dt className="text-muted-foreground">
+              {partialSearch(response) ? "Requested depth" : "Search depth"}
+            </dt>
             <dd>
               {response?.effectiveDepth &&
               response.effectiveDepth !== input.depth

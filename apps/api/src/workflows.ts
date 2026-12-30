@@ -5,7 +5,7 @@ import {
   jobsRequested,
 } from "@repo/config";
 import { discoveryWorkflows } from "./discovery-workflows";
-import { visibilityWorkflows } from "./visibility-workflows";
+import { citationEvent, visibilityWorkflows } from "./visibility-workflows";
 import { contextWorkflows } from "./context-workflows";
 import { contentWorkflows } from "./content-workflows";
 import { researchWorkflows } from "./research-workflows";
@@ -39,6 +39,7 @@ import type { ApiDatabases } from "./databases";
 type Environment = Record<string, string | undefined>;
 type Health = WorkflowHistory["service"];
 export type WorkflowControl = {
+  citation?: (projectId: string) => Promise<void>;
   context?: (sourceId: string) => Promise<void>;
   keywords?: (projectId: string, receiptId?: string) => Promise<void>;
   publication?: (projectId: string) => Promise<void>;
@@ -210,6 +211,9 @@ export function createWorkflows(
     health: vault ? health : async (): Promise<Health> => "misconfigured",
     inventory: { ...inventory.control, health },
     context: context.dispatch,
+    citation: async (projectId: string) => {
+      await client.send({ name: citationEvent, data: { projectId } });
+    },
     owner: owner.dispatch,
     setup: setup.dispatch,
     keywords: keywords.dispatch,

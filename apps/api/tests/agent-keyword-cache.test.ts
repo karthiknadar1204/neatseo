@@ -5,6 +5,7 @@ import {
   authSchema,
   keywordService,
   modelExecution,
+  researchNoteService,
   openDatabase,
   siteService,
   workspaceService,
@@ -12,7 +13,7 @@ import {
 import * as provider from "worker/keywords";
 import { fingerprint } from "../../../packages/db/src/keyword-rules";
 import { sealSecret } from "../../../packages/db/src/vault";
-import { expand } from "../src/agent-keywords";
+import { expand, lookup } from "../src/agent-keywords";
 import { projectCredential } from "./byok-fixture";
 import { localDatabase } from "./workflow-recovery/local";
 
@@ -183,6 +184,80 @@ test("keyword agent previews reuse signed evidence and reject changed requests a
       stale,
     );
     expect(await expand(context, { seeds })).toEqual(preview);
+    const receiptIds = quotes.slice(0, 2).flatMap((q) => q.receiptIds);
+    await sql`update keyword_tasks set response=jsonb_set(response,'{metrics,0,volume}','0') where project_id=${projectId} and id=${receiptIds[0]!}`;
+    const saved = await lookup(context, {
+      receiptIds,
+      country: "IN",
+      language: "en",
+      limit: 10,
+    });
+    expect(saved.receipts[0]).toMatchObject({
+      id: receiptIds[0],
+      metricCount: 1,
+      metrics: [{ volume: 0, difficulty: 0 }],
+    });
+    expect(saved.receipts[1]).toMatchObject({
+      id: receiptIds[1],
+      metricCount: 1,
+      metrics: [{ volume: 200, difficulty: 0 }],
+    });
+    expect(
+      await lookup(context, { receiptIds: receiptIds.slice(0, 1) }),
+    ).toMatchObject({ ideas: [{ volume: 0, kd: 0 }] });
+    const plan = {
+      kind: "neatseo.plan.v1",
+      projectId,
+      site: "https://" + domain + "/",
+      country: "IN",
+      language: "en",
+      topic: seeds[0],
+      seeds: seeds.slice(0, 2),
+      device: "all",
+      sources: ["dataforseo"],
+      limit: 100,
+      depth: 10,
+      queryLimit: 2,
+      pageLimit: 10,
+      costMicros: 30000,
+      savedOnly: false,
+      stopAfter: "brief",
+      authority: "choose",
+    };
+    const notes = researchNoteService(database, actor, workspaceId, projectId);
+    const { id: planId } = await notes.save(undefined, plan);
+    const bound = await service.quote(quotes[0]!.request, planId);
+    expect(bound).toMatchObject({ planId, cached: true, costMicros: 0 });
+    await service.runMany([bound]);
+    expect(await service.planUsage(planId)).toMatchObject({
+      remainingMicros: 30000,
+      receipts: [],
+    });
+    await expect(
+      service.runMany([{ ...bound, planId: undefined }]),
+    ).rejects.toMatchObject(stale);
+    await expect(
+      service.quote(quotes[2]!.request, planId),
+    ).rejects.toMatchObject({ code: "RESEARCH_PLAN_CHANGED" });
+    await sql`update keyword_tasks set input=input || jsonb_build_object('planId',${planId}::text,'maxCostMicros',15000)
+      where project_id=${projectId} and id in (${receiptIds[0]!},${receiptIds[1]!})`;
+    expect(await service.planUsage(planId)).toMatchObject({
+      usedMicros: 26400,
+      remainingMicros: 3600,
+    });
+    await sql`update keyword_tasks set status='uncertain', settled_at=null,response=null where project_id=${projectId} and id=${receiptIds[0]!}`;
+    expect(await service.planUsage(planId)).toMatchObject({
+      usedMicros: 28200,
+      remainingMicros: 1800,
+    });
+    expect(await service.quote(quotes[0]!.request, planId)).toMatchObject({
+      cached: true,
+      costMicros: 0,
+      receiptIds: [receiptIds[0]],
+    });
+    expect(
+      await expand(context, { seeds: seeds.slice(0, 1), planId }),
+    ).toMatchObject({ status: "uncertain", costMicros: 0 });
     const [total] =
       await sql`select count(*)::int as n from keyword_tasks where project_id=${projectId}`;
     expect(total.n).toBe(5);

@@ -20,7 +20,7 @@ import type {
   ResearchSchedule,
   TraceQuery,
 } from "@repo/contracts";
-import { and, eq, ne, or, gte, isNotNull, desc, sql, lte } from "drizzle-orm";
+import { and, count, eq, ne, or, gte, isNotNull, desc, sql, lte } from "drizzle-orm";
 import type { Database } from "./index";
 import { keywordMarkets as markets } from "./keyword-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -49,6 +49,7 @@ type ReportRow = Pick<
   | "checkpoints"
 > & {
   market: ResearchRun["input"]["market"];
+  site: string;
   visibility: ResearchReport["visibility"] | null;
   days: number;
   discovery: ResearchReport["discovery"] | null;
@@ -73,6 +74,7 @@ function researchReport(
   } = row;
   return {
     ...request,
+    site: row.site,
     ...(row.visibility && { visibility: row.visibility }),
     status,
     step,
@@ -128,6 +130,7 @@ function reports(tx: Tx, scope: ProviderScope, runId: string | undefined) {
       checkpoints: runs.checkpoints,
       visibility: sql<ReportRow["visibility"]>`${runs.input}->'visibility'`,
       market: sql<ReportRow["market"]>`${runs.input}->'market'`,
+      site: sql<string>`${runs.input}#>>'{profile,url}'`,
       days: sql<number>`jsonb_array_length(${runs.input}->'history'->'search')`,
       discovery: sql<
         ReportRow["discovery"]
@@ -357,6 +360,34 @@ export function researchService(
       };
     });
   }
+  function historyPage(offset: number, limit: number) {
+    return access("reports.read", async (tx) => {
+      const where = matches(scope, runs);
+      const [{ total } = { total: 0 }] = await tx.select({ total: count() }).from(runs).where(where);
+      const rows = await tx.select({
+        id: runs.id,
+        createdAt: runs.createdAt,
+        request: runs.request,
+        status: runs.status,
+        step: runs.step,
+        reason: runs.reason,
+        measured: sql<number>`coalesce((${runs.result}->>'measured')::int,0)`,
+        passed: sql<number>`coalesce((${runs.result}->>'passed')::int,0)`,
+        count: sql<number>`coalesce(jsonb_array_length(${runs.result}->'candidates'),0)`,
+      }).from(runs).where(where).orderBy(desc(runs.createdAt), desc(runs.id)).limit(limit).offset(offset);
+      return {
+        rows: rows.map(({request,createdAt,...item})=>({
+          ...item,
+          createdAt:createdAt.toISOString(),
+          policy:request.policy,
+          shadow:request.shadow,
+          scheduled:request.scheduled,
+        })),
+        total,
+        offset,
+      };
+    });
+  }
   function run(
     request: ResearchRequest,
     scheduled: boolean,
@@ -574,6 +605,7 @@ export function researchService(
   }
   return {
     dashboard,
+    historyPage,
     resume,
     scheduleIn,
     schedule: (settings: ResearchSchedule) =>

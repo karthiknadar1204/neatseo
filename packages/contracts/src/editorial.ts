@@ -70,7 +70,8 @@ export type EditorialHistory = {
   decisions: {
     at: string;
     revision: number;
-    action: "approve" | "discard" | "automatic";
+    action: "approve" | "discard" | "automatic" | "reject";
+    feedback?: string;
   }[];
 };
 
@@ -83,7 +84,7 @@ export const editorialCommand = z.union([
   }),
   z.strictObject({
     ...identity,
-    action: z.literal("rewrite"),
+    action: z.enum(["rewrite", "reject"]),
     feedback: item(2000),
   }),
   z.strictObject({

@@ -1,6 +1,7 @@
 import { WorkspaceError } from "./tenant";
 import {
   formatDisabled,
+  articleTypes,
   selectedFormat,
   pageFormatQuestion,
   pageFormats,
@@ -95,6 +96,13 @@ export function applyFormat(
     );
   const template = options[format];
   if (!template) return { ...input, format };
+  if (
+    template.archetype &&
+    input.disabledArchetypes?.includes(template.archetype)
+  )
+    throw new ArticlePark(
+      "The selected article type is disabled in publishing preferences.",
+    );
   const writing =
     template.version && input.writing
       ? {
@@ -115,6 +123,11 @@ export function applyFormat(
     format,
     template,
     writing,
+    ...(template.archetype && {
+      disabledArchetypes: articleTypes.filter(
+        (type) => type !== template.archetype,
+      ),
+    }),
     disabledBlocks: [
       ...new Set([...input.disabledBlocks, ...template.prohibitedBlocks]),
     ],

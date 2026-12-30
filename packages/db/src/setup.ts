@@ -551,9 +551,23 @@ export function setupService(
       .set({ setup })
       .where(matches(scope, siteProfiles));
   }
-  function edit(changes: Partial<SetupPreferences>) {
+  function edit(
+    changes: Partial<SetupPreferences>,
+    expected?: Partial<SetupPreferences>,
+  ) {
     return access("write", async (tx, site, setup) => {
       const old = (await facts(tx, scope, site, false)).preferences;
+      if (
+        expected &&
+        Object.entries(expected).some(
+          ([key, value]) =>
+            !isDeepStrictEqual(
+              old[key as keyof SetupPreferences] ?? null,
+              value ?? null,
+            ),
+        )
+      )
+        throw new WorkspaceError(409, "SETUP_CHANGED");
       const pref = { ...old, ...changes };
       await changeResearchMarket(tx, scope, site.url, old, pref);
       const business =

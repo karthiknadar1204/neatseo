@@ -35,7 +35,7 @@ import {
 } from "./qualification-routes";
 
 const empty = z.strictObject({});
-const activate = z.strictObject({
+export const activate = z.strictObject({
   firstResearch: z.literal(true),
   automation: z.optional(launchAutomation),
   monitoring: z.optional(scheduleInput),
@@ -44,6 +44,7 @@ const activate = z.strictObject({
 type Service = ReturnType<typeof setupService>;
 type Variables = Identity & {
   service: Service;
+  launch: (input: z.infer<typeof activate>) => Promise<SetupState>;
   scope: { workspaceId: string; projectId: string };
   view: (
     refresh?:
@@ -52,28 +53,25 @@ type Variables = Identity & {
   ) => Promise<SetupState>;
   search: (connect: boolean) => Promise<SetupState["google"]>;
 };
-export function setupRoutes(
-  database: Database,
-  secret: string,
-  vault: string | undefined,
-  google: Reporting,
-  github: SetupGithub,
-  workflows: WorkflowControl | undefined,
-) {
-  const api = new Hono<{ Variables: Variables }>();
-  api.onError((e, c) => {
-    if (e instanceof WorkspaceError) return c.json({ code: e.code }, e.status);
-    if (e instanceof HTTPException && e.status === 400)
-      return c.json({ code: "INVALID_INPUT" }, 400);
-    if (e instanceof HTTPException && e.status === 404) return c.notFound();
-    throw e;
-  });
-  const notify = async (projectId: string) =>
+function deliver(workflows: WorkflowControl | undefined) {
+  return async (projectId: string) =>
     workflows
       ?.setup?.(projectId)
       .catch(() =>
         console.warn(JSON.stringify({ event: "setup_dispatch_pending" })),
       );
+}
+
+export function setupActions(
+  database: Database,
+  actor: Identity["actor"],
+  { workspaceId, projectId }: Variables["scope"],
+  vault: string | undefined,
+  google: Reporting,
+  github: SetupGithub,
+  workflows: WorkflowControl | undefined,
+): Pick<Variables, "service" | "view" | "launch" | "search"> {
+  const notify = deliver(workflows);
   async function refreshBinding(
     service: Service,
     repo: SetupRepository,
@@ -112,6 +110,125 @@ export function setupRoutes(
       await notify(projectId);
     return status;
   }
+  const service = setupService(database, actor, {
+    workspaceId,
+    projectId,
+  });
+  const search = async (connect: boolean, url?: string) =>
+    verifySearch(
+      googleService(database, actor, workspaceId, projectId, vault),
+      service,
+      google,
+      url ?? (await service.current()).site,
+      connect,
+    );
+  const view: Variables["view"] = async (refresh, googleStatus) => {
+    if (!refresh)
+      return service.state({
+        github: github.configured ? "ready" : "disabled",
+        google: googleStatus,
+        available: !!workflows?.setup && (await workflows.health()) === "ready",
+      });
+    const { setup, site, verified } = await service.current();
+    const repo = setup.repository;
+    if (refresh === "recheck" && (!repo || repo.ownerId !== actor.id))
+      throw new WorkspaceError(409, "GITHUB_ACCESS");
+    const prior = setup.repositoryReview;
+    const needsCheck = prior?.inspection
+      ? prior.inspection.site !== site ||
+        (verified && prior.inspection.preview?.status === "unverified")
+      : prior?.verdict === "match" || prior?.verdict === "unknown";
+    const review = setup.githubJob
+      ? null
+      : refresh === "recheck" || needsCheck
+        ? "recheck"
+        : prior
+          ? null
+          : "initial";
+    const health = workflows?.setup ? workflows.health() : null;
+    const git: SetupState["github"] | Promise<SetupState["github"]> =
+      !github.configured
+        ? "disabled"
+        : !repo
+          ? "missing"
+          : repo.ownerId !== actor.id
+            ? "revoked"
+            : refresh !== "google" &&
+                !(refresh === "repository" && setup.githubJob)
+              ? refreshBinding(
+                  service,
+                  repo,
+                  projectId,
+                  refresh === "github" ? "status" : review,
+                  refresh === "merge",
+                )
+              : repo.canPublish
+                ? "ready"
+                : "read_only";
+    const [githubStatus, property, readiness] = await Promise.all([
+      git,
+      (refresh === true || refresh === "merge" || refresh === "google") &&
+      google
+        ? search(false, site)
+        : googleStatus,
+      health,
+    ]);
+    return service.state({
+      github: githubStatus,
+      google: property,
+      available: readiness === "ready",
+    });
+  };
+  async function launch(input: z.infer<typeof activate>) {
+    const { revision, automation, monitoring } = input;
+    if (monitoring && (!automation || !monitoring.startNow))
+      throw new WorkspaceError(409, "APPROVAL_CHANGED");
+    const state = await view(
+      automation?.publishing === "merge" ? "merge" : true,
+    );
+    if (
+      (!state.active && state.revision !== revision) ||
+      state.github === "changed"
+    )
+      throw new WorkspaceError(409, "SETUP_CHANGED");
+    if (!workflows?.setup || (await workflows.health()) !== "ready")
+      throw new WorkspaceError(409, "SETUP_OFFLINE");
+    if (!state.canActivate || !google)
+      throw new WorkspaceError(409, "SETUP_INCOMPLETE");
+    const queued = await service.activate(
+      revision,
+      {
+        github: state.github,
+        google: state.google,
+        available: true,
+      },
+      vault,
+      automation,
+      monitoring,
+    );
+    if (queued) await notify(projectId);
+    return view();
+  }
+  return { service, view, search, launch };
+}
+
+export function setupRoutes(
+  database: Database,
+  secret: string,
+  vault: string | undefined,
+  google: Reporting,
+  github: SetupGithub,
+  workflows: WorkflowControl | undefined,
+) {
+  const api = new Hono<{ Variables: Variables }>();
+  api.onError((e, c) => {
+    if (e instanceof WorkspaceError) return c.json({ code: e.code }, e.status);
+    if (e instanceof HTTPException && e.status === 400)
+      return c.json({ code: "INVALID_INPUT" }, 400);
+    if (e instanceof HTTPException && e.status === 404) return c.notFound();
+    throw e;
+  });
+  const notify = deliver(workflows);
   const limit = bodyLimit({ maxSize: 32768 });
   api.get("/setup", async (c) =>
     c.json({ projects: await setupDirectory(database, c.var.actor).list() }),
@@ -148,79 +265,21 @@ export function setupRoutes(
   project.use("*", limit, async (c, next) => {
     const workspaceId = id(c.req.param("workspaceId") ?? "", resourceId),
       projectId = id(c.req.param("projectId") ?? "", resourceId);
-    const service = setupService(database, c.var.actor, {
-      workspaceId,
-      projectId,
-    });
-    const search = async (connect: boolean, url?: string) =>
-      verifySearch(
-        googleService(database, c.var.actor, workspaceId, projectId, vault),
-        service,
-        google,
-        url ?? (await service.current()).site,
-        connect,
-      );
-    c.set("scope", { workspaceId, projectId });
-    c.set("service", service);
-    c.set("search", search);
-    c.set("view", async (refresh, googleStatus) => {
-      if (!refresh)
-        return service.state({
-          github: github.configured ? "ready" : "disabled",
-          google: googleStatus,
-          available:
-            !!workflows?.setup && (await workflows.health()) === "ready",
-        });
-      const { setup, site, verified } = await service.current();
-      const repo = setup.repository;
-      if (refresh === "recheck" && (!repo || repo.ownerId !== c.var.actor.id))
-        throw new WorkspaceError(409, "GITHUB_ACCESS");
-      const prior = setup.repositoryReview;
-      const needsCheck = prior?.inspection
-        ? prior.inspection.site !== site ||
-          (verified && prior.inspection.preview?.status === "unverified")
-        : prior?.verdict === "match" || prior?.verdict === "unknown";
-      const review = setup.githubJob
-        ? null
-        : refresh === "recheck" || needsCheck
-          ? "recheck"
-          : prior
-            ? null
-            : "initial";
-      const health = workflows?.setup ? workflows.health() : null;
-      const git: SetupState["github"] | Promise<SetupState["github"]> =
-        !github.configured
-          ? "disabled"
-          : !repo
-            ? "missing"
-            : repo.ownerId !== c.var.actor.id
-              ? "revoked"
-              : refresh !== "google" &&
-                  !(refresh === "repository" && setup.githubJob)
-                ? refreshBinding(
-                    service,
-                    repo,
-                    projectId,
-                    refresh === "github" ? "status" : review,
-                    refresh === "merge",
-                  )
-                : repo.canPublish
-                  ? "ready"
-                  : "read_only";
-      const [githubStatus, property, readiness] = await Promise.all([
-        git,
-        (refresh === true || refresh === "merge" || refresh === "google") &&
-        google
-          ? search(false, site)
-          : googleStatus,
-        health,
-      ]);
-      return service.state({
-        github: githubStatus,
-        google: property,
-        available: readiness === "ready",
-      });
-    });
+    const scope = { workspaceId, projectId };
+    const actions = setupActions(
+      database,
+      c.var.actor,
+      scope,
+      vault,
+      google,
+      github,
+      workflows,
+    );
+    c.set("scope", scope);
+    c.set("service", actions.service);
+    c.set("search", actions.search);
+    c.set("view", actions.view);
+    c.set("launch", actions.launch);
     await next();
   });
   project.get("/", async (c) => {
@@ -412,34 +471,7 @@ export function setupRoutes(
     },
   );
   project.post("/activate", json(activate), async (c) => {
-    const { revision, automation, monitoring } = c.req.valid("json");
-    if (monitoring && (!automation || !monitoring.startNow))
-      throw new WorkspaceError(409, "APPROVAL_CHANGED");
-    const state = await c.var.view(
-      automation?.publishing === "merge" ? "merge" : true,
-    );
-    if (
-      (!state.active && state.revision !== revision) ||
-      state.github === "changed"
-    )
-      throw new WorkspaceError(409, "SETUP_CHANGED");
-    if (!workflows?.setup || (await workflows.health()) !== "ready")
-      throw new WorkspaceError(409, "SETUP_OFFLINE");
-    if (!state.canActivate || !google)
-      throw new WorkspaceError(409, "SETUP_INCOMPLETE");
-    const queued = await c.var.service.activate(
-      revision,
-      {
-        github: state.github,
-        google: state.google,
-        available: true,
-      },
-      vault,
-      automation,
-      monitoring,
-    );
-    if (queued) await notify(c.req.param("projectId"));
-    return c.json(await c.var.view(), 202);
+    return c.json(await c.var.launch(c.req.valid("json")), 202);
   });
   return api;
 }

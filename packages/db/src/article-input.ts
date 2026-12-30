@@ -9,7 +9,12 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
-import { templateLanguage, formatDisabled } from "@repo/contracts";
+import {
+  articleTypes,
+  pageFormats,
+  templateLanguage,
+  formatDisabled,
+} from "@repo/contracts";
 import type {
   ArticleSubmission,
   PageFormat,
@@ -18,17 +23,22 @@ import type {
 import { selectContext, taskRoutes } from "./context-selection";
 import { executionPlan } from "./automation";
 import { sourceFor } from "./native-plan";
-import { bindScheduledMerge } from "./publication-policy";
+import { bindScheduledMerge, consent } from "./publication-policy";
 import { selectWriting, pageConstraints, profileVoice } from "./article-style";
 import { visibilityInsights } from "./visibility-intelligence";
 import { includesCitationFacts } from "./citation-evidence";
 import { templateChoices } from "./format-selection";
-import { resolvePageTemplate } from "./page-templates";
+import { resolvePageTemplate, approvedPageTemplate } from "./page-templates";
+import {
+  selectNamedTemplate,
+  assertTemplateCompatible,
+} from "./template-library";
 import { pageKey } from "./article-evidence-sources";
 import { urlSegment } from "./article-writer-plan";
 import type { ArticleInput } from "./article-runtime";
 import type { ContentState } from "./content-view";
-import type { Idea } from "./content-schema";
+import { type Idea, researchNotes } from "./content-schema";
+import { directedBrief, pendingUpdateChecks, type WritingDirection } from "@repo/contracts";
 import { matchesBlockedTopic } from "./research-choices-math";
 import { relevantPriority } from "./content-order";
 import { researchSite } from "./research-site";
@@ -121,12 +131,31 @@ export function articleFormat({
   return required ?? selected ?? known?.format ?? verified;
 }
 
+export async function selectedBrief(tx:Tx, scope:ProviderScope, idea:Pick<Idea,"id"|"keyword"|"site">, pin:WritingDirection["brief"]) {
+  const [note]=await tx.select({
+    id:researchNotes.id, version:researchNotes.updatedAt, ideaId:researchNotes.ideaId, notes:researchNotes.notes,
+  }).from(researchNotes).where(and(
+    matches(scope,researchNotes),eq(researchNotes.site,idea.site),
+    pin?eq(researchNotes.id,pin.id):eq(researchNotes.ideaId,idea.id),
+    sql`${researchNotes.notes}->>'kind'='neatseo.brief.v1'`
+  ));
+  if(pin && (!note || note.version.toISOString()!==pin.version || (note.ideaId && note.ideaId!==idea.id)))
+    throw new WorkspaceError(409,"RESEARCH_NOTES_CHANGED");
+  if(!note) return;
+  const parsed=directedBrief.safeParse(note.notes);
+  if (!parsed.success || parsed.data.keyword.toLowerCase()!==idea.keyword.toLowerCase() || parsed.data.site!==idea.site || parsed.data.projectId!==scope.projectId ||
+   (parsed.data.recommendation && !["create","improve","repair"].includes(parsed.data.recommendation)) || pendingUpdateChecks(parsed.data).length)
+    throw new WorkspaceError(409,"RESEARCH_BRIEF_MISMATCH");
+  return {...parsed.data,id:note.id,version:note.version.toISOString()};
+}
+
 export async function enqueueArticle(
   tx: Tx,
   state: ContentState,
   idea: Idea,
   destination: string | null | ArticleSubmission,
   requestedFormat?: PageFormat,
+  requestedDirection?: import("@repo/contracts").WritingDirection,
 ) {
   const submission =
     typeof destination === "object" && destination !== null
@@ -244,16 +273,93 @@ export async function enqueueArticle(
     .limit(1000);
   const source = site && sourceFor(site, actor);
   const inspection = site?.setup?.repositoryReview?.inspection;
-  const settings = config.writer ?? defaultWriter;
+  const checked = config.check?.page;
+  const selection = checked?.ideaId === idea.id ? checked : undefined;
+  const chosen = requestedDirection ?? selection?.direction;
+  const brief = await selectedBrief(tx,scope,idea,chosen?.brief);
+  if (brief && (brief.country!==input.market.country || brief.language!==input.market.language || (brief.target && brief.target!==target) || (target && !brief.target) || (["plan","evidence","brief"].includes(brief.stopAfter) && !chosen?.stopAfter && !chosen?.outlineOnly)))
+    throw new WorkspaceError(409,"RESEARCH_BRIEF_MISMATCH");
+  const stop = chosen?.stopAfter;
+  const policy = site ? consent(site) : null;
+  const continuation = (stop==="preview" || stop==="pr" || stop==="live") ? {stop,policyId:policy?.id??null} as const : undefined;
+  if (continuation && (chosen?.draftOnly || chosen?.outlineOnly || (stop==="pr" && !policy) || (stop==="live" && policy?.mode!=="merge")))
+    throw new WorkspaceError(409,"CONTENT_CHANGED");
+  const explicitFormat =
+    requestedFormat ?? submission?.format ?? selection?.format;
+  const useBriefTemplate =
+    !chosen?.automatic && !chosen?.name && !explicitFormat && !!brief?.template;
+  const briefFormat = useBriefTemplate
+    ? pageFormats.find((f) => f === brief?.template)
+    : undefined;
+  const direction = brief
+    ? {
+        ...chosen,
+        name:
+          useBriefTemplate && !briefFormat && brief.template !== "auto"
+            ? brief.template
+            : chosen?.name,
+        automatic:
+          chosen?.automatic || (useBriefTemplate && brief.template === "auto"),
+        audience: chosen?.audience ?? brief.audience,
+        outlineOnly:
+          chosen?.outlineOnly ||
+          (stop??brief.stopAfter)==="outline",
+        draftOnly: !continuation,
+      }
+    : chosen;
+  const writer = config.writer ?? defaultWriter;
+  const settings = direction?.mode
+    ? { ...writer, mode: direction.mode }
+    : writer;
+  if (
+    settings.mode === "agent" &&
+    (!writer.delegate.length || writer.mode !== "agent")
+  )
+    throw new WorkspaceError(409, "CONTENT_NOT_READY");
   const original = pages.find((page) => page.url === target);
   const priorPage = target
     ? recent.find((row) => row.live && pageKey(row.live) === pageKey(target))
     : undefined;
-  const checked = config.check?.page;
-  const explicit =
-    requestedFormat ??
-    submission?.format ??
-    (checked?.ideaId === idea.id ? checked.format : undefined);
+  const originalLanguage = templateLanguage(original?.language ?? "");
+  if (
+    originalLanguage &&
+    direction?.language &&
+    originalLanguage !== direction.language
+  )
+    throw new WorkspaceError(409, "TEMPLATE_CONFLICT");
+  const language =
+    originalLanguage ?? direction?.language ?? input.market.language;
+  const preferred = explicitFormat ?? briefFormat;
+  if (
+    direction?.formatVersion !== undefined &&
+    (!preferred ||
+      direction.name ||
+      direction.automatic ||
+      (approvedPageTemplate(site?.setup, preferred, language)?.version ?? 0) !==
+        direction.formatVersion)
+  )
+    throw new WorkspaceError(409, "TEMPLATE_CHANGED");
+  const named = selectNamedTemplate(
+    site?.setup?.templateLibrary,
+    direction,
+    language,
+    !preferred && !target && !submission && !citation,
+  );
+  if (named) {
+    if (
+      (preferred && preferred !== named.format) ||
+      improvement?.linkOnly ||
+      originalCopy
+    )
+      throw new WorkspaceError(409, "TEMPLATE_CONFLICT");
+    assertTemplateCompatible(
+      named,
+      approvedPageTemplate(site?.setup, named.format, language),
+      prefs.disabledBlocks,
+      prefs.disabledTypes,
+    );
+  }
+  const explicit = preferred ?? named?.format;
   const priority = relevantPriority(idea, prefs.priority, explicit);
   const verified = idea.verification?.format;
   const format = articleFormat({
@@ -269,21 +375,28 @@ export async function enqueueArticle(
       verified !== format)
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
-  const language =
-    templateLanguage(original?.language ?? "") ?? input.market.language;
-  const templateFor = (type: PageFormat) =>
-    pageConstraints(
+  const templateFor = (type: PageFormat) => {
+    const resolved = pageConstraints(
       resolvePageTemplate(
         site?.setup,
         type,
         language,
         prefs.disabledBlocks,
-        target === null,
+        target === null || !!direction,
+        named,
       ),
       original,
       settings.internalLinks,
       idea.site,
     );
+    if (resolved?.archetype && prefs.disabledTypes.includes(resolved.archetype))
+      throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");
+    if (named && resolved?.conflicts.length)
+      throw new WorkspaceError(409, "TEMPLATE_CONFLICT");
+    return direction?.audience && resolved
+      ? { ...resolved, reader: direction.audience }
+      : resolved;
+  };
   const focused = improvement?.linkOnly || originalCopy;
   const template = !focused && format ? templateFor(format) : undefined;
   const formatOptions =
@@ -404,6 +517,13 @@ export async function enqueueArticle(
     requesterId: actor,
     context: {
       ...(formatOptions && { formatOptions }),
+      ...(continuation && {continuation}),
+      ...((direction?.outlineOnly || stop==="outline") && {
+        outlineReview: { history: [], approvedAt: null },
+      }),
+      ...((direction?.outlineOnly || direction?.draftOnly || (stop && !continuation)) && {
+        draftOnly: true,
+      }),
       settings,
       ...(config.picture?.owner === actor && {
         pictureVersion: config.picture.version,
@@ -422,6 +542,7 @@ export async function enqueueArticle(
       keyword: idea.keyword,
       intent: idea.intent ?? "",
       selection: {
+        ...(brief && { brief }),
         suggestedTitle: idea.title,
         ...(idea.verification?.trend && { trend: idea.verification.trend }),
         rationale: idea.rationale,
@@ -440,7 +561,13 @@ export async function enqueueArticle(
       requireSources: settings.requireSources,
       minFacts: strictMinimumFacts(),
       target,
-      instructions: prefs.houseRules,
+      instructions: direction?.audience
+        ? [
+            prefs.houseRules,
+            "Intended reader (user-supplied context): " +
+              JSON.stringify(direction.audience),
+          ].join("\n")
+        : prefs.houseRules,
       ...(priority && { priority }),
       format,
       ...(template && { template }),
@@ -460,10 +587,16 @@ export async function enqueueArticle(
           ...(template?.prohibitedBlocks ?? []),
         ]),
       ],
-      disabledArchetypes: prefs.disabledTypes,
+      disabledArchetypes: template?.archetype
+        ? articleTypes.filter((type) => type !== template.archetype)
+        : prefs.disabledTypes,
       latinSlugs: settings.latinSlugs,
       cachedSheet:
-        submission || improvement || citation || idea.verification?.trend
+        submission ||
+        improvement ||
+        citation ||
+        brief ||
+        idea.verification?.trend
           ? null
           : (cache?.sheet ?? null),
       ...(submission ? { submission } : {}),

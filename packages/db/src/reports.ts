@@ -22,7 +22,7 @@ import {
 } from "@repo/contracts";
 import { and, between, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { visibilityData } from "./ai-visibility";
+import { visibilityData, visibilityObservations } from "./ai-visibility";
 import { decideVisibility } from "./visibility-gaps";
 import { checks } from "./check-schema";
 import { groupsPage, recordsPage, unmeasuredPage } from "./dashboard";
@@ -280,6 +280,18 @@ export function reportService(
       visibilityData(tx, scope, profile.timeZone, query, actor.id, vault),
     );
   }
+  function visibilityRun(id: string) {
+    return access("reports.read", async (tx, { timeZone }) => {
+      const { samples, all } = await visibilityObservations(
+        tx,
+        scope,
+        timeZone,
+        {},
+        id,
+      );
+      return { samples, all, timeZone };
+    });
+  }
   function decide(input: VisibilityDecision) {
     return access("spend", (tx) =>
       decideVisibility(tx, scope, actor, input, vault),
@@ -503,6 +515,7 @@ export function reportService(
   }
   return {
     visibility,
+    visibilityRun,
     decide,
     report,
     get,

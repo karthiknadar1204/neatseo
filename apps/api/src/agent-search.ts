@@ -5,7 +5,7 @@ import {
   setupService,
   WorkspaceError,
 } from "@repo/db";
-import { rolling24 } from "@repo/google";
+import { inspectPage, rolling24 } from "@repo/google";
 import { z } from "zod";
 import {
   operation,
@@ -16,7 +16,7 @@ import {
   scope,
   type AgentContext,
 } from "./agent-definition";
-import { discover } from "./setup-google";
+import { discover, googleAccess } from "./setup-google";
 
 const urls = z.array(z.string().min(1).max(2048)).max(500).optional();
 const project = ({ workspaceId, projectId }: AgentContext) => ({
@@ -25,6 +25,60 @@ const project = ({ workspaceId, projectId }: AgentContext) => ({
 });
 
 export const searchOperations = [
+  operation(
+    "get_project_traffic",
+    "Read saved GA4 sessions and outcomes by source and landing page for the selected reporting period. This excludes realtime activity.",
+    z.strictObject({
+      from: searchFilters.shape.from,
+      to: searchFilters.shape.to,
+      range: searchFilters.shape.range,
+    }),
+    "read",
+    async (c, args) => {
+      const parsed = searchFilters.safeParse(args);
+      if (!parsed.success || (args.from && args.to && args.from > args.to))
+        throw new WorkspaceError(400, "INVALID_INPUT");
+      const store = searchService(c.database, c.actor, project(c));
+      const { report } = await store.dashboard(parsed.data, rolling24);
+      const { from, to } = report;
+      return { from, to, data: await store.traffic(from, to) };
+    },
+  ),
+  operation(
+    "get_indexing_status",
+    "Review saved Google Search Console inspection results and manual request records separately.",
+    z.strictObject({ url: z.url().optional(), ...pagination }),
+    "read",
+    async (c, { url, ...paging }) => {
+      const { rows, ...status } = await searchService(
+        c.database,
+        c.actor,
+        project(c),
+      ).indexingStatus(url);
+      return { ...status, ...slice(rows, paging) };
+    },
+  ),
+  operation(
+    "inspect_indexing",
+    "Read the current Google URL Inspection verdict for one website URL. This uses inspection quota and does not submit a request for indexing.",
+    z.strictObject({ url: z.url().max(2048) }),
+    "search",
+    async (c, { url }) => {
+      const service = searchService(c.database, c.actor, project(c));
+      const { link } = await service.active(url);
+      const result = await googleAccess(
+        googleService(...scope(c), c.vaultKey),
+        c.reporting,
+        link.grantId,
+        "search",
+        false,
+        (token) => inspectPage(token, link.property, url),
+      );
+      if ((await service.active(url)).link.id !== link.id)
+        throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
+      return { property: link.property, result };
+    },
+  ),
   operation(
     "get_search_performance",
     "Read saved Search Console metrics and comparisons for the dashboard period. Supply a range or ISO dates and optionally a three-letter lowercase country and device. Select a section for paginated detail. No refresh or new search purchase.",

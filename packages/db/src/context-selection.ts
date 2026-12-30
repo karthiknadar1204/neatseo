@@ -118,7 +118,7 @@ export function contextLocale(market: Market) {
   const languages = [language, language + "-" + country, languageName].map(
     normalized,
   );
-  const eligible = (f: PublicContextFact) =>
+  const eligible = (f: Pick<PublicContextFact, "market" | "language">) =>
     (!f.market || markets.includes(normalized(f.market))) &&
     (!f.language || languages.includes(normalized(f.language)));
   return { eligible, languageName };

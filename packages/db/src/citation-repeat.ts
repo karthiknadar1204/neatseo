@@ -167,6 +167,12 @@ export async function citationRepeat(
   return previous.status;
 }
 
+export async function repeatQuestion(tx: Tx, scope: ProviderScope, id: string) {
+  const saved = await original(tx, scope, id);
+  if (!saved?.status.repeat) throw new WorkspaceError(409, "QUOTE_CHANGED");
+  return { plan: saved.status.repeat, question: saved.input.question };
+}
+
 export async function validateRepeat(
   tx: Tx,
   scope: ProviderScope,

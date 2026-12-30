@@ -1,6 +1,7 @@
 import { z } from "zod";
 import {
   searchCitations,
+  rankMovement,
   keywordMarket,
   keywordQuote,
   keywordSuggest,
@@ -17,7 +18,9 @@ import { keywordService, WorkspaceError } from "@repo/db";
 import * as provider from "worker/keywords";
 import type { AgentContext } from "./agent-definition";
 
-function service(c: AgentContext) {
+export function keywordAccountService(
+  c: AgentContext,
+): ReturnType<typeof keywordService> {
   return keywordService(
     c.database,
     c.actor,
@@ -52,7 +55,7 @@ export async function suggest(
   c: AgentContext,
   args: z.output<typeof suggestions>,
 ) {
-  const keywords = service(c);
+  const keywords = keywordAccountService(c);
   const { seed, modifiers = [] } = args;
   const language = args.language ?? (await keywords.projectMarket()).language;
   const result = await keywords.suggest({ seed, language, modifiers });
@@ -74,7 +77,7 @@ export const tracking = z.strictObject({
     .max(keywordTrackLimit),
 });
 export async function track(c: AgentContext, args: z.output<typeof tracking>) {
-  const keywords = service(c);
+  const keywords = keywordAccountService(c);
   const selected = market(args) ?? (await keywords.projectMarket());
   const reported = new Map<
     string,
@@ -96,6 +99,21 @@ export async function track(c: AgentContext, args: z.output<typeof tracking>) {
   return { ...selected, tracked: terms, scheduleEnabled: schedule.enabled };
 }
 
+export const untracking = z.strictObject({
+  ...target,
+  keywords: z.array(term).min(1).max(keywordTrackLimit),
+  confirm: z.literal(true),
+});
+export async function untrack(
+  c: AgentContext,
+  args: z.output<typeof untracking>,
+) {
+  const keywords = keywordAccountService(c);
+  const selected = market(args) ?? (await keywords.projectMarket());
+  const terms = normalizeKeywords(args.keywords);
+  await keywords.track({ ...selected, tracked: false, keywords: terms });
+  return { ...selected, untracked: terms };
+}
 export const rankings = z.strictObject({
   ...target,
   keyword: term.optional(),
@@ -103,7 +121,7 @@ export const rankings = z.strictObject({
 });
 export async function ranks(c: AgentContext, args: z.output<typeof rankings>) {
   const { tracked, metrics, country, language, schedule, domain, strength } =
-    await service(c).recorded(market(args));
+    await keywordAccountService(c).recorded(market(args));
   const byTerm = new Map(metrics.map((m) => [m.keyword, m]));
   const days = args.days ?? 30;
   const since = Date.now() - days * 86_400_000;
@@ -111,9 +129,14 @@ export async function ranks(c: AgentContext, args: z.output<typeof rankings>) {
   const rows = tracked
     .filter((r) => !term || term === r.keyword)
     .map((r) => {
-      const checks = r.history.filter((v) => Date.parse(v.checkedAt) >= since);
-      const first = checks[0]?.position ?? null;
-      const latest = checks.at(-1);
+      const {
+        checks,
+        prior,
+        first,
+        current: latest,
+        cutoffChange,
+        windowChange,
+      } = rankMovement(r.history, since);
       const current = latest?.position ?? null;
       const metric = byTerm.get(r.keyword);
       return {
@@ -124,8 +147,12 @@ export async function ranks(c: AgentContext, args: z.output<typeof rankings>) {
         checked: !!latest,
         pending: r.pending,
         current_position: current,
-        window_start_position: first,
-        change: first !== null && current !== null ? first - current : null,
+        cutoff_position: prior?.position ?? null,
+        cutoff_checked_at: prior?.checkedAt ?? null,
+        cutoff_change: cutoffChange,
+        window_start_position: first?.position ?? null,
+        window_change: windowChange,
+        change: windowChange,
         current_url: latest?.url ?? null,
         checks,
       };
@@ -160,13 +187,16 @@ const confirm = z.strictObject({
 });
 export const ideas = z.strictObject({
   ...target,
+  planId: z.uuid().optional(),
   seeds: z.array(term).min(1).max(20),
+  related: z.boolean().optional(),
   limit: z.int().min(1).max(200).optional(),
   fresh: z.boolean().optional(),
   confirm: confirm.optional(),
 });
 export const serp = z.strictObject({
   ...target,
+  planId: z.uuid().optional(),
   keyword: term,
   top: z.int().min(1).max(100).optional(),
   confirm: confirm.optional(),
@@ -179,17 +209,20 @@ export const results = z.strictObject({
 function mergedIdeas(rows: KeywordReceipt[], language: string, limit: number) {
   const merged = new Map<string, KeywordMetric>();
   for (const row of rows) {
-    if (row.status !== "complete" || row.input.operation !== "suggestions")
+    if (
+      row.status !== "complete" ||
+      !["suggestions", "related"].includes(row.input.operation)
+    )
       continue;
     for (const metric of row.response?.metrics ?? []) {
       if (
-        !metric.volume ||
+        metric.volume === null ||
         metric.otherLanguage ||
         (metric.detectedLanguage && metric.detectedLanguage !== language)
       )
         continue;
       const name = metric.keyword.trim().toLowerCase();
-      if ((merged.get(name)?.volume ?? 0) < metric.volume)
+      if ((merged.get(name)?.volume ?? -1) < metric.volume)
         merged.set(name, metric);
     }
   }
@@ -204,13 +237,16 @@ function mergedIdeas(rows: KeywordReceipt[], language: string, limit: number) {
     }));
 }
 export async function lookup(c: AgentContext, args: z.output<typeof results>) {
-  const { country, language, receipts } = await service(c).recorded(
-    market(args),
-  );
+  const { country, language, receipts } = await keywordAccountService(
+    c,
+  ).recorded(market(args));
   const limit = args.limit ?? 100;
   const rows = [...new Set(args.receiptIds)].map((id) => {
     const row = receipts.find((r) => r.id === id);
-    if (!row || !["suggestions", "live"].includes(row.input.operation))
+    if (
+      !row ||
+      !["suggestions", "related", "live"].includes(row.input.operation)
+    )
       throw new WorkspaceError(404, "NOT_FOUND");
     return row;
   });
@@ -227,6 +263,27 @@ export async function lookup(c: AgentContext, args: z.output<typeof results>) {
         status,
         reason,
         costMicros: response?.costMicros ?? null,
+        ...(input.operation !== "live" &&
+          status === "complete" && {
+            metricCount: response?.metrics?.length ?? 0,
+            metrics: response?.metrics
+              ?.slice(0, limit)
+              .map(
+                ({
+                  keyword,
+                  volume,
+                  difficulty,
+                  detectedLanguage,
+                  otherLanguage,
+                }) => ({
+                  keyword,
+                  volume,
+                  difficulty,
+                  detectedLanguage,
+                  otherLanguage,
+                }),
+              ),
+          }),
         ...(input.operation === "live" && {
           depth: response?.effectiveDepth ?? input.depth,
           results:
@@ -237,13 +294,23 @@ export async function lookup(c: AgentContext, args: z.output<typeof results>) {
   };
 }
 
+function lookupStatus(receipts: Pick<KeywordReceipt, "status">[]) {
+  const statuses = new Set(receipts.map((r) => r.status));
+  if (statuses.has("uncertain")) return "uncertain";
+  if (statuses.has("queued") || statuses.has("running") || statuses.has("pending"))
+    return "submitted";
+  if (!statuses.has("complete")) return "failed";
+  return statuses.size === 1 ? "complete" : "partial";
+}
+
 async function research(
   c: AgentContext,
   requests: KeywordRequest[],
   approved: z.output<typeof confirm> | undefined,
   limit: number,
+  planId: string | undefined,
 ) {
-  const keywords = service(c);
+  const keywords = keywordAccountService(c);
   const { country, language } = requests[0]!;
   const quotes: KeywordQuote[] = [];
   if (approved) {
@@ -252,6 +319,7 @@ async function research(
     for (const [index, quote] of approved.quotes.entries()) {
       const request = requests[index]!;
       if (
+        quote.planId !== planId ||
         quote.request.country !== country ||
         quote.request.language !== language ||
         quote.request.operation !== request.operation ||
@@ -265,7 +333,8 @@ async function research(
       quotes.push(quote);
     }
   } else {
-    for (const request of requests) quotes.push(await keywords.quote(request));
+    for (const request of requests)
+      quotes.push(await keywords.quote(request, planId));
   }
   const costMicros = quotes.reduce((n, q) => n + q.costMicros, 0);
   const receiptIds = quotes.flatMap((q) => q.receiptIds);
@@ -282,39 +351,47 @@ async function research(
     if (costMicros)
       await c.workflows?.keywords?.(c.projectId).catch(() => undefined);
   }
-  const details = { country, language, cached, costMicros, receiptIds, limit };
+  const details = {
+    country,
+    language,
+    cached,
+    costMicros,
+    receiptIds,
+    limit,
+    ...(planId && { usage: await keywords.planUsage(planId) }),
+  };
   if (!approved && cached !== quotes.length)
     return { ...details, status: "preview", confirm: { quotes, costMicros } };
   const data = await lookup(c, { country, language, receiptIds, limit });
   return {
     ...details,
     ...data,
-    status: data.receipts.every((r) => r.status === "complete")
-      ? "complete"
-      : "submitted",
+    status: lookupStatus(data.receipts),
   };
 }
 export async function expand(c: AgentContext, args: z.output<typeof ideas>) {
-  const target = market(args) ?? (await service(c).projectMarket());
+  const target =
+    market(args) ?? (await keywordAccountService(c).projectMarket());
   const seeds = normalizeKeywords(args.seeds);
   const expanded = seeds.slice(0, 5);
   const limit = args.limit ?? 100;
   const requests = expanded.map((keyword) => ({
     ...target,
-    operation: "suggestions" as const,
+    operation: args.related ? ("related" as const) : ("suggestions" as const),
     keywords: [keyword],
     limit,
     depth: 10 as const,
     fresh: args.fresh ?? false,
   }));
   return {
-    ...(await research(c, requests, args.confirm, limit)),
+    ...(await research(c, requests, args.confirm, limit, args.planId)),
     expanded,
     skipped: seeds.slice(5),
   };
 }
 export async function live(c: AgentContext, args: z.output<typeof serp>) {
-  const target = market(args) ?? (await service(c).projectMarket());
+  const target =
+    market(args) ?? (await keywordAccountService(c).projectMarket());
   const top = args.top ?? 10;
   const depth = top <= 10 ? 10 : top <= 30 ? 30 : 100;
   return research(
@@ -331,5 +408,6 @@ export async function live(c: AgentContext, args: z.output<typeof serp>) {
     ],
     args.confirm,
     top,
+    args.planId,
   );
 }

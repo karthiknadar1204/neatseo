@@ -139,6 +139,7 @@ export type KeywordInput = {
   depth: RankDepth;
   limit: number;
   scheduled?: boolean;
+  planId?: string;
   maxCostMicros?: number;
   sweep: boolean;
   tag: string;
@@ -167,6 +168,7 @@ export type OrganicResult = {
   title: string | null;
   publishedAt: string | null;
 };
+export const partialSerpCode = 40106;
 export type KeywordResponse = {
   id: string | null;
   costMicros: number;
@@ -177,6 +179,7 @@ export type KeywordResponse = {
     | "credentials"
     | "balance"
     | "invalid"
+    | "partial"
     | "unavailable"
     | "expired";
   returned?: number;
@@ -191,6 +194,10 @@ export type KeywordResponse = {
   aiReferences?: { domain: string; url: string | null; title: string | null }[];
   forumBlocks?: number;
 };
+
+export function partialSearch(response: KeywordResponse | null) {
+  return response?.status === "failed" && response.code === partialSerpCode;
+}
 
 export function normalizeKeywords(terms: readonly string[]) {
   const clean = terms.map((term) =>

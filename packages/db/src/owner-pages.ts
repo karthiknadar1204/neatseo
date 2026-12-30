@@ -50,6 +50,14 @@ export type TrackedPage = {
   url: string;
   path: string;
   removed?: boolean;
+  revisions?: {
+    id: string;
+    head: string;
+    origin: "before-edit" | "edit";
+    at: string;
+    pull: number | null;
+    title?: string;
+  }[];
   verification?: ManagedPage["verification"];
   title?: string;
   rewrite?: {
@@ -59,6 +67,7 @@ export type TrackedPage = {
     feedback: string;
     started: string;
     policy?: string;
+    proposal?: EditText;
   };
   change?: {
     id: string;
@@ -88,7 +97,12 @@ export type OwnerPages = {
 };
 export type PageMutation =
   | { directory: string | null; planner?: boolean }
-  | { before: TrackedPage | null; page: TrackedPage; ownerHash?: string };
+  | {
+      before: TrackedPage | null;
+      page: TrackedPage;
+      ownerHash?: string;
+      verifiedHead?: string;
+    };
 
 export function pageSettings(
   setup: WebsiteSetup,
@@ -165,7 +179,36 @@ export function updatePages(
     )
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
-  return { ...setup, ownerPages: { ...options, pages: [...others, page] } };
+  const revisions = [...(previous?.revisions ?? [])];
+  if (
+    confirmed &&
+    verification.action === "edit" &&
+    previous?.change &&
+    mutation.verifiedHead
+  ) {
+    const { change } = previous;
+    if (revisions.at(-1)?.head !== change.baseSha)
+      revisions.push({
+        id: randomUUID(),
+        head: change.baseSha,
+        origin: "before-edit",
+        at: change.started,
+        pull: change.number,
+        title: previous.title,
+      });
+    revisions.push({
+      id: change.id,
+      head: mutation.verifiedHead,
+      origin: "edit",
+      at: verification.checkedAt,
+      pull: change.number,
+      title: page.title,
+    });
+  }
+  const updated = revisions.length
+    ? { ...page, revisions: revisions.slice(-100) }
+    : page;
+  return { ...setup, ownerPages: { ...options, pages: [...others, updated] } };
 }
 
 export function storePlanner(

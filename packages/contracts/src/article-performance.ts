@@ -52,6 +52,16 @@ export type ArticlePerformance = {
   asOf: string;
   newPage: boolean;
   timeZone: string;
+  periods?: Record<
+    "search" | "analytics" | "ranking",
+    {
+      timeZone: string;
+      published: string;
+      yesterday: string;
+      before: Pick<ArticleWindow, "from" | "to" | "days" | "complete">;
+      after: Pick<ArticleWindow, "from" | "to" | "days" | "complete">;
+    }
+  >;
   idea: Pick<ContentItem, "id" | "title" | "source" | "rationale" | "runId">;
   keyword: string;
   volume: number | null;

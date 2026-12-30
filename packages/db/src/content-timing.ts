@@ -249,6 +249,7 @@ export function contentTiming(
   }
   return {
     ...pace,
+    spacingDays: gap / day,
     startsThisWeek,
     usedThisWeek,
     usageNote,

@@ -34,11 +34,27 @@ import {
 } from "@repo/db";
 import { Hono } from "hono";
 import { id, json } from "./validation";
+import type { WorkflowControl } from "./workflows";
+
+type Reports = ReturnType<typeof reportService>;
+
+export async function decideGap(
+  reports: Reports,
+  input: Parameters<Reports["decide"]>[0],
+  projectId: string,
+  workflows: WorkflowControl | undefined,
+) {
+  const receipt = await reports.decide(input);
+  if (input.action === "analyze" && receipt.status === "analyzing")
+    await workflows?.citation?.(projectId).catch(() => undefined);
+  return receipt;
+}
 
 export function reportRoutes(
   database: Database,
   channels: { email: boolean; slack: boolean },
   vault?: string,
+  workflows?: WorkflowControl,
 ) {
   type Variables = {
     actor: CurrentUser;
@@ -95,7 +111,14 @@ export function reportRoutes(
     return c.json(await c.var.reports.visibility(parsed.data));
   });
   api.post("/visibility/decisions", json(visibilityDecision), async (c) =>
-    c.json(await c.var.reports.decide(c.req.valid("json"))),
+    c.json(
+      await decideGap(
+        c.var.reports,
+        c.req.valid("json"),
+        id(c.req.param("projectId") ?? "", resourceId),
+        workflows,
+      ),
+    ),
   );
   api.get("/", async (c) => {
     const params = c.req.query();

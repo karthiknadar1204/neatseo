@@ -13,19 +13,34 @@ type Permission = {
 
 export const optionalAccess: Permission[] = [
   {
+    scope: "setup",
+    title: "Manage website setup",
+    detail:
+      "Rename this project, inspect and verify its website, edit the business profile and inspect connected accounts. Website verification may replace a pending challenge.",
+  },
+  {
+    scope: "credentials",
+    title: "Manage provider credentials",
+    detail:
+      "Add, verify, rotate and revoke provider keys and configure model routing for this project. This can change which account pays for future work. Existing secrets cannot be read back.",
+  },
+  {
     scope: "context",
     title: "Read private business context",
-    detail: "Read selected sources, private excerpts, facts, feedback, decision history, linked articles and model receipts.",
+    detail:
+      "Read selected sources, private excerpts, facts, feedback, decision history, linked articles and model receipts.",
   },
   {
     scope: "sources",
     title: "Manage business sources",
-    detail: "Sync, pause, resume or disconnect existing sources. Sync and resume can incur charges for previously authorized models. Connecting accounts and granting AI access require the dashboard.",
+    detail:
+      "Sync, pause, resume or disconnect existing sources. Combined with website setup and private context, this allows reading and adding links from connected accounts. Sync and resume can incur charges for previously authorized models. Connecting accounts and granting AI access require the dashboard.",
   },
   {
     scope: "proposals",
     title: "Propose business information",
-    detail: "Submit statements, corrections and requests for owner review. Only the owner can decide in the dashboard.",
+    detail:
+      "Submit statements, corrections and requests for owner review. Only the owner can decide in the dashboard.",
   },
   {
     scope: "research",
@@ -89,16 +104,15 @@ export const optionalAccess: Permission[] = [
   },
   {
     scope: "prompts",
-    title: "Create draft buyer questions",
-    detail: "Add draft questions to the project's monitoring library.",
-    legacy: true,
+    title: "Manage AI visibility questions",
+    detail:
+      "Generate, import and edit questions and save question sets and tracked brands. Generating questions can use your project’s AI credits.",
   },
   {
     scope: "checks",
-    title: "Run AI monitoring checks",
+    title: "Run and schedule AI visibility checks",
     detail:
-      "Run checks using your project keys. Your providers charge you directly.",
-    legacy: true,
+      "Quote, run and schedule paid checks using your project keys. Includes pausing, resuming and canceling schedules.",
   },
 ];
 

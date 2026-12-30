@@ -24,6 +24,7 @@ export const apiReadiness = z.discriminatedUnion("status", [
 export type ApiReadiness = z.infer<typeof apiReadiness>;
 
 export const mePath = "/api/v1/me";
+export const agentConsentLifetimeMs = 10 * 60_000;
 
 export const currentUser = z.object({
   operator: z.optional(z.literal(true)),
@@ -98,6 +99,8 @@ export * from "./keyword-provider";
 export * from "./keywords";
 export * from "./model-judgments";
 export * from "./research";
+export * from "./research-brief";
+export * from "./research-shortlist";
 export * from "./provider-trace";
 export * from "./content";
 export * from "./article-evidence";
@@ -116,3 +119,4 @@ export * from "./article-state";
 export * from "./publication-progress";
 export * from "./seo-overview";
 export * from "./visibility-plan";
+export * from "./visibility-planner";

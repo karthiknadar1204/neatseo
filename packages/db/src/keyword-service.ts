@@ -2,6 +2,7 @@ import { createHmac, randomUUID, timingSafeEqual } from "node:crypto";
 import { and, desc, eq, gte, inArray, sql } from "drizzle-orm";
 import {
   searchCitations,
+  investigationPlan,
   normalizeKeywords,
   keywordQuote,
   keywordTrackLimit,
@@ -48,6 +49,7 @@ import {
   type Account,
 } from "./keyword-store";
 import { siteProfiles } from "./site-schema";
+import { researchNotes } from "./content-schema";
 import { nextRankCheck } from "./keyword-rules";
 import { matches, type ProviderScope } from "./provider-targets";
 import { spendingAccess } from "./provider-access";
@@ -269,12 +271,99 @@ export function keywordService(
     }
     return { key, request, inputs, fresh };
   }
-  async function purchasePlan(tx: Tx, request: KeywordRequest) {
-    const plan = await prepare(tx, request);
+  async function investigation(tx: Tx, id: string) {
+    const [record] = await tx
+      .select({ value: researchNotes.notes })
+      .from(researchNotes)
+      .innerJoin(
+        siteProfiles,
+        and(
+          matches(scope, siteProfiles),
+          eq(siteProfiles.url, researchNotes.site),
+        ),
+      )
+      .where(and(matches(scope, researchNotes), eq(researchNotes.id, id)));
+    const plan = investigationPlan.safeParse(required(record).value);
+    if (!plan.success || plan.data.projectId !== scope.projectId)
+      throw new WorkspaceError(409, "RESEARCH_PLAN_CHANGED");
+    const receipts = await tx
+      .select({
+        id: tasks.id,
+        operation: sql<string>`${tasks.input}->>'operation'`,
+        keyword: sql<string>`${tasks.input}#>>'{keywords,0}'`,
+        status: tasks.status,
+        reserved: sql<number>`(${tasks.input}->>'maxCostMicros')::integer`,
+        charged: sql<
+          number | null
+        >`(${tasks.response}->>'costMicros')::integer`,
+      })
+      .from(tasks)
+      .where(and(matches(scope, tasks), sql`${tasks.input}->>'planId' = ${id}`))
+      .orderBy(tasks.createdAt, tasks.id);
+    const limitMicros = plan.data.costMicros ?? 0;
+    const usedMicros = receipts.reduce(
+      (total, r) =>
+        total +
+        (r.status === "complete" || r.status === "failed"
+          ? (r.charged ?? r.reserved)
+          : Math.max(r.reserved, r.charged ?? 0)),
+      0,
+    );
+    return {
+      plan: plan.data,
+      usage: {
+        limitMicros,
+        usedMicros,
+        remainingMicros: Math.max(0, limitMicros - usedMicros),
+        receipts,
+      },
+    };
+  }
+  async function purchasePlan(
+    tx: Tx,
+    request: KeywordRequest,
+    planId?: string,
+  ) {
+    const bound = planId ? await investigation(tx, planId) : undefined;
+    const plan = {
+      ...(await prepare(tx, request)),
+      remainingMicros: bound?.usage.remainingMicros,
+    };
     const first = plan.inputs[0]!;
     const reused: string[] = [];
     const domain = first.domain;
-    if (plan.fresh || ["rank", "live"].includes(first.operation))
+    if (bound) {
+      const { plan: saved, usage } = bound;
+      const seeds = normalizeKeywords(
+        saved.seeds.length ? saved.seeds : [saved.topic],
+      );
+      const keyword = first.keywords[0];
+      if (
+        saved.savedOnly ||
+        !saved.sources.includes("dataforseo") ||
+        saved.stopAfter === "plan" ||
+        saved.locality ||
+        saved.from ||
+        saved.to ||
+        saved.device !== "all" ||
+        saved.country !== first.country ||
+        saved.language !== first.language ||
+        !keyword ||
+        !seeds.includes(keyword) ||
+        seeds.length > saved.queryLimit ||
+        (first.operation === "suggestions"
+          ? first.limit !== saved.limit || plan.fresh
+          : first.operation !== "live" ||
+            first.depth !==
+              (saved.depth <= 10 ? 10 : saved.depth <= 30 ? 30 : 100))
+      )
+        throw new WorkspaceError(409, "RESEARCH_PLAN_CHANGED");
+      const prior = usage.receipts.find(
+        (r) => r.keyword === keyword && r.operation === first.operation,
+      );
+      if (prior) return { ...plan, domain, inputs: [], reused: [prior.id] };
+    }
+    if (!bound && (plan.fresh || ["rank", "live"].includes(first.operation)))
       return { ...plan, domain, reused };
     const now = new Date();
     const operations =
@@ -296,14 +385,25 @@ export function keywordService(
                 sql`(input->'keywords') ?| ${sql.param(first.keywords)}::text[]`,
               )
             : eq(tasks.fingerprint, fingerprint(first)),
-          gte(tasks.settledAt, new Date(+now - 30 * day)),
+          gte(
+            tasks.settledAt,
+            new Date(+now - (first.operation === "live" ? day : 30 * day)),
+          ),
+          bound?.plan.freshSince
+            ? gte(tasks.createdAt, new Date(bound.plan.freshSince))
+            : undefined,
         ),
       )
       .orderBy(desc(tasks.settledAt), tasks.id);
     const missing = new Set(first.keywords);
     for (const row of rows) {
       if (!operations) {
-        if (!cacheMatch(row, first, now)) continue;
+        if (
+          first.operation === "live"
+            ? row.input.depth < first.depth || !row.response
+            : !cacheMatch(row, first, now)
+        )
+          continue;
         reused.push(row.id);
         return { ...plan, domain, reused, inputs: [] };
       }
@@ -335,11 +435,11 @@ export function keywordService(
       )
       .digest("base64url");
   }
-  async function quote(raw: KeywordRequest) {
+  async function quote(raw: KeywordRequest, planId?: string) {
     const { key, request, inputs, domain, reused } = await access(
       "spend.read",
       async (tx) => {
-        const plan = await purchasePlan(tx, raw);
+        const plan = await purchasePlan(tx, raw, planId);
         if (plan.inputs.length)
           await collision(tx, scope, plan.inputs.map(fingerprint));
         return plan;
@@ -354,6 +454,7 @@ export function keywordService(
     if (pricing) assertBalance(pricing.balance, key.prior, costMicros);
     const payload = {
       id: randomUUID(),
+      ...(planId && { planId }),
       receiptIds: [...inputs.map((i) => i.tag), ...reused],
       request,
       cached: !inputs.length,
@@ -370,9 +471,10 @@ export function keywordService(
     source: "manual" | "research",
     scheduled: boolean,
   ) {
-    const { inputs, key, domain, reused } = await purchasePlan(
+    const { inputs, key, domain, reused, remainingMicros } = await purchasePlan(
       tx,
       quote.request,
+      quote.planId,
     );
     const signature = sign(quote, key, domain);
     if (
@@ -395,6 +497,8 @@ export function keywordService(
     )
       throw new WorkspaceError(409, "QUOTE_CHANGED");
     if (!inputs.length) return;
+    if (remainingMicros !== undefined && quote.costMicros > remainingMicros)
+      throw new WorkspaceError(409, "RESEARCH_PLAN_LIMIT");
     await collision(tx, scope, inputs.map(fingerprint));
     await tx.insert(tasks).values(
       inputs.map((input, i) => {
@@ -405,6 +509,7 @@ export function keywordService(
           input: {
             ...input,
             tag: id,
+            ...(quote.planId && { planId: quote.planId }),
             ...(source === "research" && { scheduled }),
             maxCostMicros: quote.costMicros / inputs.length,
           },
@@ -550,6 +655,8 @@ export function keywordService(
     projectMarket,
     dashboard: (market: Market | null) => report(market, true),
     recorded: (market: Market | null) => report(market, false),
+    planUsage: (id: string) =>
+      access("spend.read", async (tx) => (await investigation(tx, id)).usage),
     citations: (from: string, to: string, timeZone: string) =>
       access("reports.read", async (tx) => {
         const site = await siteForKeywords(tx, scope);

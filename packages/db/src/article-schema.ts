@@ -41,6 +41,9 @@ export type ArticleStep = {
   retry?: number;
 };
 type Context = {
+  outlineReview?: NonNullable<ArticleDetail["outlineReview"]>;
+  draftOnly?: boolean;
+  continuation?: {stop:"preview"|"pr"|"live"; policyId:string|null};
   formatOptions?: import("./format-selection").TemplateChoices;
   recovery?: import("./article-recovery").ArticleRecovery;
   held?: boolean;

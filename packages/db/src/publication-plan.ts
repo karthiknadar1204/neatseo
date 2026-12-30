@@ -294,6 +294,15 @@ export async function requestPublication(
   );
   const [run] = await tx.select().from(runs).where(where).for("update");
   const native = run?.context.native;
+  const limit = run?.context.continuation;
+  if (automatic && (run?.context.draftOnly || native?.previewOnly || limit?.stop==="preview" || (limit && limit.policyId!==policy?.id))) return null;
+  if (
+    command.action === "publish" &&
+    command.expectedMode &&
+    (command.expectedMode !== (consent(site)?.mode ?? "manual") ||
+      (command.autoMerge && command.expectedMode !== "merge"))
+  )
+    changed();
   if (
     !run ||
     !native ||
@@ -373,7 +382,7 @@ export async function requestPublication(
       source,
       now,
       automatic
-        ? policy?.mode === "merge"
+        ? policy?.mode === "merge" && limit?.stop!=="pr"
         : command.action === "publish" && command.autoMerge,
       command.action === "rollback-pr" ? existing : null,
     );
@@ -382,7 +391,7 @@ export async function requestPublication(
       job.view.costMicros = existing.view.costMicros;
     }
     if (policy) job.policy = policy.id;
-    if (policy?.mode === "request" && native.automatic && scheduledArticle(run))
+    if (!limit && policy?.mode === "request" && native.automatic && scheduledArticle(run))
       job.view.autoMerge = await reserveMerge(
         tx,
         scope,

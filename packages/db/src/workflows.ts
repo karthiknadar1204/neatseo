@@ -68,7 +68,7 @@ export function workflowService(
   );
   const scoped = matches(scope, operations);
 
-  async function history(): Promise<Omit<WorkflowHistory, "service">> {
+  async function history(id?:string): Promise<Omit<WorkflowHistory, "service">> {
     return access("spend.read", async (tx) => {
       const rows = await tx
         .select({
@@ -91,7 +91,7 @@ export function workflowService(
             eq(providerVerifications.id, operations.id),
           ),
         )
-        .where(scoped)
+        .where(id ? and(scoped,eq(operations.id,id)) : scoped)
         .orderBy(
           desc(
             sql`${operations.nextAt} is not null or ${operations.status}='uncertain'`,
@@ -120,6 +120,8 @@ export function workflowService(
         .where(and(scoped, sql`(next_at is not null or ${failed})`));
       const items = rows.map(({ op, supplier, cost }) => ({
         id: op.id,
+        actorId: op.requesterId,
+        submittedAt: op.submittedAt?.toISOString() ?? null,
         mode: op.mode,
         role: op.role,
         model: op.model,

@@ -4638,3 +4638,23 @@ test("scheduled editorial recovery reconciles an uncertain supplemental search w
   expect(retry!.context.publication).toBeUndefined();
   expect(retry!.editorial?.state).toBe("checking");
 });
+
+test("60P · a manual owner can open one PR after review and stale policy confirmation fails", async () => {
+  const { service, request, detail } = await verifiedPatch(2076, true);
+  expect((await service.dashboard()).publishing?.mode).toBe("manual");
+  await expect(
+    service.change({ ...request, expectedMode: "merge" }),
+  ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+  await expect(
+    service.change({ ...request, expectedMode: "manual", autoMerge: true }),
+  ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+  expect((await detail()).publication).toBeNull();
+  await service.change({ ...request, expectedMode: "manual" });
+  const queued = await detail();
+  expect(queued.publication?.autoMerge).toBe(false);
+  expect((await service.dashboard()).publishing?.mode).toBe("manual");
+  await expect(
+    service.change({ ...request, expectedMode: "manual" }),
+  ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+  expect((await detail()).publication?.id).toBe(queued.publication?.id);
+});

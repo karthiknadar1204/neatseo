@@ -468,6 +468,54 @@ test("free phrase expansion keeps modifier order and partial successes without r
   ]);
 });
 
+test("partial searches preserve observations and the charge without proving absence or triggering another purchase", () => {
+  for (const plan of [
+    keywordPlan({ ...input, operation: "snapshot" }),
+    keywordPlan({ ...input, operation: "live" }),
+    rankPlan(id, 6000, true, input.tag),
+  ]) {
+    const data = response(plan, 40106, 0.004, [
+      {
+        items: [
+          { type: "organic", domain: "example.org", rank_absolute: 2 },
+          { type: "organic", domain: "other.org", rank_absolute: 0 },
+        ],
+      },
+    ]);
+    const result = keywordReceipt(plan, data);
+    expect(result).toMatchObject({
+      id,
+      code: 40106,
+      status: "failed",
+      failure: "partial",
+      costMicros: 4000,
+      results: [{ position: 2, domain: "example.org" }],
+    });
+    expect(result.results).toHaveLength(1);
+    expect(result.aiOverview).toBeUndefined();
+    expect(result.forumBlocks).toBeUndefined();
+    expect(result.effectiveDepth).toBeUndefined();
+    expect(retryableRejection(result)).toBeFalse();
+    if (plan.advanced) {
+      const features = response(plan, 40106, 0.004, [
+        {
+          items: [{ type: "ai_overview" }, { type: "discussions_and_forums" }],
+        },
+      ]);
+      expect(keywordReceipt(plan, features)).toMatchObject({
+        aiOverview: true,
+        forumBlocks: 1,
+        failure: "partial",
+      });
+    }
+    const empty = keywordReceipt(plan, response(plan, 40106, 0, []));
+    expect(empty.results).toBeUndefined();
+    expect(retryableRejection(empty)).toBeFalse();
+    data.tasks[0]!.data.tag = crypto.randomUUID();
+    expect(keywordReceipt(plan, data).results).toBeUndefined();
+  }
+});
+
 test("snapshot lookup accepts one successful tagged task and verifies the returned search and charge", () => {
   const plan = keywordPlan({ ...input, operation: "snapshot", depth: 20 });
   const row = {
@@ -516,6 +564,21 @@ test("snapshot lookup accepts one successful tagged task and verifies the return
     keywordReceipt(plan, response(plan, 20000, row.cost, [page])),
   );
   expect(bestRank(recovered!.results!, "example.org")?.position).toBe(2);
+  const partial = snapshotReceipt(plan, list([{ ...row, status: 40106 }]))!;
+  expect(partial).toEqual({ ...lookup, partial: true });
+  expect(snapshotResult(plan, partial, data)).toBeNull();
+  const incomplete = {
+    ...data,
+    tasks_error: 1,
+    tasks: [{ ...resultTask, status_code: 40106 }],
+  };
+  expect(snapshotResult(plan, partial, incomplete)).toMatchObject({
+    status: "failed",
+    failure: "partial",
+    results: [{ position: 2 }],
+    costMicros: 6000,
+  });
+  expect(snapshotResult(plan, partial, { ...incomplete, cost: 0 })).toBeNull();
 
   for (const rows of [
     [],

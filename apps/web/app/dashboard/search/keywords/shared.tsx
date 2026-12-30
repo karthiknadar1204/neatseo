@@ -1,4 +1,5 @@
 import {
+  partialSearch,
   type KeywordDashboard,
   type KeywordOperation,
   type KeywordQuote,
@@ -89,7 +90,11 @@ export function ReceiptStatus({ receipt }: { receipt: KeywordReceipt }) {
       }
       className="capitalize"
     >
-      {status === "uncertain" ? "Needs review" : status}
+      {partialSearch(receipt.response)
+        ? "Partial results"
+        : status === "uncertain"
+          ? "Needs review"
+          : status}
     </Badge>
   );
 }

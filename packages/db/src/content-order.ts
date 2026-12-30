@@ -4,7 +4,11 @@ import type {
   BusinessPriority,
   PageFormat,
 } from "@repo/contracts";
-import { selectedFormat, pageFormatQuestion } from "@repo/contracts";
+import {
+  selectedFormat,
+  pageFormatQuestion,
+  demandScore,
+} from "@repo/contracts";
 import { day } from "./keyword-rules";
 import {
   ideasNeeded,
@@ -23,10 +27,7 @@ type Rankable = Pick<
   Idea,
   "volume" | "difficulty" | "source" | "position" | "createdAt"
 >;
-export function demandScore(row: Pick<Idea, "volume" | "difficulty">) {
-  const kd = Math.min(100, Math.max(0, row.difficulty ?? 50));
-  return Math.max(0, row.volume ?? 0) / (1 + kd / 20);
-}
+export { demandScore };
 export function relevantPriority(
   row: Pick<Idea, "keyword" | "verification">,
   goal: BusinessPriority | null | undefined,
