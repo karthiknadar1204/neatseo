@@ -400,7 +400,11 @@ export function resolveClaim(
         ownerConfidence = opposed.confidence;
       }
     }
-    if (pick && a.confidence > support) {
+    if (
+      pick &&
+      a.confidence > support &&
+      unit.figures.every((n) => numberSupported(n, pick.quote))
+    ) {
       best = pick;
       support = a.confidence;
     }
@@ -499,10 +503,9 @@ export function resolveClaim(
       "The passage provides weak support. Narrow the statement to what the source establishes.",
       support,
       "weak_evidence",
-      unit.figures.every((n) => numberSupported(n, best.quote)) &&
-        (!unit.figures.length ||
-          !unit.links.length ||
-          unit.links.includes(best.url))
+      !unit.figures.length ||
+        !unit.links.length ||
+        unit.links.includes(best.url)
         ? "warning"
         : "block",
     );

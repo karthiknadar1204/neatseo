@@ -1310,6 +1310,34 @@ test("a matching figure guides repairs without validating an unsupported combina
   expect(unrelated.issues[0]?.message).not.toContain("f1");
 });
 
+test("a confident judgment cannot combine figures across passages from the same source", () => {
+  const unit = reviewableClaims(
+    "A group gets 120 GB and 15 imports ([docs.org](https://docs.org/capacity)).",
+    "en",
+  ).units[0]!;
+  const item = evidence.facts[0]!;
+  const facts = [
+    item,
+    { ...item, id: "f2", quote: "Each group receives 15 imports." },
+    { ...item, id: "f3", quote: "The group includes 120 GB and 15 imports." },
+  ];
+  const passages = claimEvidence(unit, { ...evidence, facts }, "en");
+  const judge = (id: string) =>
+    resolveClaim(unit, passages, [
+      { support: selected("p" + passages.findIndex((p) => p.id === id)) },
+    ]);
+  for (const id of ["f1", "f2"]) {
+    expect(judge(id).issues[0]).toMatchObject({
+      code: "unsupported_claim",
+      severity: "block",
+    });
+  }
+  expect(judge("f3").claim).toMatchObject({
+    verdict: "supported",
+    factIds: ["f3"],
+  });
+});
+
 test("weak attribution warns only when the cited passage actually states the figure", () => {
   const weak = [{ support: { ...selected("p0"), confidence: 0.35 } }];
   for (const [amount, level] of [
