@@ -382,9 +382,12 @@ test("owner preferences survive a restart at every step and incomplete setup pre
         page.getByRole("checkbox", { name: "Check rankings weekly" }),
       ).not.toBeChecked();
       await expect(activate).toBeDisabled();
-      await expect(page.getByText(/starts one research run/)).toContainText(
-        "This does not enable recurring research.",
+      await expect(page.getByText(/Run research once when/)).toContainText(
+        "This won’t schedule, write or publish articles. Provider charges may apply.",
       );
+      await expect(
+        page.getByRole("button", { name: "Run research once" }),
+      ).toBeDisabled();
       await expect(
         page.getByText(/GitHub changes still require your permission/),
       ).toBeVisible();
