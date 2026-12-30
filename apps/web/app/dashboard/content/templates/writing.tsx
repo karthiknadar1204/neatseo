@@ -61,9 +61,9 @@ export function Writing({
       )}
       {template.language !== "en" && !template.version && (
         <p className="text-muted-foreground">
-          The starter writes in {languages.of(template.language)} automatically.
-          For a custom template, enter the exact headings and call to action you
-          want in Structure.
+          Neatseo writes headings and calls to action in{" "}
+          {languages.of(template.language)} for each topic. To use fixed
+          wording, edit Structure.
         </p>
       )}
       <Label className="grid gap-2">

@@ -118,8 +118,9 @@ export function TemplateEditor({
             <Badge variant="secondary">{versionName(initial)}</Badge>
           </div>
           <p className="text-muted-foreground">
-            Approval applies to future drafts. Existing drafts keep their
-            original version.
+            {!version
+              ? "This starter works automatically. Approve a custom version to set rules for future drafts."
+              : "Changes apply to future drafts. Existing drafts keep their original version."}
           </p>
         </div>
         <div className="flex flex-wrap items-center gap-2">
@@ -154,7 +155,7 @@ export function TemplateEditor({
           {notice}
         </p>
       )}
-      {invalid && <p role="alert">{invalid}</p>}
+      {invalid && (dirty || version > 0) && <p role="alert">{invalid}</p>}
       {!!conflicts.length && (
         <div
           role="alert"
