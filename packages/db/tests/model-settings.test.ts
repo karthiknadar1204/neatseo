@@ -1,3 +1,4 @@
+import { env } from "node:process";
 import { afterAll, beforeAll, expect, test } from "bun:test";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
@@ -511,3 +512,87 @@ test("judgments require current profile and model pins, retain previous receipts
     runs.judge({ requestKey: randomUUID(), proof: preview!.proof }),
   ).rejects.toMatchObject({ code: "QUOTE_CHANGED" });
 });
+
+test.if(env.NEATSEO_LIVE_TEST === "1" && !!env.NEATSEO_RECOVERY_TEST_KEY)(
+  "a terminated writer and two concurrent recovery workers share one live OpenAI response",
+  async () => {
+    const scope = await project("Interrupted model request");
+    const { workspaceId, projectId } = scope;
+    const { id, version } = await credential(scope, "openai");
+    const identity = Buffer.from(
+      JSON.stringify([workspaceId, projectId, id, owner.id, "openai", version]),
+    );
+    const sealed = sealSecret(identity, env.NEATSEO_RECOVERY_TEST_KEY!, vault);
+    await tenant(api, owner).scoped(
+      workspaceId,
+      projectId,
+      "write",
+      async (tx) => {
+        await tx
+          .update(connections)
+          .set({ sealed })
+          .where(eq(connections.id, id));
+      },
+    );
+    const requestKey = randomUUID();
+    const task = {
+      kind: "generate",
+      format: "text",
+      search: false,
+      maxOutputTokens: 512,
+      instructions:
+        "Write a two sentence introduction to the topic in the input.",
+      state: { topic: "Collecting rainwater in a garden" },
+    } as const;
+    const child = Bun.spawn(
+      [process.execPath, "--no-env-file", "tests/model-background-crash.ts"],
+      {
+        env: {
+          NEATSEO_LIVE_TEST: "1",
+          DATABASE_URL: config.DATABASE_URL,
+          PATH: env.PATH,
+        },
+        stdin: new Blob([
+          JSON.stringify({ actor: owner, scope, vault, requestKey, task }),
+        ]),
+      },
+    );
+    let responseId: string | undefined;
+    try {
+      const deadline = Date.now() + 30000;
+      while (Date.now() < deadline && child.exitCode === null) {
+        const [row] =
+          await db`select attempts->0->>'responseId' as id from model_executions where project_id=${projectId} and request_key=${requestKey} and status='running' and attempts->0->>'status'='202'`;
+        if (row?.id) {
+          responseId = row.id;
+          break;
+        }
+        await Bun.sleep(25);
+      }
+    } finally {
+      if (child.exitCode === null) child.kill("SIGKILL");
+      await child.exited;
+    }
+    expect(responseId).toMatch(/^resp_/);
+    await db`update model_executions set updated_at=now()-interval '5 minutes' where project_id=${projectId} and request_key=${requestKey}`;
+    const recover = () =>
+      modelExecution(api, owner, scope, vault).articleRun(
+        "writer",
+        task,
+        requestKey,
+        async () => {},
+      );
+    const results = await Promise.all([recover(), recover()]);
+    for (const result of [...results, await recover()]) {
+      expect(result.status).toBe("completed");
+      expect(result.attempts).toHaveLength(1);
+      expect(result.attempts[0]?.responseId).toBe(responseId);
+      expect(result.attempts[0]?.usage?.costMicros).toBeGreaterThan(0);
+      expect(result.attempts[0]?.text).toBeTruthy();
+    }
+    const runs =
+      await db`select request_key from model_executions where project_id=${projectId}`;
+    expect(runs).toHaveLength(1);
+  },
+  90000,
+);

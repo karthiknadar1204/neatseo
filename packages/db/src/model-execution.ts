@@ -1,3 +1,10 @@
+import { setTimeout as delay } from "node:timers/promises";
+import {
+  isPending,
+  retrieveBackground,
+  type PendingResponse,
+  submitBackground,
+} from "./model-background";
 import { saveReceipt } from "./checkpoint";
 import {
   ArticleModelError,
@@ -198,6 +205,37 @@ export async function pinnedModelKey(
 }
 const deadlineMs = 180000;
 
+async function collectResponse(
+  pending: PendingResponse,
+  run: Run,
+  key: string,
+  until: number,
+): Promise<ModelAttempt> {
+  const started = Date.now();
+  for (const pause of [0, 1000, 2000, 3000, 5000, 8000, 10000]) {
+    if (Date.now() + pause >= until - 5000) break;
+    if (pause) await delay(pause);
+    const result = await retrieveBackground(
+      pending.route,
+      run.task,
+      key,
+      pending.responseId,
+      10000,
+    );
+    if (!isPending(result))
+      return {
+        ...result,
+        durationMs: pending.durationMs + Date.now() - started,
+      };
+  }
+  if (Date.now() - run.createdAt.getTime() >= 30 * 60000)
+    return { ...pending, status: null };
+  throw new ArticleWait(
+    "Waiting for the original model response.",
+    new Date(Date.now() + 10000),
+  );
+}
+
 export function modelExecution(
   database: Database,
   actor: CurrentUser,
@@ -290,6 +328,25 @@ export function modelExecution(
             );
           throw new WorkspaceError(409, "REQUEST_CONFLICT");
         }
+        const pending = prior.attempts.at(-1);
+        if (
+          article &&
+          isPending(pending) &&
+          (prior.status === "running" || prior.status === "uncertain")
+        ) {
+          const current = await build(tx);
+          if (
+            !current ||
+            proof(current) !== proof(prior) ||
+            ![current.plan.primary, current.plan.fallback].some(
+              (pin) => pin && digest(pin) === digest(pending.route),
+            )
+          )
+            throw new WorkspaceError(409, "QUOTE_CHANGED");
+          const key = await pinnedModelKey(tx, scope, pending.route, vaultKey);
+          if (!key) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+          return { run: prior, start: true as const, key, pending };
+        }
         return { run: prior, start: false as const };
       }
       if (role === "judge" || role === "extractor") {
@@ -341,19 +398,52 @@ export function modelExecution(
         .onConflictDoNothing()
         .returning();
       if (!run) throw new WorkspaceError(409, "REQUEST_CONFLICT");
-      return { run, start: true as const, key };
+      return { run, start: true as const, key, pending: null };
     });
     const { run } = admission;
     if (!admission.start) return run;
     const { plan, task } = run;
     const until = Date.now() + deadlineMs;
-    const attempts: ModelAttempt[] = [];
-    let next = nextAttempt(task, plan, attempts, deadlineMs);
     let saved = run;
+    const attempts = [...run.attempts];
+    async function persist(status: Run["status"]) {
+      return saveReceipt(() =>
+        access("spend.write", async (tx) => {
+          const [updated] = await tx
+            .update(runs)
+            .set({ status, attempts, updatedAt: new Date() })
+            .where(
+              and(
+                match,
+                eq(runs.requesterId, actor.id),
+                eq(runs.role, role),
+                isPending(saved.attempts.at(-1))
+                  ? sql`${runs.status} in ('running','uncertain')`
+                  : eq(runs.status, saved.status),
+                sql`${runs.attempts} = ${JSON.stringify(saved.attempts)}::jsonb`,
+              ),
+            )
+            .returning();
+          if (updated) return { row: updated, written: true };
+          const [prior] = await tx.select().from(runs).where(match);
+          if (
+            prior?.requesterId === actor.id &&
+            prior.role === role &&
+            same(prior)
+          )
+            return { row: prior, written: false };
+          throw new WorkspaceError(409, "REQUEST_CONFLICT");
+        }),
+      );
+    }
+    let pending = admission.pending;
+    let next = pending
+      ? { route: pending.route, retry: false }
+      : nextAttempt(task, plan, attempts, deadlineMs);
     while (next) {
       const { route, retry } = next;
       let key = admission.key;
-      if (attempts.length) {
+      if (!pending && attempts.length) {
         try {
           key = await admit(async (tx) => {
             const current = await build(tx);
@@ -386,18 +476,41 @@ export function modelExecution(
           until - Date.now() - 5000,
         ),
       );
-      const attempt: ModelAttempt = key
-        ? await submitModel(
-            route,
-            task,
-            plan.effort,
-            key,
-            randomUUID(),
-            retry,
-            timeout,
-          )
-        : { ...unconfirmed(route, 0, null), failure: "unavailable" };
-      attempts.push(attempt);
+      if (!pending) {
+        const submit =
+          article && route.supplier === "openai"
+            ? submitBackground
+            : submitModel;
+        const result: ModelAttempt = key
+          ? await submit(
+              route,
+              task,
+              plan.effort,
+              key,
+              randomUUID(),
+              retry,
+              timeout,
+            )
+          : { ...unconfirmed(route, 0, null), failure: "unavailable" };
+        attempts.push(result);
+        if (isPending(result)) {
+          const checkpoint = await persist("running");
+          saved = checkpoint.row;
+          if (!checkpoint.written) return saved;
+          pending = result;
+        }
+      }
+      if (pending) {
+        if (!key) throw new WorkspaceError(409, "CONNECTION_UNAVAILABLE");
+        attempts[attempts.length - 1] = await collectResponse(
+          pending,
+          run,
+          key,
+          until,
+        );
+        pending = null;
+      }
+      const attempt = attempts.at(-1)!;
       next = nextAttempt(task, plan, attempts, until - Date.now());
       const status = next
         ? "running"
@@ -406,33 +519,9 @@ export function modelExecution(
           : attempt.failure === "uncertain"
             ? "uncertain"
             : "failed";
-      saved = await saveReceipt(() =>
-        access("spend.write", async (tx) => {
-          const [updated] = await tx
-            .update(runs)
-            .set({ status, attempts, updatedAt: new Date() })
-            .where(
-              and(
-                match,
-                eq(runs.requesterId, actor.id),
-                eq(runs.role, role),
-                eq(runs.status, "running"),
-                sql`jsonb_array_length(${runs.attempts})=${attempts.length - 1}`,
-              ),
-            )
-            .returning();
-          if (updated) return updated;
-          const [prior] = await tx.select().from(runs).where(match);
-          if (
-            prior?.requesterId === actor.id &&
-            prior.role === role &&
-            prior.status === status &&
-            digest(prior.attempts) === digest(attempts)
-          )
-            return prior;
-          throw new WorkspaceError(409, "REQUEST_CONFLICT");
-        }),
-      );
+      const settled = await persist(status);
+      saved = settled.row;
+      if (!settled.written) return saved;
     }
     return saved;
   }
