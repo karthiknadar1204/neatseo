@@ -26,6 +26,7 @@ export function TopPosts({
   const [period, setPeriod] = useState<OverviewPeriod>(defaultOverviewPeriod);
   const [expanded, setExpanded] = useState(false);
   const rows = posts[period] ?? [];
+  const mostImpressions = Math.max(1, ...rows.map((row) => row.impressions));
   if (!Object.values(posts).some((group) => group.length)) return null;
   return (
     <section aria-label="Top posts" className="@container grid min-w-0 gap-3">
@@ -60,7 +61,15 @@ export function TopPosts({
                     <span className="row-span-2 text-sm text-muted-foreground @xl:row-span-1">
                       {i + 1}
                     </span>
-                    <span className="flex min-w-0 items-center gap-1 font-medium group-hover:text-chart-1">
+                    <span className="relative isolate flex min-w-0 items-center gap-1 px-2.5 py-1.5 font-medium group-hover:text-chart-1">
+                      <span
+                        aria-hidden
+                        className="absolute inset-y-0 left-0 -z-10 rounded-md bg-chart-1/7 group-hover:bg-chart-1/12"
+                        style={{
+                          width:
+                            (post.impressions / mostImpressions) * 100 + "%",
+                        }}
+                      />
                       <span
                         className="line-clamp-2 wrap-anywhere"
                         title={post.title}

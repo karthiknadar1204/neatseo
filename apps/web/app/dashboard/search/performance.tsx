@@ -14,9 +14,8 @@ import { Activity, ChartColumn, Clock3, MousePointerClick } from "lucide-react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import { Card } from "@/components/ui/card";
-import { cn } from "@/lib/utils";
 import { chartSeries } from "../content/seo-series";
-import { SearchTrend } from "./search-trend";
+import { MetricButton, SearchTrend } from "./search-trend";
 import { keywordContext } from "./analytics-nav";
 import {
   Table,
@@ -197,35 +196,16 @@ export function SearchChart({
         aria-label="Chart metric"
         className="grid grid-cols-2 gap-1 sm:grid-cols-4 sm:gap-2"
       >
-        {metrics.map((item) => {
-          const n = r.metrics[item.key],
-            previous = baseline?.[item.key];
-          const format = item.key === "ctr" ? rate : amount;
-          return (
-            <Button
-              key={item.key}
-              variant="ghost"
-              onClick={() => select(item)}
-              aria-pressed={item.key === metric.key}
-              className="grid h-auto min-w-0 justify-start gap-1 px-2 py-2 text-left tabular-nums aria-pressed:bg-secondary sm:px-3"
-            >
-              <span className="flex items-center gap-1.5 text-xs font-normal text-muted-foreground">
-                <span
-                  className={cn("size-2 rounded-full bg-current", item.color)}
-                />
-                {item.label}
-              </span>
-              <span className="text-xl font-medium tracking-tight sm:text-2xl">
-                {r.reportedDays ? format(n) : "—"}
-              </span>
-              {baseline && (
-                <span className="text-xs font-normal text-muted-foreground">
-                  Previously {format(previous ?? null)}
-                </span>
-              )}
-            </Button>
-          );
-        })}
+        {metrics.map((item) => (
+          <MetricButton
+            key={item.key}
+            metric={item}
+            active={metric.key === item.key}
+            count={r.reportedDays ? r.metrics[item.key] : null}
+            previous={baseline?.[item.key]}
+            onSelect={() => select(item)}
+          />
+        ))}
       </div>
       {r.reportedDays || series.published ? (
         <>
@@ -362,7 +342,7 @@ export function Performance({
       </div>
       <div className="flex flex-wrap items-center gap-x-4 gap-y-2 border-t bg-muted/20 px-4 py-3 text-sm sm:px-6">
         <span className="inline-flex items-center gap-2 font-medium">
-          <Activity className="size-4 text-emerald-500" />
+          <Activity className="size-4 text-chart-3" />
           Last 24 hours
         </span>
         {rolling?.current.hours ? (

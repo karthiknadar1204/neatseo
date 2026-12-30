@@ -1,4 +1,5 @@
 import type { ResearchDashboard, ResearchReport } from "@repo/contracts";
+import { Info } from "lucide-react";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
 import {
@@ -68,9 +69,13 @@ export function Outcome({
   return (
     <>
       {notes.length > 0 && (
-        <p role="status" className="max-w-prose text-sm text-muted-foreground">
-          {notes.join(" ")}
-        </p>
+        <div
+          role="status"
+          className="flex items-start gap-2 rounded-lg bg-muted/60 px-3 py-2.5 text-[13px] leading-5 text-muted-foreground"
+        >
+          <Info aria-hidden className="mt-0.5 size-4 shrink-0" />
+          <p>{notes.join(" ")}</p>
+        </div>
       )}
       {path && run.canResume && run.status === "failed" && run.finishedAt && (
         <ResumeResearch
@@ -81,8 +86,8 @@ export function Outcome({
         />
       )}
       {recorded && (
-        <Card className="grid min-w-0 grid-cols-1 gap-4 px-4 tabular-nums md:grid-cols-[2fr_3fr] md:gap-6 md:px-6">
-          <dl className="grid content-center gap-2.5 border-b pb-4 md:border-r md:border-b-0 md:pr-6 md:pb-0">
+        <Card className="grid min-w-0 grid-cols-1 gap-4 px-4 tabular-nums xl:grid-cols-[3fr_2fr] xl:gap-6 xl:px-6">
+          <dl className="grid grid-cols-3 content-center gap-2.5 border-b pb-4 xl:border-r xl:border-b-0 xl:pr-6 xl:pb-0">
             {(
               [
                 ["Keyword measurements", run.measured],
@@ -90,12 +95,13 @@ export function Outcome({
                 ["Ranking shortlist", run.shortlist.length],
               ] as const
             ).map(([name, value]) => (
-              <div
-                key={name}
-                className="flex items-baseline justify-between gap-2"
-              >
-                <dt className="text-muted-foreground">{name}</dt>
-                <dd className="font-medium">{amount(value)}</dd>
+              <div key={name} className="flex min-w-0 flex-col gap-1.5">
+                <dt className="text-xs font-medium text-muted-foreground">
+                  {name}
+                </dt>
+                <dd className="mt-auto text-xl font-semibold tracking-tight sm:text-[1.75rem]">
+                  {amount(value)}
+                </dd>
               </div>
             ))}
           </dl>

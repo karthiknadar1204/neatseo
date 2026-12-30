@@ -2,6 +2,7 @@
 import Link from "next/link";
 import { useId, useState } from "react";
 import { articleHref, projectHref } from "@/app/routes";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import type { SeoSeries } from "../content/seo-series";
 import { amount, rate, dateLabel, compact } from "./search-format";
@@ -25,6 +26,98 @@ function periodLabel(period: Period) {
     : start + " – " + dateLabel(period.to);
 }
 
+export function MetricButton({
+  metric,
+  count,
+  previous,
+  active,
+  onSelect,
+}: {
+  metric: Metric;
+  count: number | null;
+  previous?: number | null;
+  active: boolean;
+  onSelect: () => void;
+}) {
+  const format = metric.key === "ctr" ? rate : amount;
+  const label = format(count);
+  return (
+    <Button
+      variant="ghost"
+      onClick={onSelect}
+      aria-pressed={active}
+      className="relative grid h-auto min-w-0 content-start justify-start justify-items-start gap-1 overflow-hidden px-1.5 py-2.5 text-left tabular-nums sm:px-3.5"
+    >
+      <span
+        aria-hidden
+        className={cn(
+          "absolute inset-0 rounded-[inherit]",
+          metric.color,
+          active && "bg-current/5 ring-1 ring-current/25 ring-inset",
+        )}
+      />
+      <span className="relative flex items-center gap-1.5 text-[11px] font-medium text-muted-foreground sm:text-xs lg:text-[13px]">
+        <span
+          aria-hidden
+          className={cn(
+            "hidden size-2 rounded-full lg:block",
+            metric.color,
+            active ? "bg-current" : "border-[1.5px] border-current",
+          )}
+        />
+        {metric.label}
+      </span>
+      <span
+        className={cn(
+          "relative text-xl font-semibold tracking-tight sm:text-[1.75rem] sm:leading-tight",
+          active && metric.color,
+        )}
+        title={label}
+      >
+        {count !== null && count >= 10000 ? (
+          <>
+            <span className="lg:hidden">{compact.format(count)}</span>
+            <span className="hidden lg:inline">{label}</span>
+          </>
+        ) : (
+          label
+        )}
+      </span>
+      {previous !== undefined && (
+        <span className="relative text-xs font-normal text-muted-foreground">
+          Previously {format(previous)}
+        </span>
+      )}
+    </Button>
+  );
+}
+
+function trendScale(peak: number, key: Metric["key"]) {
+  const position = key === "position";
+  const range = position ? peak - 1 : peak;
+  const minimum = key === "ctr" ? 0.0001 : 1;
+  const raw = Math.max(range / 4, minimum);
+  const base = Math.pow(10, Math.floor(Math.log10(raw)));
+  const step = base * ([1, 2, 3, 4, 5, 10].find((n) => n * base >= raw) ?? 10);
+  const intervals = Math.max(1, Math.ceil(range / step));
+  const limit =
+    key === "ctr" ? Math.min(1, intervals * step) : intervals * step;
+  const height = (n: number) =>
+    position ? 100 - ((n - 1) / limit) * 100 : (n / limit) * 100;
+  const ticks = Array.from({ length: intervals + 1 }, (_, index) => {
+    const v = (index * limit) / intervals;
+    return {
+      bottom: height(position ? v + 1 : v),
+      text: position
+        ? "#" + compact.format(v + 1)
+        : key === "ctr"
+          ? rate(v)
+          : compact.format(v),
+    };
+  });
+  return { height, ticks };
+}
+
 export function SearchTrend({
   context,
   series,
@@ -45,10 +138,8 @@ export function SearchTrend({
   const peak = Math.max(0, ...numbers.map((v) => v ?? 0));
   const position = metric.key === "position";
   const format = metric.key === "ctr" ? rate : amount;
-  const height = (n: number) =>
-    position
-      ? 100 - ((n - 1) / Math.max(1, peak - 1)) * 100
-      : (n / (peak || 1)) * 100;
+  const { height, ticks } = trendScale(peak, metric.key);
+  const measured = numbers.some((n) => n !== null);
   const x = (i: number) => ((i + 0.5) * 100) / buckets.length;
   const segments: string[][] = [];
   if (!articles) {
@@ -59,12 +150,30 @@ export function SearchTrend({
     });
   }
   return (
-    <div className="grid gap-2 text-xs text-muted-foreground">
+    <div className="grid min-w-0 gap-4 pr-1 pl-11 text-xs text-muted-foreground tabular-nums">
       <div
-        className="relative mx-1 mt-2 flex h-36 border-y bg-[linear-gradient(to_bottom,var(--border)_1px,transparent_1px)] bg-size-[100%_50%] sm:h-44"
+        className="relative mt-2 flex h-36 sm:h-48"
         onMouseLeave={() => setPoint(null)}
         onBlur={() => setPoint(null)}
       >
+        {measured ? (
+          ticks.map((tick) => (
+            <div
+              key={tick.bottom}
+              aria-hidden
+              className="pointer-events-none absolute inset-x-0 border-t border-dashed"
+              style={{ bottom: tick.bottom + "%" }}
+            >
+              <span className="absolute right-full -translate-y-1/2 pr-2.5 text-[11px] whitespace-nowrap">
+                {tick.text}
+              </span>
+            </div>
+          ))
+        ) : (
+          <div className="pointer-events-none absolute inset-0 grid place-items-center border-y border-dashed text-center">
+            No {metric.label.toLowerCase()} data for these dates.
+          </div>
+        )}
         <svg
           aria-hidden
           className={cn(
@@ -76,8 +185,8 @@ export function SearchTrend({
         >
           <defs>
             <linearGradient id={gradient} x2="0" y2="1">
-              <stop stopColor="currentColor" stopOpacity=".28" />
-              <stop offset="1" stopColor="currentColor" stopOpacity=".02" />
+              <stop stopColor="currentColor" stopOpacity=".17" />
+              <stop offset="1" stopColor="currentColor" stopOpacity=".01" />
             </linearGradient>
           </defs>
           {segments.map((points) => {
@@ -94,7 +203,7 @@ export function SearchTrend({
                   points={points.join(" ")}
                   fill="none"
                   stroke="currentColor"
-                  strokeWidth="2"
+                  strokeWidth="2.25"
                   vectorEffect="non-scaling-stroke"
                   strokeLinejoin="round"
                   strokeLinecap="round"
@@ -103,13 +212,6 @@ export function SearchTrend({
             );
           })}
         </svg>
-        <span className="pointer-events-none absolute -top-2 left-0 rounded-sm bg-card pr-1">
-          {position
-            ? "#1"
-            : metric.key === "ctr"
-              ? rate(peak)
-              : compact.format(peak)}
-        </span>
         {buckets.map((period, i) => {
           const count = numbers[i];
           const article =
@@ -146,11 +248,12 @@ export function SearchTrend({
               href={href}
               prefetch={false}
               aria-label={label}
-              tabIndex={i === (point ?? buckets.length - 1) ? 0 : -1}
+              tabIndex={i === (selected ? point : buckets.length - 1) ? 0 : -1}
               className={cn(
                 "relative flex min-w-0 flex-1 items-end justify-center focus-visible:outline-offset-0",
                 metric.color,
-                point === i && "bg-current/10",
+                point === i &&
+                  "before:absolute before:inset-y-0 before:border-l before:border-dashed before:border-current/60",
               )}
               onMouseEnter={() => setPoint(i)}
               onFocus={() => setPoint(i)}
@@ -184,7 +287,7 @@ export function SearchTrend({
                   (point === i ||
                     (numbers[i - 1] == null && numbers[i + 1] == null)) && (
                     <span
-                      className="absolute size-2 translate-y-1/2 rounded-full bg-current ring-2 ring-card"
+                      className="absolute size-2.5 translate-y-1/2 rounded-full border-2 border-card bg-current shadow-sm ring-2 ring-current/10"
                       style={{ bottom: height(count) + "%" }}
                     />
                   )
@@ -235,6 +338,11 @@ export function SearchTrend({
       </div>
       <div className="flex justify-between text-[11px]">
         <span>{dateLabel(series.from)}</span>
+        {buckets.length >= 5 && (
+          <span className="hidden sm:inline">
+            {dateLabel(buckets[Math.floor(buckets.length / 2)]!.from)}
+          </span>
+        )}
         {series.to !== series.from && <span>{dateLabel(series.to)}</span>}
       </div>
     </div>

@@ -11,6 +11,7 @@ import { RefreshCw, Telescope, SlidersHorizontal } from "lucide-react";
 import { useRouter } from "next/navigation";
 import { useState, useTransition } from "react";
 import { Button } from "@/components/ui/button";
+import { dateLabel } from "../dashboard/search/search-format";
 import { SectionNav } from "../dashboard/section-nav";
 import { useRefresh } from "../dashboard/refresh";
 import { Citations } from "./citations";
@@ -165,9 +166,7 @@ export function Visibility({
     <div className="grid min-w-0 grid-cols-1 gap-6">
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div>
-          <h1 className="text-2xl font-semibold tracking-tight">
-            AI visibility
-          </h1>
+          <h1>AI visibility</h1>
           <p className="mt-1 text-sm text-muted-foreground">
             {last ? (
               <>
@@ -197,7 +196,7 @@ export function Visibility({
             disabled={pending}
             onClick={reload}
           >
-            <RefreshCw className={pending ? "animate-spin" : ""} />
+            <RefreshCw className={pending ? "motion-safe:animate-spin" : ""} />
           </Button>
           <Planner
             path={path}
@@ -225,14 +224,27 @@ export function Visibility({
           ),
         }))}
       />
-      <div className="grid gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-3">
+      <div className="grid min-w-0 gap-3">
+        <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
           <div className="grid gap-1">
-            <h2 className="text-xl font-medium tracking-tight">
+            <h2
+              className={
+                current === "Overview" && selected
+                  ? "sr-only"
+                  : "text-lg font-semibold tracking-tight"
+              }
+            >
               {citations ? "Cited sources" : current}
             </h2>
+            {current === "Overview" && selected && (
+              <p className="text-sm font-medium">
+                {selected.market} ·{" "}
+                {kinds.find((k) => k.value === selected.kind)?.label} ·{" "}
+                {tracks.find((t) => t.value === selected.track)?.label}
+              </p>
+            )}
             <p className="text-xs text-muted-foreground">
-              {data.from} – {data.to} · {data.timeZone}
+              {dateLabel(data.from)} – {dateLabel(data.to)} · {data.timeZone}
             </p>
           </div>
           <div className="flex min-w-0 flex-wrap items-center gap-2">
@@ -280,7 +292,7 @@ export function Visibility({
         </div>
         {selected &&
           (showFilters ? (
-            <div className="flex flex-wrap gap-3 sm:justify-end">
+            <div className="grid min-w-0 gap-3 rounded-lg border bg-muted/40 p-3 sm:grid-cols-3">
               <Choice
                 label="Market"
                 options={markets}
@@ -301,22 +313,24 @@ export function Visibility({
               />
             </div>
           ) : (
-            <p className="text-xs text-muted-foreground">
-              {selected.market} ·{" "}
-              {kinds.find((k) => k.value === selected.kind)?.label} ·{" "}
-              {tracks.find((t) => t.value === selected.track)?.label}
-            </p>
+            current !== "Overview" && (
+              <p className="text-xs text-muted-foreground">
+                {selected.market} ·{" "}
+                {kinds.find((k) => k.value === selected.kind)?.label} ·{" "}
+                {tracks.find((t) => t.value === selected.track)?.label}
+              </p>
+            )
           ))}
       </div>
       {!samples.length ? (
-        <div className="grid justify-items-center gap-3 rounded-xl border border-dashed px-5 py-10 text-center">
-          <Telescope className="size-6 text-muted-foreground" />
+        <div className="grid justify-items-center gap-2 rounded-xl border bg-card px-5 py-16 text-center">
+          <Telescope className="mb-2 size-7 text-primary" />
           <h2 className="font-medium">No samples in this view</h2>
           <p className="max-w-md text-sm text-muted-foreground">
             {data.options.length
               ? "Choose another period or channel to see earlier checks."
               : can(role, "spend")
-                ? "Choose Set up monitoring to generate buyer questions, identify competitors and preview weekly checks. Use Plan a check for a custom run."
+                ? "Set up monitoring to track your brand each week, or plan a single check with your own questions."
                 : "Your workspace owner can start a check. Results appear here once a question runs."}
           </p>
         </div>

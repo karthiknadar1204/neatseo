@@ -4,7 +4,7 @@ import {
   type ResearchCandidate,
   type ResearchReport,
 } from "@repo/contracts";
-import { ChevronRight, History, RefreshCw, Search } from "lucide-react";
+import { ChevronRight, Globe2, History, RefreshCw, Search } from "lucide-react";
 import Link from "next/link";
 import { projectHref } from "../../../routes";
 import { useSearchParams } from "next/navigation";
@@ -104,8 +104,8 @@ function Candidates({ run }: { run: ResearchReport }) {
     <div className="grid min-w-0 grid-cols-1 gap-3">
       <h3>{run.shadow ? "Projected decisions" : "Original decisions"}</h3>
       <div className="flex flex-wrap items-center gap-2">
-        <div className="relative mr-auto min-w-0 max-w-sm flex-1 max-sm:min-w-full">
-          <Search className="absolute top-2 left-3 size-4 text-muted-foreground" />
+        <div className="relative mr-auto min-w-0 grow basis-60 max-sm:min-w-full">
+          <Search className="pointer-events-none absolute top-1/2 left-3 size-4 -translate-y-1/2 text-muted-foreground" />
           <Input
             aria-label="Filter research"
             placeholder="Search keywords, topics or reasons"
@@ -138,64 +138,68 @@ function Candidates({ run }: { run: ResearchReport }) {
           No matching keywords.
         </p>
       ) : (
-        <Table
-          aria-label="Research decisions"
-          className={css.readings + " text-right tabular-nums"}
-        >
-          <TableHeader>
-            <TableRow>
-              <TableHead>Keyword</TableHead>
-              {["Volume", "Difficulty", "Order"].map((label) => (
-                <TableHead key={label} className="text-right">
-                  {label}
-                </TableHead>
-              ))}
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {rows.slice(0, limit).map((c, i) => (
-              <TableRow key={i}>
-                <TableCell className="w-full text-left">
-                  <Button
-                    variant="ghost"
-                    aria-label={c.keyword}
-                    onClick={() => inspect(c)}
-                    className="h-auto w-full justify-between px-0 text-left whitespace-normal hover:bg-transparent"
-                  >
-                    <span className="grid gap-1.5 wrap-anywhere">
-                      <span className="hover:underline">{c.keyword}</span>
-                      <span className="flex flex-wrap items-center gap-2 text-xs font-normal text-muted-foreground">
-                        <Badge
-                          variant={
-                            c.status === "approved" ? "secondary" : "outline"
-                          }
-                        >
-                          {c.reviewRequired
-                            ? "Needs approval"
-                            : statuses[c.status]}
-                        </Badge>
-                        {c.priority && <PriorityBadge />}
-                        {c.source === "search" ? "Search Console" : c.cluster}
-                      </span>
-                    </span>
-                    <ChevronRight className="text-muted-foreground" />
-                  </Button>
-                </TableCell>
-                <TableCell data-label="Volume">
-                  {c.reviewRequired && c.volume === null
-                    ? "Unknown"
-                    : amount(c.volume)}
-                </TableCell>
-                <TableCell data-label="Difficulty">
-                  {c.reviewRequired && c.difficulty === null
-                    ? "Unknown"
-                    : amount(c.difficulty)}
-                </TableCell>
-                <TableCell data-label="Order">{amount(c[ranking])}</TableCell>
+        <div className="min-w-0 overflow-hidden rounded-xl border">
+          <Table
+            aria-label="Research decisions"
+            className={css.readings + " text-right tabular-nums"}
+          >
+            <TableHeader>
+              <TableRow>
+                <TableHead>Keyword</TableHead>
+                {["Volume", "Difficulty", "Order"].map((label) => (
+                  <TableHead key={label} className="text-right">
+                    {label}
+                  </TableHead>
+                ))}
               </TableRow>
-            ))}
-          </TableBody>
-        </Table>
+            </TableHeader>
+            <TableBody>
+              {rows.slice(0, limit).map((c, i) => (
+                <TableRow key={i}>
+                  <TableCell className="w-full text-left">
+                    <Button
+                      variant="ghost"
+                      aria-label={c.keyword}
+                      onClick={() => inspect(c)}
+                      className="h-auto w-full justify-between px-0 text-left whitespace-normal hover:bg-transparent"
+                    >
+                      <span className="grid gap-1.5 wrap-anywhere">
+                        <span className="font-medium hover:text-primary hover:underline">
+                          {c.keyword}
+                        </span>
+                        <span className="flex flex-wrap items-center gap-2 text-xs font-normal text-muted-foreground">
+                          <Badge
+                            variant={
+                              c.status === "approved" ? "secondary" : "outline"
+                            }
+                          >
+                            {c.reviewRequired
+                              ? "Needs approval"
+                              : statuses[c.status]}
+                          </Badge>
+                          {c.priority && <PriorityBadge />}
+                          {c.source === "search" ? "Search Console" : c.cluster}
+                        </span>
+                      </span>
+                      <ChevronRight className="text-muted-foreground" />
+                    </Button>
+                  </TableCell>
+                  <TableCell data-label="Volume">
+                    {c.reviewRequired && c.volume === null
+                      ? "Unknown"
+                      : amount(c.volume)}
+                  </TableCell>
+                  <TableCell data-label="Difficulty">
+                    {c.reviewRequired && c.difficulty === null
+                      ? "Unknown"
+                      : amount(c.difficulty)}
+                  </TableCell>
+                  <TableCell data-label="Order">{amount(c[ranking])}</TableCell>
+                </TableRow>
+              ))}
+            </TableBody>
+          </Table>
+        </div>
       )}
       {rows.length > limit && (
         <Button
@@ -274,7 +278,10 @@ export function Workspace({ path, base, data, refresh }: Props) {
           <div className="grid gap-1">
             <h2>Topic research</h2>
             <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
-              <span>{market}</span>
+              <span className="inline-flex items-center gap-1.5">
+                <Globe2 className="size-3.5" aria-hidden />
+                {market}
+              </span>
               <span>
                 {readiness.inventory} of {readiness.backlog} ideas
               </span>
@@ -290,7 +297,7 @@ export function Workspace({ path, base, data, refresh }: Props) {
               )}
             </div>
           </div>
-          <div className="flex flex-wrap items-center gap-1">
+          <div className="flex flex-wrap items-center gap-2">
             {data.canManage && (
               <Controls
                 path={path}
@@ -335,7 +342,7 @@ export function Workspace({ path, base, data, refresh }: Props) {
         {busy && (
           <div
             role="status"
-            className="flex flex-wrap items-center gap-2 text-sm"
+            className="flex flex-wrap items-center gap-2 rounded-lg bg-primary/5 px-3 py-2 text-sm"
           >
             <RunStatus run={busy} />
             {busy.step ?? "Preparing research"}
@@ -407,12 +414,13 @@ export function Workspace({ path, base, data, refresh }: Props) {
           {run.candidates.length > 0 && <Candidates key={run.id} run={run} />}
         </>
       ) : (
-        <Card className="gap-2 p-5">
+        <Card className="grid justify-items-center gap-2 px-5 py-12 text-center shadow-none">
+          <Search aria-hidden className="mb-2 size-6 text-primary" />
           <h3>Find topics your buyers search for</h3>
-          <p className="max-w-xl text-muted-foreground">
-            Research checks your pages and Search Console queries, measures
-            demand and compares competing results. You can inspect every
-            decision here.
+          <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
+            Research uses your pages and Google searches to compare demand and
+            competition. The first run will show which topics made the queue and
+            why.
           </p>
         </Card>
       )}

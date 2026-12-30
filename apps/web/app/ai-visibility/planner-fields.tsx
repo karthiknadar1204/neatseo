@@ -28,7 +28,7 @@ export function Choice({
   change: (v: string) => void;
 }) {
   return (
-    <div className="grid min-w-0 gap-1.5 text-xs text-muted-foreground">
+    <div className="grid min-w-0 max-w-full gap-1.5 text-xs text-muted-foreground">
       {!compact && label}
       <Select
         value={value}

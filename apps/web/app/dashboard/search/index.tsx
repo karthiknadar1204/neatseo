@@ -10,6 +10,9 @@ import {
 import {
   ArrowUpRight,
   CalendarDays,
+  ChartNoAxesCombined,
+  Globe2,
+  MonitorSmartphone,
   Check,
   Lightbulb,
   RefreshCw,
@@ -89,9 +92,14 @@ function Dimension({
       items={items}
     >
       <SelectTrigger aria-label={name === "country" ? "Country" : "Device"}>
+        {name === "country" ? (
+          <Globe2 aria-hidden />
+        ) : (
+          <MonitorSmartphone aria-hidden />
+        )}
         <SelectValue />
       </SelectTrigger>
-      <SelectContent>
+      <SelectContent alignItemWithTrigger={false}>
         {items.map((item) => (
           <SelectItem key={item.value} value={item.value}>
             {item.label}
@@ -550,7 +558,9 @@ export function SearchView({ data, filters, path, base }: Props) {
                 }
               >
                 <RefreshCw
-                  className={pending || importing(link) ? "animate-spin" : ""}
+                  className={
+                    pending || importing(link) ? "motion-safe:animate-spin" : ""
+                  }
                 />
                 Sync
               </Button>
@@ -574,10 +584,23 @@ export function SearchView({ data, filters, path, base }: Props) {
               )}
               <TrafficSummary data={data} settings={settings} />
               <Signals r={r} base={base} key={base + r.from + r.to} />
-              <Card className="p-6 text-sm">
-                Connect a matching Search Console property to see clicks,
-                impressions, rankings and Google indexing. Research can begin
-                before traffic arrives.
+              <Card className="grid justify-items-center gap-2 px-5 py-14 text-center shadow-none">
+                <ChartNoAxesCombined
+                  aria-hidden
+                  className="mb-2 size-7 text-primary"
+                />
+                <h2>Google search performance</h2>
+                <p className="max-w-md text-sm leading-relaxed text-muted-foreground">
+                  {manage
+                    ? "Connect Search Console to see clicks, impressions and rankings for this site."
+                    : "Ask your project owner to connect Search Console to see clicks, impressions and rankings."}
+                </p>
+                <Link
+                  href={projectHref(base, "/queue", { section: "research" })}
+                  className={buttonVariants({ variant: "link", size: "sm" })}
+                >
+                  Explore topic research <ArrowUpRight />
+                </Link>
               </Card>
             </>
           ) : (

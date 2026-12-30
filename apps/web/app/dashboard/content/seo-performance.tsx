@@ -1,16 +1,21 @@
 "use client";
 
 import { defaultOverviewPeriod, type OverviewPeriod } from "@repo/contracts";
-import { ArrowUpRight } from "lucide-react";
+import { ArrowUpRight, ChartNoAxesCombined } from "lucide-react";
 import Link from "next/link";
 import { useState } from "react";
 import { projectHref } from "@/app/routes";
-import { Button, buttonVariants } from "@/components/ui/button";
-import { Card } from "@/components/ui/card";
+import { buttonVariants } from "@/components/ui/button";
+import {
+  Card,
+  CardHeader,
+  CardContent,
+  CardFooter,
+} from "@/components/ui/card";
 import { SeoPeriod } from "./seo-period";
 import { cn } from "@/lib/utils";
-import { amount, compact, dateLabel } from "../search/search-format";
-import { SearchTrend } from "../search/search-trend";
+import { amount, dateLabel } from "../search/search-format";
+import { MetricButton, SearchTrend } from "../search/search-trend";
 import { searchSeries, type SeoProps } from "./seo-series";
 
 const metrics = [
@@ -32,16 +37,17 @@ export function SeoPerformance({ seo, base }: SeoProps) {
     !(clicks || seo.daily.some((day) => day.impressions > 0))
   ) {
     return (
-      <Card className="flex flex-row flex-wrap items-center justify-between gap-3 p-4">
-        <div className="grid gap-1">
+      <Card className="flex flex-row flex-wrap items-center gap-4 p-5 sm:p-6">
+        <ChartNoAxesCombined aria-hidden className="size-6 text-primary" />
+        <div className="grid flex-1 basis-52 gap-1">
           <h2>Google performance</h2>
           <p className="text-sm text-muted-foreground">
             {!seo
               ? "Search history is unavailable."
               : !seo.link || stale
-                ? "A working Search Console connection is needed for new reports."
+                ? "Connect Google Search Console to track clicks and impressions."
                 : !series
-                  ? "Waiting for the first Search Console report."
+                  ? "Clicks and impressions will appear after the first Search Console import."
                   : "No search impressions reported through " +
                     dateLabel(series.to) +
                     "."}
@@ -66,59 +72,40 @@ export function SeoPerformance({ seo, base }: SeoProps) {
     ? (series.counts[metric.key] - previous) / previous
     : null;
   return (
-    <Card className="min-w-0 gap-4 p-4 sm:p-5">
-      <header className="flex flex-wrap items-center justify-between gap-2">
+    <Card className="min-w-0 gap-5 sm:[--card-spacing:--spacing(5)]">
+      <CardHeader className="flex flex-wrap items-center justify-between gap-2">
         <h2>Google performance</h2>
         <SeoPeriod
           label="Google performance period"
           value={days}
           onChange={setDays}
         />
-      </header>
-      <div
-        role="group"
-        aria-label="Chart metric"
-        className="grid grid-cols-3 gap-1 sm:gap-3"
-      >
-        {metrics.map((item) => (
-          <Button
-            key={item.key}
-            variant="ghost"
-            aria-pressed={metric.key === item.key}
-            onClick={() => choose(item)}
-            className="grid h-auto min-w-0 justify-start gap-1 px-1 py-2 text-left aria-pressed:bg-secondary sm:px-3"
-          >
-            <span
-              className={cn(
-                "flex items-center gap-1 text-[11px] sm:text-sm",
-                item.color,
-              )}
-            >
-              <span className="hidden size-1.5 rounded-full bg-current sm:inline-block" />
-              {item.label}
-            </span>
-            <span
-              className="text-lg font-medium tracking-tight sm:text-2xl"
-              title={amount(series.counts[item.key])}
-            >
-              <span className="sm:hidden">
-                {compact.format(series.counts[item.key])}
-              </span>
-              <span className="hidden sm:inline">
-                {amount(series.counts[item.key])}
-              </span>
-            </span>
-          </Button>
-        ))}
-      </div>
-      <SearchTrend
-        context={{ parentRange: String(days) }}
-        key={days}
-        series={series}
-        base={base}
-        metric={metric}
-      />
-      <footer className="flex flex-wrap items-center justify-between gap-2 text-xs text-muted-foreground">
+      </CardHeader>
+      <CardContent className="grid gap-6">
+        <div
+          role="group"
+          aria-label="Chart metric"
+          className="grid grid-cols-3 gap-1 sm:gap-3"
+        >
+          {metrics.map((item) => (
+            <MetricButton
+              key={item.key}
+              metric={item}
+              active={metric.key === item.key}
+              onSelect={() => choose(item)}
+              count={series.counts[item.key]}
+            />
+          ))}
+        </div>
+        <SearchTrend
+          context={{ parentRange: String(days) }}
+          key={days}
+          series={series}
+          base={base}
+          metric={metric}
+        />
+      </CardContent>
+      <CardFooter className="flex-wrap justify-between gap-x-3 gap-y-1 bg-card py-2 text-xs text-muted-foreground">
         <span>
           {series.size === 1
             ? "Daily"
@@ -131,7 +118,12 @@ export function SeoPerformance({ seo, base }: SeoProps) {
           {series.provisional && " · Includes preliminary data"}
           {(stale || !seo.link) && " · Saved data only"}
           {delta !== null && (
-            <span className={cn(delta > 0 && "text-chart-3")}>
+            <span
+              className={cn(
+                delta > 0 && "text-chart-3",
+                delta < 0 && "text-destructive",
+              )}
+            >
               {" "}
               · {delta > 0 ? "+" : ""}
               {amount(delta * 100)}% vs. previous {series.span} days
@@ -149,7 +141,7 @@ export function SeoPerformance({ seo, base }: SeoProps) {
         >
           View Analytics <ArrowUpRight />
         </Link>
-      </footer>
+      </CardFooter>
     </Card>
   );
 }

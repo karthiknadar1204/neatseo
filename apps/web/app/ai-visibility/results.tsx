@@ -7,6 +7,7 @@ import { ChevronRight } from "lucide-react";
 import { useState } from "react";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
+import { MetricHelp } from "@/components/ui/metric-help";
 import { Card } from "@/components/ui/card";
 import {
   Table,
@@ -37,33 +38,60 @@ function rate(n: number, total: number) {
     "No eligible data"
   );
 }
+function RateBar({ count, total }: { count: number; total: number }) {
+  if (!total)
+    return <span className="text-muted-foreground">No eligible data</span>;
+  return (
+    <span className="inline-flex items-center gap-2 tabular-nums">
+      <span
+        aria-hidden
+        className="hidden h-1.5 w-16 overflow-hidden rounded-full bg-muted lg:block"
+      >
+        <span
+          className="block h-full rounded-full bg-chart-1"
+          style={{ width: (count / total) * 100 + "%" }}
+        />
+      </span>
+      <span>{rate(count, total)}</span>
+    </span>
+  );
+}
+
 function Measure({
   label,
   m,
   reason,
+  unit,
 }: {
   label: string;
   m: Metric;
   reason: string;
+  unit: string;
 }) {
   return (
-    <Card className="min-w-0 gap-2 p-4">
-      <span className="text-sm text-muted-foreground">{label}</span>
-      <strong
-        className={
-          m.value === null
-            ? "text-base font-medium"
-            : "text-2xl font-semibold tracking-tight"
-        }
-      >
-        {m.value === null ? "No eligible data" : pct(m.value)}
+    <Card className="min-w-0 gap-1.5 p-3 shadow-none sm:p-4">
+      <span className="text-xs font-medium text-muted-foreground sm:text-[13px]">
+        {label}
+      </span>
+      <strong className="mt-auto flex items-center gap-1 text-2xl font-semibold tracking-tight sm:text-[1.75rem]">
+        {m.value === null ? (
+          <>
+            <span aria-hidden>—</span>
+            <MetricHelp label={label} text={reason} />
+          </>
+        ) : (
+          pct(m.value)
+        )}
       </strong>
-      <span className="mt-auto text-xs text-muted-foreground">
-        {m.denominator ? m.numerator + " of " + m.denominator : reason}
+      <span className="text-xs text-muted-foreground">
+        {m.denominator
+          ? m.numerator + " of " + m.denominator + " " + unit
+          : "No eligible data"}
       </span>
     </Card>
   );
 }
+
 export function Summary({ data }: Props) {
   const { metrics: m, trend: t } = data;
   const excluded = t.excludedPrevious + t.excludedCurrent;
@@ -73,55 +101,61 @@ export function Summary({ data }: Props) {
       aria-label="Visibility measurements"
       className="grid gap-4 text-sm tabular-nums"
     >
-      <div className="grid grid-cols-2 gap-3 sm:gap-4 lg:grid-cols-4">
+      <div className="grid grid-cols-2 gap-3 lg:grid-cols-4 xl:gap-4">
         <Measure
           label="Brand mentions"
           m={m.mentionRate}
-          reason="No usable answers"
+          unit={m.mentionRate.denominator === 1 ? "answer" : "answers"}
+          reason="Brand mentions appear once a check returns an answer that can be analysed."
         />
         <Measure
           label="Share of voice"
           m={m.shareOfVoice}
-          reason="No confirmed names"
+          unit={m.shareOfVoice.denominator === 1 ? "mention" : "mentions"}
+          reason="Share of voice compares mentions of your brand with all tracked brands. No tracked brand was identified."
         />
         <Measure
           label="Site citations"
           m={m.ownedPage}
-          reason="No complete captures"
+          unit={m.ownedPage.denominator === 1 ? "answer" : "answers"}
+          reason="This channel has no answers with a complete list of citations. Try a different channel or period."
         />
         <Measure
           label="Target page citations"
           m={m.exactPage}
-          reason="Needs a target and complete capture"
+          unit={m.exactPage.denominator === 1 ? "answer" : "answers"}
+          reason="An answer needs both a target page on its question and a complete list of citations."
         />
       </div>
-      <div className="flex flex-wrap gap-x-6 gap-y-2 text-xs text-muted-foreground">
-        <span>
-          Observed{" "}
-          <strong className="text-foreground">
-            {rate(m.collection.numerator, m.scheduled)}
-          </strong>
-        </span>
-        <span>
-          {pending > 0 && <>{pending} pending · </>}
-          {m.scheduled - m.collection.numerator - pending} missing ·{" "}
-          {m.eligible} usable
-        </span>
-        <span>
-          Complete citations{" "}
-          <strong className="text-foreground">
-            {rate(m.citationCoverage.numerator, m.eligible)}
-          </strong>
-        </span>
-        {m.overview.denominator > 0 && (
+      <div className="grid min-w-0 gap-4 rounded-xl border bg-card">
+        <VisibilityChart data={data} />
+        <div className="flex flex-wrap items-baseline gap-x-5 gap-y-1 border-t px-4 py-3 text-xs text-muted-foreground sm:px-5">
           <span>
-            Overview present{" "}
-            {rate(m.overview.numerator, m.overview.denominator)}
+            Observed{" "}
+            <strong className="text-foreground">
+              {rate(m.collection.numerator, m.scheduled)}
+            </strong>
           </span>
-        )}
+          <span>
+            {pending > 0 && <>{pending} pending · </>}
+            {m.scheduled - m.collection.numerator - pending} missing ·{" "}
+            {m.eligible} usable
+          </span>
+          <span>
+            Complete citations{" "}
+            <strong className="text-foreground">
+              {rate(m.citationCoverage.numerator, m.eligible)}
+            </strong>
+          </span>
+          {m.overview.denominator > 0 && (
+            <span>
+              Overview present{" "}
+              {rate(m.overview.numerator, m.overview.denominator)}
+            </span>
+          )}
+        </div>
       </div>
-      <VisibilityChart data={data} />
-      <div className="grid gap-4 border-b pb-5 sm:grid-cols-2">
+      <div className="grid gap-5 border-b py-2 pb-5 sm:grid-cols-2 sm:gap-8">
         <div className="grid content-start gap-1">
           <h2 className="font-medium">Recommendation</h2>
           <p>
@@ -131,8 +165,8 @@ export function Summary({ data }: Props) {
                   m.recommendationAmongMentions.denominator,
                 )
               : m.eligible
-                ? "No eligible data · No brand mentions"
-                : "No eligible data · No usable answers"}
+                ? "No brand mentions to assess"
+                : "No usable answers to assess"}
           </p>
           {m.judgmentCoverage.denominator > 0 && (
             <p className="text-xs text-muted-foreground">
@@ -150,7 +184,7 @@ export function Summary({ data }: Props) {
           <h2 className="font-medium">Mention trend</h2>
           <p>
             {t.insufficient
-              ? "Needs five matched questions"
+              ? "Check the same five questions in both periods to compare."
               : `${t.changePoints} pp · 95% interval ${t.interval?.join(" to ")} pp`}
           </p>
           <p className="text-xs text-muted-foreground">
@@ -213,8 +247,12 @@ export function ChannelList({
                     {c.observed}/{c.attempted}
                     {c.pending > 0 ? " · " + c.pending + " pending" : ""}
                   </TableCell>
-                  <TableCell>{rate(c.named, c.usable)}</TableCell>
-                  <TableCell>{rate(c.owned, c.captured)}</TableCell>
+                  <TableCell>
+                    <RateBar count={c.named} total={c.usable} />
+                  </TableCell>
+                  <TableCell>
+                    <RateBar count={c.owned} total={c.captured} />
+                  </TableCell>
                 </TableRow>
               );
             })}
@@ -290,67 +328,73 @@ function Competitors({ data, inspect }: Props & Inspect) {
       <p className="text-sm text-muted-foreground">
         {rows.length
           ? "No competitors were tracked in this sample. Use Plan a check → Brand & competitors to confirm competitors for future checks."
-          : "No eligible data · No usable answers."}
+          : "No usable answers to assess."}
       </p>
     );
   return (
-    <Table>
-      <TableHeader>
-        <TableRow>
-          {[
-            "Competitor",
-            "Mention rate",
-            "Share of voice",
-            "Named without us",
-          ].map((h) => (
-            <TableHead key={h}>{h}</TableHead>
-          ))}
-        </TableRow>
-      </TableHeader>
-      <TableBody>
-        {[...rivals].map((name) => {
-          const tracked = rows.filter((r) =>
-            r.competitors.some((c) => c.name === name),
-          );
-          const named = tracked.filter((r) =>
-            r.competitors.some((c) => c.name === name && c.occurrences > 0),
-          );
-          const wins = named.filter((r) => !r.mentions);
-          const occurrences = named.reduce(
-            (n, r) =>
-              n + r.competitors.find((c) => c.name === name)!.occurrences,
-            0,
-          );
-          const total = tracked.reduce(
-            (n, r) =>
-              n +
-              r.mentions +
-              r.competitors.reduce((m, c) => m + c.occurrences, 0),
-            0,
-          );
-          return (
-            <TableRow key={name}>
-              <TableCell>{name}</TableCell>
-              <TableCell>{rate(named.length, tracked.length)}</TableCell>
-              <TableCell>{rate(occurrences, total)}</TableCell>
-              <TableCell>
-                {wins[0] ? (
-                  <Button
-                    size="sm"
-                    variant="link"
-                    onClick={() => inspect(wins[0]!)}
-                  >
-                    {wins.length} · View latest
-                  </Button>
-                ) : (
-                  0
-                )}
-              </TableCell>
-            </TableRow>
-          );
-        })}
-      </TableBody>
-    </Table>
+    <div className="min-w-0 overflow-hidden rounded-xl border">
+      <Table>
+        <TableHeader>
+          <TableRow>
+            {[
+              "Competitor",
+              "Mention rate",
+              "Share of voice",
+              "Named without us",
+            ].map((h) => (
+              <TableHead key={h}>{h}</TableHead>
+            ))}
+          </TableRow>
+        </TableHeader>
+        <TableBody>
+          {[...rivals].map((name) => {
+            const tracked = rows.filter((r) =>
+              r.competitors.some((c) => c.name === name),
+            );
+            const named = tracked.filter((r) =>
+              r.competitors.some((c) => c.name === name && c.occurrences > 0),
+            );
+            const wins = named.filter((r) => !r.mentions);
+            const occurrences = named.reduce(
+              (n, r) =>
+                n + r.competitors.find((c) => c.name === name)!.occurrences,
+              0,
+            );
+            const total = tracked.reduce(
+              (n, r) =>
+                n +
+                r.mentions +
+                r.competitors.reduce((m, c) => m + c.occurrences, 0),
+              0,
+            );
+            return (
+              <TableRow key={name}>
+                <TableCell>{name}</TableCell>
+                <TableCell>
+                  <RateBar count={named.length} total={tracked.length} />
+                </TableCell>
+                <TableCell>
+                  <RateBar count={occurrences} total={total} />
+                </TableCell>
+                <TableCell>
+                  {wins[0] ? (
+                    <Button
+                      size="sm"
+                      variant="link"
+                      onClick={() => inspect(wins[0]!)}
+                    >
+                      {wins.length} · View latest
+                    </Button>
+                  ) : (
+                    0
+                  )}
+                </TableCell>
+              </TableRow>
+            );
+          })}
+        </TableBody>
+      </Table>
+    </div>
   );
 }
 export function Results({
@@ -359,7 +403,7 @@ export function Results({
   inspect,
 }: Props & Inspect & { section: string }) {
   return (
-    <section className="grid min-w-0 gap-4 text-sm">
+    <section className="grid min-w-0 gap-6 text-sm">
       {section === "Competitors" && (
         <>
           <Competitors data={data} inspect={inspect} />
@@ -373,9 +417,12 @@ export function Results({
             Each question counts equally, regardless of how often it ran.
           </p>
           {data.topics.map(({ id, name, score }) => (
-            <div key={id} className="flex justify-between gap-4 border-b py-2">
+            <div
+              key={id}
+              className="flex flex-wrap items-center justify-between gap-x-4 gap-y-1 border-b py-2"
+            >
               <span>{name}</span>
-              <strong className="font-medium">
+              <strong className="text-sm font-medium tabular-nums">
                 {score.value === null
                   ? "No eligible data"
                   : pct(score.value) +
@@ -424,11 +471,17 @@ export function AnswerHistory({
             className="flex w-full cursor-pointer items-center gap-3 p-4 text-left transition hover:bg-muted/50 focus-visible:ring-2 focus-visible:ring-inset"
             onClick={() => inspect(s)}
           >
-            <span className="grid min-w-0 flex-1 gap-2">
-              <span className="font-medium [overflow-wrap:anywhere]">
+            <span className="grid min-w-0 flex-1 gap-2 md:grid-cols-[minmax(0,1fr)_auto] md:items-center md:gap-x-5">
+              <span className="font-medium [overflow-wrap:anywhere] md:col-start-1">
                 {s.question}
               </span>
-              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground">
+              <span className="flex flex-wrap items-center gap-x-3 gap-y-1 text-xs text-muted-foreground md:col-start-1 md:row-start-2">
+                <span>
+                  {s.assistant} · {time(s.createdAt)} · v{s.revision} · Sample{" "}
+                  {s.repeat}
+                </span>
+              </span>
+              <span className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground md:col-start-2 md:row-span-2 md:row-start-1 md:grid md:justify-items-end">
                 <Badge variant={s.mentions ? "default" : "secondary"}>
                   {state(s)}
                 </Badge>
@@ -443,10 +496,6 @@ export function AnswerHistory({
                           : "Site not cited"}
                   </span>
                 )}
-                <span>
-                  {s.assistant} · {time(s.createdAt)} · v{s.revision} · Sample{" "}
-                  {s.repeat}
-                </span>
               </span>
             </span>
             <ChevronRight className="size-4 shrink-0 text-muted-foreground" />

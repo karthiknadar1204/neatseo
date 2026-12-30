@@ -3,7 +3,6 @@ import { FileSearch, UsersRound } from "lucide-react";
 import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { buttonVariants } from "@/components/ui/button";
-import { Separator } from "@/components/ui/separator";
 import { amount, dateLabel } from "./performance";
 
 function Sessions({
@@ -71,43 +70,40 @@ export function TrafficSummary({
   return (
     <section
       aria-label="Site traffic and indexing"
-      className="grid min-w-0 gap-4 text-sm sm:grid-cols-[1fr_auto_1fr] sm:gap-6"
+      className="grid min-w-0 divide-y overflow-hidden rounded-xl border bg-card text-sm sm:grid-flow-col sm:auto-cols-fr sm:divide-x sm:divide-y-0"
     >
-      <div className="grid content-start gap-1">
-        <div className="flex flex-wrap items-center gap-2">
+      <div className="grid min-w-0 content-start gap-1.5 px-4 py-4 sm:px-6">
+        <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-muted-foreground">
           <UsersRound className="size-4 text-muted-foreground" />
           GA4 organic sessions
           {analytics && (
-            <strong className="font-medium tabular-nums">
+            <strong className="order-last w-full text-2xl font-semibold tracking-tight text-foreground tabular-nums">
               {amount(analytics.organicSessions)}
             </strong>
           )}
           {partial && <Badge variant="secondary">Partial</Badge>}
         </div>
-        <div className="pl-6 text-xs leading-5 text-muted-foreground">
+        <div className="text-xs leading-5 text-muted-foreground">
           <Sessions data={data} settings={settings} />
         </div>
       </div>
       {report.link && (
-        <>
-          <Separator orientation="vertical" className="hidden sm:block" />
-          <div className="grid content-start gap-1">
-            <div className="flex items-center gap-2">
-              <FileSearch className="size-4 text-muted-foreground" />
-              Indexed pages
-              <strong className="font-medium tabular-nums">
-                {checked.length ? `${indexed} of ${checked.length}` : "—"}
-              </strong>
-            </div>
-            <div className="pl-6 text-xs leading-5 text-muted-foreground">
-              {indexing?.pages.length
-                ? "Search Console URL inspections · Last check " +
-                  dateLabel(searchDate(indexing.checkedAt))
-                : "Waiting for the first Search Console URL inspections."}
-              {unavailable > 0 && ` · ${unavailable} unavailable`}
-            </div>
+        <div className="grid min-w-0 content-start gap-1.5 px-4 py-4 sm:px-6">
+          <div className="flex flex-wrap items-center gap-x-2 gap-y-1 text-[13px] font-medium text-muted-foreground">
+            <FileSearch className="size-4 text-muted-foreground" />
+            Indexed pages
+            <strong className="order-last w-full text-2xl font-semibold tracking-tight text-foreground tabular-nums">
+              {checked.length ? `${indexed} of ${checked.length}` : "—"}
+            </strong>
           </div>
-        </>
+          <div className="text-xs leading-5 text-muted-foreground">
+            {indexing?.pages.length
+              ? "Search Console URL inspections · Last check " +
+                dateLabel(searchDate(indexing.checkedAt))
+              : "Waiting for the first Search Console URL inspections."}
+            {unavailable > 0 && ` · ${unavailable} unavailable`}
+          </div>
+        </div>
       )}
     </section>
   );

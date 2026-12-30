@@ -87,7 +87,7 @@ function Referral({ data, path, base }: Pick<Props, "data" | "path" | "base">) {
   return (
     <>
       <Link
-        className="text-3xl tracking-tight hover:underline"
+        className="text-[1.75rem] font-semibold tracking-tight hover:underline"
         href={projectHref(base, "/sources", { view: "traffic", from, to })}
       >
         {analytics.days ? number.format(analytics.sessions) : "—"}
@@ -154,119 +154,139 @@ function CitationList({
   );
   return (
     <>
-      <Table className="table-fixed text-sm tabular-nums">
-        <TableHeader>
-          <TableRow className="hover:bg-transparent">
-            <TableHead>{sites ? "Site" : "Page"}</TableHead>
-            <TableHead className="hidden w-28 md:table-cell">
-              {sites ? "Pages" : "Questions"}
-            </TableHead>
-            <TableHead className="w-[4.8rem] text-right sm:w-28">
-              Cited in
-            </TableHead>
-            <TableHead className="hidden w-32 text-right sm:table-cell">
-              {sites ? "Citation share" : "Mentions you"}
-            </TableHead>
-            <TableHead className="w-10">
-              <span className="sr-only">Show answers</span>
-            </TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {groups.slice(0, limit).map((row) => {
-            const open = expanded === row.key;
-            const entries = [
-              ...new Set(row.citations.map((c) => c.checkId)),
-            ].flatMap((id) => answers.get(id) ?? []);
-            const first = entries[0];
-            const expandRow = () => expand(open ? undefined : row.key);
-            return (
-              <Fragment key={row.key}>
-                <TableRow data-state={open ? "selected" : undefined}>
-                  <TableCell className="overflow-hidden py-3 font-medium">
-                    {sites ? (
-                      <button
-                        className="flex w-full cursor-pointer items-center overflow-hidden hover:underline"
-                        onClick={expandRow}
-                        aria-expanded={open}
-                      >
+      <div className="min-w-0 overflow-hidden rounded-xl border">
+        <Table className="table-fixed text-sm tabular-nums">
+          <TableHeader>
+            <TableRow className="hover:bg-transparent">
+              <TableHead>{sites ? "Site" : "Page"}</TableHead>
+              <TableHead className="hidden w-28 md:table-cell">
+                {sites ? "Pages" : "Questions"}
+              </TableHead>
+              <TableHead className="w-[4.8rem] text-right sm:w-28">
+                Cited in
+              </TableHead>
+              <TableHead className="hidden w-32 text-right sm:table-cell">
+                {sites ? "Citation share" : "Mentions you"}
+              </TableHead>
+              <TableHead className="w-10">
+                <span className="sr-only">Show answers</span>
+              </TableHead>
+            </TableRow>
+          </TableHeader>
+          <TableBody>
+            {groups.slice(0, limit).map((row) => {
+              const open = expanded === row.key;
+              const entries = [
+                ...new Set(row.citations.map((c) => c.checkId)),
+              ].flatMap((id) => answers.get(id) ?? []);
+              const first = entries[0];
+              const expandRow = () => expand(open ? undefined : row.key);
+              return (
+                <Fragment key={row.key}>
+                  <TableRow data-state={open ? "selected" : undefined}>
+                    <TableCell className="overflow-hidden py-3 font-medium">
+                      {sites ? (
+                        <button
+                          className="flex w-full cursor-pointer items-center overflow-hidden hover:underline"
+                          onClick={expandRow}
+                          aria-expanded={open}
+                        >
+                          <PageLink row={row} />
+                        </button>
+                      ) : (
                         <PageLink row={row} />
-                      </button>
-                    ) : (
-                      <PageLink row={row} />
-                    )}
-                  </TableCell>
-                  <TableCell className="hidden text-muted-foreground md:table-cell">
-                    {sites ? row.pages : row.questions}
-                  </TableCell>
-                  <TableCell className="text-right">
-                    <Button
-                      size="sm"
-                      variant="link"
-                      className="h-7 px-0 text-foreground"
-                      disabled={!first}
-                      aria-label={"Latest answer for " + row.key}
-                      onClick={() => first && inspect(first)}
-                    >
-                      {row.answers}
-                      <span className="hidden sm:inline">
-                        {row.answers === 1 ? "answer" : "answers"}
-                      </span>
-                    </Button>
-                  </TableCell>
-                  <TableCell className="hidden text-right sm:table-cell">
-                    {sites
-                      ? percentage(row.citations.length, total)
-                      : row.mentioned + " / " + row.answers}
-                  </TableCell>
-                  <TableCell className="px-0 text-right">
-                    <Button
-                      size="icon-sm"
-                      aria-label={
-                        (open ? "Hide" : "Show") + " answers for " + row.key
-                      }
-                      aria-expanded={open}
-                      variant="ghost"
-                      onClick={expandRow}
-                    >
-                      {open ? <ChevronDown /> : <ChevronRight />}
-                    </Button>
-                  </TableCell>
-                </TableRow>
-                {open && (
-                  <TableRow className="bg-muted/40 hover:bg-muted/40">
-                    <TableCell colSpan={5} className="whitespace-normal p-4">
-                      <div className="grid min-w-0 grid-cols-1 gap-3">
-                        {sites &&
-                          sourceGroups(row.citations, { view: "pages" }).map(
-                            (page) => <PageLink key={page.key} row={page} />,
-                          )}
-                        <div className="divide-y">
-                          {entries.map((s) => (
-                            <button
-                              key={s.checkId}
-                              onClick={() => inspect(s)}
-                              className="grid w-full cursor-pointer gap-1 py-3 text-left hover:text-primary"
+                      )}
+                    </TableCell>
+                    <TableCell className="hidden text-muted-foreground md:table-cell">
+                      {sites ? row.pages : row.questions}
+                    </TableCell>
+                    <TableCell className="text-right">
+                      <Button
+                        size="sm"
+                        variant="link"
+                        className="h-7 px-0 text-foreground"
+                        disabled={!first}
+                        aria-label={"Latest answer for " + row.key}
+                        onClick={() => first && inspect(first)}
+                      >
+                        {row.answers}
+                        <span className="hidden sm:inline">
+                          {row.answers === 1 ? "answer" : "answers"}
+                        </span>
+                      </Button>
+                    </TableCell>
+                    <TableCell className="hidden text-right sm:table-cell">
+                      {sites ? (
+                        <span className="grid justify-items-end gap-1">
+                          {percentage(row.citations.length, total)}
+                          {total > 0 && (
+                            <span
+                              aria-hidden
+                              className="flex h-1 w-16 overflow-hidden rounded-full bg-muted"
                             >
-                              <span className="text-xs text-muted-foreground">
-                                {s.assistant} · {time(s.createdAt)} ·{" "}
-                                {s.mentions ? "Mentions you" : "No mention"}
-                              </span>
-                              <span className="break-words whitespace-normal">
-                                {s.question}
-                              </span>
-                            </button>
-                          ))}
-                        </div>
-                      </div>
+                              <span
+                                className="rounded-full bg-chart-1"
+                                style={{
+                                  width:
+                                    (row.citations.length / total) * 100 + "%",
+                                }}
+                              />
+                            </span>
+                          )}
+                        </span>
+                      ) : (
+                        row.mentioned + " / " + row.answers
+                      )}
+                    </TableCell>
+                    <TableCell className="px-0 text-right">
+                      <Button
+                        size="icon-sm"
+                        aria-label={
+                          (open ? "Hide" : "Show") + " answers for " + row.key
+                        }
+                        aria-expanded={open}
+                        variant="ghost"
+                        onClick={expandRow}
+                      >
+                        {open ? <ChevronDown /> : <ChevronRight />}
+                      </Button>
                     </TableCell>
                   </TableRow>
-                )}
-              </Fragment>
-            );
-          })}
-        </TableBody>
-      </Table>
+                  {open && (
+                    <TableRow className="bg-muted/40 hover:bg-muted/40">
+                      <TableCell colSpan={5} className="whitespace-normal p-4">
+                        <div className="grid min-w-0 grid-cols-1 gap-3">
+                          {sites &&
+                            sourceGroups(row.citations, { view: "pages" }).map(
+                              (page) => <PageLink key={page.key} row={page} />,
+                            )}
+                          <div className="divide-y">
+                            {entries.map((s) => (
+                              <button
+                                key={s.checkId}
+                                onClick={() => inspect(s)}
+                                className="grid w-full cursor-pointer gap-1 py-3 text-left hover:text-primary"
+                              >
+                                <span className="text-xs text-muted-foreground">
+                                  {s.assistant} · {time(s.createdAt)} ·{" "}
+                                  {s.mentions ? "Mentions you" : "No mention"}
+                                </span>
+                                <span className="break-words whitespace-normal">
+                                  {s.question}
+                                </span>
+                              </button>
+                            ))}
+                          </div>
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  )}
+                </Fragment>
+              );
+            })}
+          </TableBody>
+        </Table>
+      </div>
       {limit < groups.length && (
         <Button variant="outline" onClick={() => more(limit + 20)}>
           Show more
@@ -309,9 +329,9 @@ export function Citations({ data, samples, base, path, inspect }: Props) {
   if (sort === "recent")
     groups.sort((a, b) => b.lastSeen.localeCompare(a.lastSeen));
   const card =
-    "grid min-w-0 content-start gap-2 rounded-lg bg-gradient-to-b from-foreground/[.025] to-transparent px-5 py-4 tabular-nums";
+    "grid min-w-0 content-start gap-1.5 p-4 tabular-nums shadow-none";
   const label =
-    "inline-flex items-center gap-2 text-sm text-muted-foreground [&_svg]:size-4";
+    "inline-flex items-center gap-2 text-[13px] font-medium text-muted-foreground [&_svg]:size-4 [&_svg]:shrink-0";
   const usable = samples.filter((s) => s.answered).length;
   return (
     <section
@@ -324,7 +344,7 @@ export function Citations({ data, samples, base, path, inspect }: Props) {
             <Link2 />
             Your share of citations
           </h3>
-          <span className="text-3xl tracking-tight">
+          <span className="text-[1.75rem] font-semibold tracking-tight">
             {percentage(owned.length, citations.length)}
           </span>
           <span className="text-xs text-muted-foreground">
@@ -338,7 +358,7 @@ export function Citations({ data, samples, base, path, inspect }: Props) {
             <FileText />
             Your pages cited
           </h3>
-          <span className="text-3xl tracking-tight">
+          <span className="text-[1.75rem] font-semibold tracking-tight">
             {complete.length ? counts.owned : "—"}
           </span>
           <span className="text-xs text-muted-foreground">
@@ -399,7 +419,7 @@ export function Citations({ data, samples, base, path, inspect }: Props) {
                   <Search className="absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
                   <Input
                     aria-label="Search citations"
-                    className="h-8 pl-9"
+                    className="pl-9"
                     placeholder="Search pages, domains or questions"
                     value={term}
                     onChange={(e) => search(e.target.value)}
