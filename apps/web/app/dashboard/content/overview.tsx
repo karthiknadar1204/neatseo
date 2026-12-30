@@ -58,6 +58,12 @@ function SectionLink({
   );
 }
 
+const shortDate = new Intl.DateTimeFormat("en", {
+  month: "short",
+  day: "numeric",
+  timeZone: "UTC",
+});
+
 function RecentArticles({
   writing,
   overview,
@@ -180,21 +186,35 @@ function Upcoming({
                 className="h-auto w-full items-start justify-start gap-3 rounded-none px-0 py-3 text-left whitespace-normal hover:bg-transparent hover:text-chart-1"
                 onClick={() => inspect(item)}
               >
-                <span className="shrink-0 font-mono text-xs leading-5 text-muted-foreground">
-                  {String(i + 1).padStart(2, "0")}
+                <span className="flex min-h-9 min-w-14 shrink-0 items-center justify-center rounded-lg bg-muted px-2 text-xs font-medium tabular-nums">
+                  {schedule.enabled && !schedule.paused && item.expectedAt ? (
+                    <time
+                      dateTime={item.expectedAt}
+                      title={time(item.expectedAt)}
+                    >
+                      {shortDate.format(new Date(item.expectedAt))}
+                    </time>
+                  ) : (
+                    String(i + 1).padStart(2, "0")
+                  )}
                 </span>
-                <span className="grid min-w-0 gap-1 wrap-anywhere">
+                <span className="grid min-w-0 flex-1 gap-1 wrap-anywhere">
                   <span>{item.title}</span>
                   <span className="text-xs font-normal text-muted-foreground">
-                    {schedule.paused
-                      ? "Paused"
-                      : schedule.enabled && item.expectedAt
-                        ? time(item.expectedAt)
-                        : "Unscheduled"}
-                    {item.volume != null &&
-                      " · " + amount(item.volume) + " searches/mo"}
+                    {[
+                      schedule.paused
+                        ? "Paused"
+                        : !schedule.enabled || !item.expectedAt
+                          ? "Unscheduled"
+                          : null,
+                      item.volume != null &&
+                        amount(item.volume) + " searches/mo",
+                    ]
+                      .filter(Boolean)
+                      .join(" · ")}
                   </span>
                 </span>
+                <ChevronRight className="self-center text-muted-foreground" />
               </Button>
             </li>
           ))}
@@ -222,15 +242,27 @@ function Upcoming({
         >
           Topic research <ArrowUpRight className="size-3.5" />
         </Link>
-        <span className="wrap-anywhere">
-          {replenishment.state === "scheduled" && replenishment.nextAt
-            ? "Next check · " + time(replenishment.nextAt)
-            : replenishment.reason}
+        <span
+          className="wrap-anywhere"
+          title={
+            cycle.lastResearchAt
+              ? "Last run · " + time(cycle.lastResearchAt)
+              : undefined
+          }
+        >
+          {replenishment.state === "scheduled" && replenishment.nextAt ? (
+            <time
+              dateTime={replenishment.nextAt}
+              title={time(replenishment.nextAt)}
+            >
+              Next check · {shortDate.format(new Date(replenishment.nextAt))}
+            </time>
+          ) : (
+            replenishment.reason
+          )}
           {replenishment.state === "backoff" &&
             replenishment.nextAt &&
             " Next check · " + time(replenishment.nextAt)}
-          {cycle.lastResearchAt &&
-            " · Last run · " + time(cycle.lastResearchAt)}
         </span>
       </div>
     </aside>
@@ -308,7 +340,12 @@ export function Overview(props: Props) {
               prefetch={false}
               className="hover:text-foreground"
             >
-              {usd(cycle.costMicros)} recorded cost
+              <span title={usd(cycle.costMicros)}>
+                {cycle.costMicros > 0 && cycle.costMicros < 10000
+                  ? "<$0.01"
+                  : "$" + (cycle.costMicros / 1_000_000).toFixed(2)}{" "}
+                recorded cost
+              </span>
             </Link>
           </div>
         </section>

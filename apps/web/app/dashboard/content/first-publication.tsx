@@ -38,16 +38,82 @@ export function FirstPublication({
     <Card
       role="region"
       aria-label="First publication"
-      className="min-w-0 gap-0 overflow-hidden pb-0"
+      className="min-w-0 gap-0 overflow-hidden py-0 ring-primary/20"
     >
-      <CardContent className="grid min-w-0 gap-3 pb-4">
+      <CardContent className="grid min-w-0 gap-3 bg-linear-to-r from-primary/8 to-primary/2 py-5 sm:px-6">
         <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="grid min-w-0 flex-1 basis-64 gap-1.5 wrap-anywhere">
+          <svg
+            viewBox="0 0 100 84"
+            aria-hidden
+            className="mr-2 hidden w-24 shrink-0 text-primary md:block"
+            fill="none"
+          >
+            <g transform="rotate(-14 45 42)">
+              <rect
+                x="16"
+                y="14"
+                width="51"
+                height="62"
+                rx="5"
+                fill="currentColor"
+                opacity=".18"
+              />
+              <rect
+                x="21"
+                y="9"
+                width="51"
+                height="62"
+                rx="5"
+                fill="currentColor"
+              />
+            </g>
+            <g transform="rotate(7 56 42)">
+              <rect
+                x="32"
+                y="10"
+                width="50"
+                height="64"
+                rx="5"
+                className="fill-card stroke-primary/40"
+              />
+              <rect
+                x="39"
+                y="18"
+                width="36"
+                height="19"
+                rx="2"
+                fill="currentColor"
+                opacity=".16"
+              />
+              <path
+                d="M39 35l10-10 8 7 8-5 10 9H39Z"
+                fill="currentColor"
+                opacity=".75"
+              />
+              <circle cx="62" cy="23" r="2.8" fill="currentColor" />
+              <path
+                d="M40 44h25"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="3"
+              />
+              <path
+                d="M40 51h34M40 57h34M40 63h18"
+                stroke="currentColor"
+                strokeLinecap="round"
+                strokeWidth="2.5"
+                opacity=".32"
+              />
+            </g>
+          </svg>
+          <div className="grid min-w-0 flex-1 basis-64 gap-2 wrap-anywhere">
             <div
               className="flex flex-wrap items-center gap-2"
               aria-live="polite"
             >
-              <h2>First publication</h2>
+              <h2 className="text-sm font-medium tracking-normal text-muted-foreground">
+                First publication
+              </h2>
               <Badge
                 variant={action.issue ? "destructive" : "secondary"}
                 className={cn(
@@ -60,7 +126,9 @@ export function FirstPublication({
               </Badge>
             </div>
             {title && (
-              <h3 className="text-lg leading-snug tracking-tight">“{title}”</h3>
+              <h3 className="text-xl leading-snug font-semibold tracking-tight">
+                {title}
+              </h3>
             )}
             {action.detail && action.detail !== action.label && (
               <p className="max-w-prose text-sm leading-relaxed text-muted-foreground">
@@ -82,7 +150,7 @@ export function FirstPublication({
             prefetch={false}
             href={action.href}
             className={buttonVariants({
-              size: "sm",
+              size: "default",
               variant:
                 action.step === "review" || action.issue
                   ? "default"
@@ -93,12 +161,12 @@ export function FirstPublication({
           </Link>
         </div>
       </CardContent>
-      <Accordion className="min-w-0 border-t bg-muted/30">
+      <Accordion className="min-w-0 border-t border-primary/10">
         <AccordionItem value="progress">
           <AccordionTrigger
             aria-label="Publication steps"
             aria-describedby={countId}
-            className="min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 text-xs font-normal text-muted-foreground hover:text-foreground hover:no-underline"
+            className="min-w-0 flex-wrap items-center gap-x-3 gap-y-1 px-4 py-3 sm:px-6 text-xs font-normal text-muted-foreground hover:text-foreground hover:no-underline"
           >
             <span>Publication steps</span>
             <span

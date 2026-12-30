@@ -459,9 +459,7 @@ function Board({
               className={buttonVariants({ variant: "ghost", size: "sm" })}
             >
               <History />
-              <span className={tab === "overview" ? "" : "sr-only"}>
-                Activity
-              </span>
+              <span className="sr-only">Activity</span>
             </Link>
           )}
           {(tab === "overview" || tab === "articles") && writing?.editable && (
@@ -520,59 +518,70 @@ function Board({
         </p>
       )}
       {(tab === "queue" || (tab === "calendar" && schedule.paused)) && (
-        <section
-          className="flex min-w-0 flex-wrap items-center justify-between gap-3"
-          aria-label="Schedule"
+        <div
+          className={
+            tab === "queue"
+              ? "grid min-w-0 gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.35fr)]"
+              : undefined
+          }
         >
-          <CycleStatus
-            schedule={schedule}
-            writing={writing}
-            next={next}
-            base={base}
-            inspect={inspect}
-            show={show}
-          />
-          {canManage && (
-            <div className="flex flex-wrap items-center gap-1">
-              {singleReview && reviewLink}
-              {schedule.paused ? (
-                <Button
-                  variant="outline"
-                  onClick={() => display("resume")}
-                  disabled={pending}
-                >
-                  <Play />
-                  Resume
-                </Button>
-              ) : (
-                <>
-                  <Button
-                    variant="ghost"
-                    onClick={() => display("pause")}
-                    disabled={pending}
-                  >
-                    <Pause />
-                    Pause
-                  </Button>
+          <section
+            className="flex min-w-0 flex-col items-start justify-between gap-4 rounded-xl border bg-muted/45 p-5"
+            aria-label="Schedule"
+          >
+            <CycleStatus
+              schedule={schedule}
+              writing={writing}
+              next={next}
+              base={base}
+              inspect={inspect}
+              show={show}
+            />
+            {canManage && (
+              <div className="flex flex-wrap items-center gap-1">
+                {singleReview && reviewLink}
+                {schedule.paused ? (
                   <Button
                     variant="outline"
-                    disabled={
-                      pending ||
-                      !!current ||
-                      !next ||
-                      schedule.busy ||
-                      next.status !== "approved"
-                    }
-                    onClick={() => display("check")}
+                    onClick={() => display("resume")}
+                    disabled={pending}
                   >
-                    <CalendarCheck2 />
-                    {schedule.busy ? "Checking…" : "Check now"}
+                    <Play />
+                    Resume
                   </Button>
-                </>
-              )}
-            </div>
+                ) : (
+                  <>
+                    <Button
+                      variant="ghost"
+                      onClick={() => display("pause")}
+                      disabled={pending}
+                    >
+                      <Pause />
+                      Pause
+                    </Button>
+                    <Button
+                      variant="outline"
+                      disabled={
+                        pending ||
+                        !!current ||
+                        !next ||
+                        schedule.busy ||
+                        next.status !== "approved"
+                      }
+                      onClick={() => display("check")}
+                    >
+                      <CalendarCheck2 />
+                      {schedule.busy ? "Checking…" : "Check now"}
+                    </Button>
+                  </>
+                )}
+              </div>
+            )}
+          </section>
+          {tab === "queue" && (
+            <Calendar data={data} inspect={inspect} month={false} />
           )}
-        </section>
+        </div>
       )}
       {tab === "queue" && !singleReview && awaiting[0] && writing?.editable && (
         <div
@@ -641,7 +650,6 @@ function Board({
       )}
       {tab === "queue" && (
         <div className="grid min-w-0 gap-4">
-          <Calendar data={data} inspect={inspect} month={false} />
           <div className="flex min-w-0 flex-wrap items-center justify-between gap-x-3 gap-y-1.5 text-[13px]">
             <Link
               prefetch={false}

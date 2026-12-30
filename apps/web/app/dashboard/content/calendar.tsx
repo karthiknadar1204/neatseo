@@ -230,14 +230,14 @@ export function Calendar({ data, inspect, month }: Props) {
                   month ? "min-h-16 sm:min-h-24" : "min-h-16",
                   quiet && "bg-transparent text-muted-foreground",
                   outside && "text-muted-foreground",
-                  current && "border-foreground/25",
+                  current && "border-primary/25 bg-primary/5",
                   next && "border-chart-1/30 bg-chart-1/5",
                 )}
               >
                 <time
                   dateTime={date}
                   aria-label={dateLabel(date)}
-                  className="flex flex-wrap items-center justify-center gap-x-1.5"
+                  className="flex flex-col items-center justify-center gap-1"
                 >
                   {!month && (
                     <span className="text-[11px] text-muted-foreground sm:text-xs">
@@ -246,8 +246,8 @@ export function Calendar({ data, inspect, month }: Props) {
                   )}
                   <span
                     className={cn(
-                      "inline-flex size-5 items-center justify-center rounded-full",
-                      current && "bg-foreground text-background",
+                      "inline-flex size-6 items-center justify-center rounded-full font-medium",
+                      current && "bg-primary text-primary-foreground",
                     )}
                   >
                     {Number(date.slice(-2))}

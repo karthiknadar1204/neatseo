@@ -57,10 +57,10 @@ export function CycleStatus({
     projectId: query.get("project") ?? "",
   });
   return (
-    <div className="grid min-w-0 flex-1 basis-72 gap-1 wrap-anywhere">
+    <div className="grid w-full min-w-0 gap-2 wrap-anywhere">
       {first && (
         <div className="grid min-w-0 justify-items-start gap-0.5">
-          <div className="flex items-center gap-2 text-[13px] text-muted-foreground">
+          <div className="flex flex-wrap items-center gap-2 text-[13px] text-muted-foreground">
             <span>{next.startedAt ? "Scheduled" : "Next topic"}</span>
             {nextDate && (
               <time dateTime={nextDate}>
@@ -101,7 +101,7 @@ export function CycleStatus({
         {articleId && (
           <Button
             variant="link"
-            className="h-auto max-w-full gap-0 p-0 text-left text-base whitespace-normal text-chart-1"
+            className="h-auto max-w-full gap-0 p-0 text-left text-sm whitespace-normal text-chart-1"
             onClick={() => show(articleId)}
           >
             {article?.title || article?.keyword || "Open article"}
