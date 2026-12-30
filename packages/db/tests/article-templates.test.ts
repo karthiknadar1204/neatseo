@@ -6,6 +6,7 @@ import {
   contentCommand,
   defaultAutomationModel,
   defaultUtilityModel,
+  judgeAnswers,
   starterTemplate,
 } from "@repo/contracts";
 import {
@@ -18,6 +19,7 @@ import {
   workspaceService,
 } from "../src";
 import { articleFormat, enqueueArticle } from "../src/article-input";
+import { applyFormat, articleFormatTask } from "../src/format-selection";
 import { contentState } from "../src/content-view";
 import { ownerContext } from "../src/owner-context";
 import { ownerRewriteTask } from "../src/owner-rewrite";
@@ -160,6 +162,43 @@ test("the queue preserves verified page formats, pinned template versions and re
           guide: { format: "guide", version: 0, language: "en" },
           landing: { format: "landing", language: "en" },
         });
+        const { formatOptions, ...context } = run!.context;
+        const task = articleFormatTask(run!.input);
+        const decision = judgeAnswers(task.questions, {
+          format: { choice: "landing" },
+        });
+        const input = applyFormat(run!.input, formatOptions!, decision.answers);
+        await tx
+          .update(articleRuns)
+          .set({ status: "running" })
+          .where(eq(articleRuns.id, trial));
+        await expect(
+          tx.transaction((attempt) =>
+            attempt
+              .update(articleRuns)
+              .set({
+                input: { ...input, keyword: "different topic" },
+                context,
+                status: "queued",
+              })
+              .where(eq(articleRuns.id, trial))
+              .execute(),
+          ),
+        ).rejects.toMatchObject({ cause: { code: "23514" } });
+        const [selected] = await tx
+          .update(articleRuns)
+          .set({ input, context, status: "queued" })
+          .where(eq(articleRuns.id, trial))
+          .returning();
+        expect(selected?.input.template).toEqual(formatOptions!.landing);
+        expect(selected?.context.formatOptions).toBeUndefined();
+        await expect(
+          tx
+            .update(articleRuns)
+            .set({ input: { ...input, keyword: "different topic" } })
+            .where(eq(articleRuns.id, trial))
+            .execute(),
+        ).rejects.toMatchObject({ cause: { code: "23514" } });
         throw rollback;
       }),
     ).rejects.toBe(rollback);

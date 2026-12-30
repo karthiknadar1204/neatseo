@@ -537,7 +537,9 @@ export async function runArticleJob(
         run.stage,
         failure ?? (error instanceof Error ? error.name : "unknown"),
         error instanceof Error
-          ? error.stack?.split("\n").find((l) => l.includes(" at "))
+          ? error.stack
+              ?.split("\n")
+              .find((l) => l.trimStart().startsWith("at "))
           : null,
       );
     if (

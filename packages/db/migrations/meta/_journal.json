@@ -533,6 +533,13 @@
       "when": 1798577447580,
       "tag": "0102_citation_review",
       "breakpoints": true
+    },
+    {
+      "idx": 103,
+      "version": "7",
+      "when": 1798607996006,
+      "tag": "0103_pin_article_template",
+      "breakpoints": true
     }
   ]
 }
