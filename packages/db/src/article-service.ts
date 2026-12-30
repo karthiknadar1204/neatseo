@@ -1,7 +1,7 @@
 import { approvedPageTemplate } from "./page-templates";
 import { proofChanged } from "./context-dependencies";
 import { articleRequestId, tracePreviews } from "./trace-previews";
-import { articleTrace } from "./provider-trace";
+import { articleTrace, reconcileArticleSearches } from "./provider-trace";
 import { currentReview, recoverableReview } from "./article-review-state";
 import { articleState } from "@repo/contracts";
 import { retryArticle } from "./article-recovery";
@@ -508,6 +508,11 @@ export function articleService(
           captures: [],
           reason: disabledEditReason,
         });
+      if (data.status !== "uncertain")
+        await reconcileArticleSearches(
+          { tx, scope, requester },
+          data.receipts.map(({ receipt }) => receipt),
+        );
       const keys = data.receipts.map(({ key, receipt, retry }) =>
         receipt.provider === "DataForSEO"
           ? receipt.id

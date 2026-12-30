@@ -78,7 +78,7 @@ export function snapshotReceipt(plan: KeywordPlan, data: unknown) {
       )) ||
     !matches(plan, row.metadata) ||
     typeof row.cost !== "number" ||
-    row.cost <= 0
+    row.cost < 0
   )
     return null;
   const cost = Math.round(row.cost * 1_000_000);
@@ -91,6 +91,30 @@ export function snapshotResult(
   lookup: KeywordPlan,
   data: unknown,
 ) {
+  if (lookup.postedMicros === 0) {
+    if (
+      !object(data) ||
+      data.status_code !== 20000 ||
+      data.tasks_error !== 1 ||
+      data.cost !== 0 ||
+      !Array.isArray(data.tasks)
+    )
+      return null;
+    const [task] = data.tasks;
+    if (
+      !object(task) ||
+      !matches(plan, task.data) ||
+      task.result_count !== 0 ||
+      task.result !== null
+    )
+      return null;
+    const failure = keywordReceipt(lookup, data);
+    return failure.status === "failed" &&
+      failure.code >= 40000 &&
+      failure.costMicros === 0
+      ? failure
+      : null;
+  }
   const task = single(data, lookup.postedMicros / 1_000_000);
   if (!task || !matches(plan, task.data) || task.result_count !== 1)
     return null;

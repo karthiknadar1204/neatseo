@@ -536,6 +536,12 @@ export async function runArticleJob(
         run.id,
         run.stage,
         failure ?? (error instanceof Error ? error.name : "unknown"),
+        error instanceof Error && error.cause instanceof Error
+          ? {
+              name: error.cause.name,
+              code: "code" in error.cause ? error.cause.code : undefined,
+            }
+          : null,
         error instanceof Error
           ? error.stack
               ?.split("\n")

@@ -16,7 +16,7 @@ import {
   type KeywordPlan,
 } from "./keyword-plan";
 import { interrupted, keywordReceipt } from "./keyword-receipt";
-
+import { directTimeoutMs } from "./timeouts";
 import {
   snapshotReceipt,
   snapshotResult,
@@ -58,7 +58,11 @@ async function execute(key: string, plan: KeywordPlan) {
       key,
       plan.path,
       plan.task,
-      plan.task?.resolve_goto_urls === true ? 265000 : 25000,
+      plan.task?.resolve_goto_urls === true
+        ? 265000
+        : plan.operation === "snapshot"
+          ? directTimeoutMs
+          : 25000,
     );
     return data ? keywordReceipt(plan, data) : interrupted(plan, status);
   } catch {

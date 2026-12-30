@@ -1,4 +1,4 @@
-import { and, eq, sql } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 import {
   resourceId,
   type ArticleDetail,
@@ -38,6 +38,45 @@ function summary(receipt: Receipt): ProviderTrace {
   };
 }
 
+export async function reconcileArticleSearches(
+  { tx, scope, requester }: Context,
+  receipts: Receipt[],
+) {
+  const pending = receipts.filter(
+    (r) =>
+      r.status === "uncertain" &&
+      r.provider === "DataForSEO" &&
+      resourceId.safeParse(r.id).success,
+  );
+  if (!pending.length) return;
+  const rows = await tx
+    .select({
+      id: keywordTasks.id,
+      status: keywordTasks.status,
+      costMicros: sql<number>`(${keywordTasks.response}->>'costMicros')::integer`,
+    })
+    .from(keywordTasks)
+    .where(
+      and(
+        matches(scope, keywordTasks),
+        eq(keywordTasks.requesterId, requester),
+        inArray(
+          keywordTasks.id,
+          pending.map((r) => r.id),
+        ),
+        inArray(keywordTasks.status, ["complete", "failed"]),
+        sql`${keywordTasks.response}->>'id' is not null`,
+      ),
+    );
+  for (const receipt of pending) {
+    const settled = rows.find((r) => r.id === receipt.id);
+    if (settled) {
+      receipt.status = settled.status;
+      receipt.costMicros = settled.costMicros;
+    }
+  }
+}
+
 async function keywordTrace(
   { tx, scope, requester }: Context,
   trace: ProviderTrace,
@@ -59,8 +98,15 @@ async function keywordTrace(
       ),
     );
   if (!task) return trace;
+  const response = task.response;
   return {
     ...trace,
+    ...(trace.status === "uncertain" &&
+      response?.id &&
+      (response.status === "complete" || response.status === "failed") && {
+        status: response.status,
+        costMicros: response.costMicros,
+      }),
     startedAt: task.createdAt.toISOString(),
     durationMs:
       !trace.cached && task.settledAt

@@ -489,6 +489,22 @@ test("snapshot lookup accepts one successful tagged task and verifies the return
     metadata: { ...plan.task, function: "live" },
   };
   expect(snapshotReceipt(plan, list([retrieved]))).toEqual(lookup);
+  const free = snapshotReceipt(plan, list([{ ...row, cost: 0 }]))!;
+  const failure = response(free, 40101, 0, []);
+  const failed = {
+    ...failure,
+    tasks_error: 1,
+    tasks: [{ ...failure.tasks[0]!, data: plan.task, result: null }],
+  };
+  expect(snapshotResult(plan, free, failed)).toMatchObject({
+    id,
+    costMicros: 0,
+    code: 40101,
+    status: "failed",
+  });
+  expect(snapshotResult(plan, free, { ...failed, tasks_error: 0 })).toBeNull();
+  expect(snapshotResult(plan, free, { ...failed, cost: 0.006 })).toBeNull();
+  expect(snapshotResult(plan, lookup, failed)).toBeNull();
   const page = {
     items: [{ type: "organic", domain: "example.org", rank_absolute: 2 }],
   };
@@ -507,7 +523,6 @@ test("snapshot lookup accepts one successful tagged task and verifies the return
     [{ ...retrieved, metadata: { ...plan.task, function: "task_post" } }],
     [{ ...row, url: "v3/serp/google/organic/live/regular" }],
     [{ ...row, status: 40602 }],
-    [{ ...row, cost: 0 }],
     [{ ...row, cost: 0.0000001 }],
     [{ ...row, id: "invalid" }],
     [row, ...Array(999).fill({})],

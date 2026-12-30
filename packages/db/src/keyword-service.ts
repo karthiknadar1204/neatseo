@@ -455,7 +455,8 @@ export function keywordService(
       task.postedAt,
     );
     if (
-      response?.status !== "complete" ||
+      !response ||
+      (response.status !== "complete" && response.status !== "failed") ||
       !response.id ||
       (task.response?.id && task.response.id !== response.id) ||
       (task.response?.costMicros &&
@@ -466,10 +467,10 @@ export function keywordService(
       tx
         .update(tasks)
         .set({
-          status: "complete",
+          status: response.status,
           response,
           settledAt: new Date(),
-          reason: null,
+          reason: response.failure ?? null,
           nextAt: null,
         })
         .where(and(owned(task.id), eq(tasks.status, "uncertain")))
