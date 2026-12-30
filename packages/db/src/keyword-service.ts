@@ -43,6 +43,7 @@ import {
   inMarket,
   checkBalance,
   assertBalance,
+  invalidateBalance,
   type KeywordProvider,
   type Account,
 } from "./keyword-store";
@@ -428,6 +429,55 @@ export function keywordService(
       required((await tx.select().from(tasks).where(owned(id)))[0]),
     );
   }
+  async function recoverSnapshot(task: KeywordTask) {
+    if (
+      task.status !== "uncertain" ||
+      task.input.operation !== "snapshot" ||
+      task.source !== "research" ||
+      task.requesterId !== actor.id ||
+      task.projectId !== scope.projectId ||
+      task.workspaceId !== scope.workspaceId ||
+      task.input.tag !== task.id ||
+      !task.postedAt ||
+      !provider.recoverSnapshot
+    )
+      return task;
+    const key = await access("spend.read", async (tx) => {
+      const site = await siteForKeywords(tx, scope);
+      if (!site?.verified || site.domain !== task.input.domain) return null;
+      return account(tx);
+    });
+    if (!key || task.connectionId !== key.id || task.version !== key.version)
+      return task;
+    const response = await provider.recoverSnapshot(
+      key.key,
+      task.input,
+      task.postedAt,
+    );
+    if (
+      response?.status !== "complete" ||
+      !response.id ||
+      (task.response?.id && task.response.id !== response.id) ||
+      (task.response?.costMicros &&
+        task.response.costMicros !== response.costMicros)
+    )
+      return task;
+    const [saved] = await write((tx) =>
+      tx
+        .update(tasks)
+        .set({
+          status: "complete",
+          response,
+          settledAt: new Date(),
+          reason: null,
+          nextAt: null,
+        })
+        .where(and(owned(task.id), eq(tasks.status, "uncertain")))
+        .returning(),
+    );
+    invalidateBalance(key);
+    return saved ?? get(task.id);
+  }
   async function collect(id: string) {
     await write(async (tx) => {
       const [row] = await tx.select().from(tasks).where(owned(id));
@@ -544,6 +594,7 @@ export function keywordService(
     schedule,
     balance,
     collect,
+    recoverSnapshot,
     resolve,
     suggest,
   };

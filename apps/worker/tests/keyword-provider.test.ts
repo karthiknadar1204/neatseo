@@ -13,6 +13,11 @@ import {
   retryableRejection,
   runKeyword,
 } from "../src/keyword-provider";
+import {
+  snapshotReceipt,
+  snapshotResult,
+  snapshotWindow,
+} from "../src/keyword-recovery";
 import { interrupted } from "../src/keyword-receipt";
 import { mergeSuggestions, suggestionQueries } from "../src/keyword-suggest";
 
@@ -461,4 +466,95 @@ test("free phrase expansion keeps modifier order and partial successes without r
     "photo studio",
     "photo lens",
   ]);
+});
+
+test("snapshot lookup accepts one successful tagged task and verifies the returned search and charge", () => {
+  const plan = keywordPlan({ ...input, operation: "snapshot", depth: 20 });
+  const row = {
+    id,
+    url: "v3/" + plan.path,
+    status: 20000,
+    cost: 0.006,
+    metadata: plan.task,
+  };
+  const list = (rows: unknown[]) => ({
+    ...response(plan, 20000, 0, rows),
+    tasks_error: 0,
+  });
+  const lookup = snapshotReceipt(plan, list([row]))!;
+  expect(lookup).toEqual(rankPlan(id, 6000, true, input.tag));
+  const retrieved = {
+    ...row,
+    url: "v3/serp/google/organic/task_get/advanced",
+    metadata: { ...plan.task, function: "live" },
+  };
+  expect(snapshotReceipt(plan, list([retrieved]))).toEqual(lookup);
+  const page = {
+    items: [{ type: "organic", domain: "example.org", rank_absolute: 2 }],
+  };
+  const result = response(lookup, 20000, row.cost, [page]);
+  const resultTask = { ...result.tasks[0]!, data: plan.task };
+  const data = { ...result, tasks_error: 0, tasks: [resultTask] };
+  const recovered = snapshotResult(plan, lookup, data);
+  expect(recovered).toEqual(
+    keywordReceipt(plan, response(plan, 20000, row.cost, [page])),
+  );
+  expect(bestRank(recovered!.results!, "example.org")?.position).toBe(2);
+
+  for (const rows of [
+    [],
+    [row, { ...row, id: crypto.randomUUID() }],
+    [{ ...retrieved, metadata: { ...plan.task, function: "task_post" } }],
+    [{ ...row, url: "v3/serp/google/organic/live/regular" }],
+    [{ ...row, status: 40602 }],
+    [{ ...row, cost: 0 }],
+    [{ ...row, cost: 0.0000001 }],
+    [{ ...row, id: "invalid" }],
+    [row, ...Array(999).fill({})],
+  ])
+    expect(snapshotReceipt(plan, list(rows))).toBeNull();
+
+  for (const changed of [
+    { tag: crypto.randomUUID() },
+    { location_code: 2840 },
+    { language_code: "de" },
+    { depth: 10 },
+    { keyword: "unrelated" },
+  ]) {
+    const metadata = { ...plan.task, ...changed };
+    expect(snapshotReceipt(plan, list([{ ...row, metadata }]))).toBeNull();
+    expect(
+      snapshotResult(plan, lookup, {
+        ...data,
+        tasks: [{ ...resultTask, data: metadata }],
+      }),
+    ).toBeNull();
+  }
+  expect(
+    snapshotResult(plan, lookup, {
+      ...data,
+      tasks: [{ ...resultTask, id: crypto.randomUUID() }],
+    }),
+  ).toBeNull();
+  expect(
+    snapshotResult(plan, lookup, {
+      ...data,
+      cost: 0.003,
+      tasks: [{ ...resultTask, cost: 0.003 }],
+    }),
+  ).toBeNull();
+  expect(snapshotResult(plan, lookup, { ...data, tasks_error: 1 })).toBeNull();
+});
+
+test("snapshot history lookup is restricted to the original submission window", () => {
+  const submitted = new Date("2026-02-09T12:03:00Z");
+  const now = +submitted + 5000;
+  expect(snapshotWindow(submitted, now)?.datetime_to).toBe(
+    "2026-02-09 12:03:05 +00:00",
+  );
+  expect(snapshotWindow(submitted, now + 86400000)).toEqual(
+    snapshotWindow(submitted, now + 3600000),
+  );
+  expect(snapshotWindow(submitted, +submitted - 1)).toBeNull();
+  expect(snapshotWindow(new Date(NaN), now)).toBeNull();
 });

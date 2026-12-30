@@ -374,7 +374,14 @@ export function researchProvider(
     const waiting = rows.find((row) => row.nextAt)?.nextAt;
     if (waiting) throw new ResearchWaiting(waiting);
     const settled = ordered(rows, saved.ids);
-    const current = settled.find((r) => r.id === paid) ?? settled[0]!;
+    const index = settled.findIndex((r) => r.id === paid);
+    if (
+      index !== -1 &&
+      !saved.receipts.length &&
+      settled[index]!.status === "uncertain"
+    )
+      settled[index] = await keywords.recoverSnapshot(settled[index]!);
+    const current = settled[index] ?? settled[0]!;
     const response: KeywordResponse = current.response
       ? { ...current.response }
       : {

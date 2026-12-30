@@ -492,12 +492,13 @@ export function articleProvider(
       }
       if (!memo[key]?.receipts)
         await runKeywordJobs(database, vault, scope.projectId, provider, id);
-      const [row] = await access("spend.read", (tx) =>
+      const [saved] = await access("spend.read", (tx) =>
         tx
           .select()
           .from(tasks)
           .where(and(matches(scope, tasks), eq(tasks.id, id))),
       );
+      const row = saved && (await keywords.recoverSnapshot(saved));
       if (row?.nextAt)
         throw new ArticleWait(
           "Waiting for fresh results",
@@ -523,6 +524,11 @@ export function articleProvider(
       if (!row?.response || row.status === "uncertain") {
         const message = "The search provider did not confirm usage.";
         if (previous) throw new ArticleUncertain(message);
+        if (row?.status === "uncertain" && row.postedAt)
+          throw new ArticleWait(
+            "Rechecking the original search receipt",
+            new Date(Date.now() + 60000),
+          );
         return unconfirmed(message);
       }
       if (row.response.status !== "complete")

@@ -30,6 +30,11 @@ export type KeywordProvider = {
   ) => Promise<{ balance: number; rates: KeywordRates } | null>;
   keywordPlan: (input: KeywordInput) => unknown;
   runKeyword: (key: string, input: KeywordInput) => Promise<KeywordResponse>;
+  recoverSnapshot?: (
+    key: string,
+    input: KeywordInput,
+    postedAt: Date,
+  ) => Promise<KeywordResponse | null>;
   readyRanks: (key: string) => Promise<string[] | null>;
   pollRank: (
     key: string,

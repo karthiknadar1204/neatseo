@@ -2987,6 +2987,13 @@ test("44C · Missing search receipts are rechecked once before the automatic que
     ]);
     if (manual) {
       expect(first.nextAt).toBeNull();
+      await service.change({ action: "resume", id: row.id });
+      expect((await service.detail(row.id)).status).toBe("queued");
+      await advance(scope);
+      const rechecked = await service.detail(row.id);
+      expect(rechecked.status).toBe("uncertain");
+      expect(rechecked.receipts).toEqual(first.receipts);
+      expect(rechecked.nextAt).toBeNull();
       continue;
     }
     expect(Date.parse(first.nextAt!)).toBeGreaterThan(Date.now());

@@ -17,6 +17,12 @@ import {
 } from "./keyword-plan";
 import { interrupted, keywordReceipt } from "./keyword-receipt";
 
+import {
+  snapshotReceipt,
+  snapshotResult,
+  snapshotWindow,
+} from "./keyword-recovery";
+
 export { keywordPlan, rankPlan } from "./keyword-plan";
 export { keywordReceipt } from "./keyword-receipt";
 export { suggestKeywords } from "./keyword-suggest";
@@ -101,6 +107,26 @@ export function pollRank(
   tag: string,
 ) {
   return execute(key, rankPlan(id, postedMicros, sweep, tag));
+}
+
+export async function recoverSnapshot(
+  key: string,
+  input: KeywordInput,
+  postedAt: Date,
+): Promise<KeywordResponse | null> {
+  if (input.operation !== "snapshot") return null;
+  const window = snapshotWindow(postedAt, Date.now());
+  if (!window) return null;
+  try {
+    const plan = keywordPlan(input);
+    const list = await dispatch(key, "serp/id_list", window, 15000);
+    const lookup = snapshotReceipt(plan, list.data);
+    if (!lookup) return null;
+    const result = await dispatch(key, lookup.path, null, 15000);
+    return snapshotResult(plan, lookup, result.data);
+  } catch {
+    return null;
+  }
 }
 
 async function freeLookup(key: string, path: string) {

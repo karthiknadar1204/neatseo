@@ -879,11 +879,15 @@ export function articleService(
       }
       const reconcile =
         run.status === "uncertain" &&
-        run.stage === "verify" &&
-        !!run.draft &&
-        run.editorial?.state === "checking" &&
         Object.values(run.memo).some(
-          (step) => step.receipts?.at(-1)?.status === "uncertain",
+          (step) =>
+            step.receipts?.at(-1)?.status === "uncertain" &&
+            ((run.stage === "verify" &&
+              !!run.draft &&
+              run.editorial?.state === "checking") ||
+              (run.stage === "research" &&
+                !!step.search &&
+                step.receipts.at(-1)?.provider === "DataForSEO")),
         );
       if (!reconcile && !["paused", "failed"].includes(run.status)) changed();
       await authorizeArticle(tx, scope, run, vault, actor.id).catch(() =>

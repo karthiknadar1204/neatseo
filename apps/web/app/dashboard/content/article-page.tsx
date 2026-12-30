@@ -118,11 +118,24 @@ const prompts = {
     "Resume article",
     "Continue from the last saved step. Further provider calls may use credits.",
   ],
+  recheckSearch: [
+    "Resume research",
+    "Look up the original DataForSEO results without repeating the paid search. If found, writing resumes under your current review and publishing settings. Later steps may use provider credits.",
+  ],
   cancel: [
     "Cancel article",
     "Stop this article and pause automation. Provider requests already sent may still incur charges.",
   ],
 } as const;
+function canRecheckSearch(article: ArticleDetail) {
+  return (
+    article.stage === "research" &&
+    article.status === "uncertain" &&
+    article.receipts.some(
+      (r) => r.provider === "DataForSEO" && r.status === "uncertain",
+    )
+  );
+}
 function confirmation(
   action: Action["action"],
   article: ArticleDetail | undefined,
@@ -132,6 +145,8 @@ function confirmation(
     return prompts.recover;
   if (action === "cancel" && article?.stage === "verify")
     return prompts.stopVerification;
+  if (action === "resume" && article && canRecheckSearch(article))
+    return prompts.recheckSearch;
   if (action === "resume")
     return [
       article?.stage === "verify" ? "Resume verification" : prompts.resume[0],
@@ -328,11 +343,13 @@ function Review({
   const blockers = data.editorial?.revisions
     .at(-1)
     ?.report?.issues.filter((issue) => issue.severity === "block").length;
+  const recheckSearch = canRecheckSearch(data);
   const reconcile =
-    verifying &&
-    status === "uncertain" &&
-    data.review === "checking" &&
-    data.receipts.some((r) => r.status === "uncertain");
+    recheckSearch ||
+    (verifying &&
+      status === "uncertain" &&
+      data.review === "checking" &&
+      data.receipts.some((r) => r.status === "uncertain"));
   const retry = retryTime(data);
   const message = activityMessage(reason);
   const interrupted = status === "failed" || status === "uncertain";
@@ -597,7 +614,13 @@ function Review({
             {!editable && (interrupted || status === "paused") && (
               <p>Ask the project owner to check this run.</p>
             )}
-            {reconcile && (
+            {recheckSearch && (
+              <p>
+                Check for saved DataForSEO results. This won’t repeat the paid
+                search.
+              </p>
+            )}
+            {verifying && reconcile && (
               <p>
                 Recheck saved results to continue. Requests with unconfirmed
                 usage will not be sent again.
