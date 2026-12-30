@@ -274,7 +274,11 @@ test("verified article outcomes use the same page, market and complete days in b
   await db`insert into article_runs(id,workspace_id,project_id,idea_id,requester_id,context,input,memo,status,stage,step,draft)
     values (${live},${workspaceId},${projectId},${ideaId},${id},${JSON.stringify(context)}::text::jsonb,${JSON.stringify(articleInput)}::text::jsonb,'{}','completed','verify','ready','{}'),
     (${draft},${workspaceId},${projectId},${ideaId},${id},'{}',${JSON.stringify(articleInput)}::text::jsonb,'{}','completed','write','ready','{}')`;
-  const articles = [{ id: live }, { id: draft }, { id: randomUUID() }];
+  const articles = [
+    { id: live, ideaId },
+    { id: draft, ideaId },
+    { id: randomUUID(), ideaId },
+  ];
   const stats = await tenant(api, actor).scoped(
     workspaceId,
     projectId,

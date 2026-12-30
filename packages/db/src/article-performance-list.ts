@@ -129,19 +129,25 @@ async function trafficByPage(
 export async function readArticleListStats(
   tx: Tx,
   scope: ProviderScope,
-  articles: readonly { id: string }[],
+  articles: readonly { id: string; ideaId: string }[],
   now: Date,
 ): Promise<Map<string, ArticleListStats>> {
   const list = new Map<string, ArticleListStats>();
   if (!articles.length) return list;
   const { rows } = await tx.execute<Listing>(sql`
+    with selected_ideas as materialized (
+      select id,site from content_ideas
+      where workspace_id=${scope.workspaceId} and project_id=${scope.projectId}
+        and id=any(${sql.param(articles.map((a) => a.ideaId))}::uuid[])
+        and site=(select url from site_profiles
+          where workspace_id=${scope.workspaceId} and project_id=${scope.projectId})
+    )
     select a.id,a.input->>'keyword' as keyword,a.input#>>'{market,country}' as country,
       a.input#>>'{market,language}' as language,a.input#>>'{profile,domain}' as domain,i.site,
       coalesce(a.context#>>'{publication,live,publishedAt}',a.context#>>'{publication,live,verifiedAt}') as "publishedAt",
       case when a.context#>>'{publication,live,status}'='live' then a.context#>>'{publication,live,url}' end as url
     from article_runs a
-    join content_ideas i on (i.workspace_id,i.project_id,i.id)=(a.workspace_id,a.project_id,a.idea_id)
-    join site_profiles p on (p.workspace_id,p.project_id,p.url)=(a.workspace_id,a.project_id,i.site)
+    join selected_ideas i on i.id=a.idea_id
     where a.workspace_id=${scope.workspaceId} and a.project_id=${scope.projectId}
       and a.input#>>'{profile,url}'=i.site and a.id=any(${sql.param(articles.map((a) => a.id))}::uuid[])`);
   if (!rows.length) return list;
