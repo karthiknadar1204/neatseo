@@ -114,6 +114,7 @@ export class ArticleWait extends Error {
   }
 }
 export class ArticleUncertain extends Error {}
+export class MissingOutline extends ArticleUncertain {}
 export class MissingJudgment extends ArticleUncertain {}
 
 export const claimConcurrency = 8;

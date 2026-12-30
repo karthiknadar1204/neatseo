@@ -36,6 +36,7 @@ import {
   ArticleModelError,
   ArticleUncertain,
   MissingJudgment,
+  MissingOutline,
   ArticleWait,
   WriterWait,
   type ArticleRuntime,
@@ -45,6 +46,7 @@ import { keywordService } from "./keyword-service";
 import { runKeywordJobs } from "./keyword-jobs";
 import type { KeywordProvider } from "./keyword-store";
 import { modelExecutions } from "./model-schema";
+import { isPending } from "./model-background";
 import { modelExecution } from "./model-execution";
 import { spendingAccess } from "./provider-access";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -265,7 +267,7 @@ export function articleProvider(
         tx
           .select({
             attempts: modelExecutions.attempts,
-            ...(role === "judge" &&
+            ...((role === "judge" || role === "planner") &&
             saved.receipts?.at(-1)?.status === "uncertain"
               ? { task: modelExecutions.task }
               : {}),
@@ -282,6 +284,17 @@ export function articleProvider(
           ),
       );
       const last = prior?.attempts.at(-1);
+      if (
+        role === "planner" &&
+        prior?.status === "uncertain" &&
+        !last?.responseId &&
+        saved.receipts.at(-1)?.status === "uncertain" &&
+        saved.receipts.at(-1)?.id === id &&
+        isDeepStrictEqual(prior.task, task)
+      )
+        throw new MissingOutline(
+          "The outline request was interrupted before its response ID was saved.",
+        );
       if (
         prior?.status === "uncertain" &&
         !last &&
@@ -358,7 +371,7 @@ export function articleProvider(
       const row = reduced
         ? await models.retryTruncatedDraft(task, id, guard)
         : await models.articleRun(role, task, id, guard);
-      if (row.status === "running")
+      if (row.status === "running" || isPending(row.attempts.at(-1)))
         throw new ArticleWait(
           "Awaiting model confirmation",
           new Date(Date.now() + 15000),
@@ -380,6 +393,10 @@ export function articleProvider(
             status: "uncertain",
           });
         await checkpoint(key, { ...saved, receipts: records });
+        if (role === "planner" && !answer?.responseId)
+          throw new MissingOutline(
+            "The outline request was interrupted before its response ID was saved.",
+          );
         return unconfirmed(
           "Model usage could not be confirmed. Check provider history before restarting.",
         );

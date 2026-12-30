@@ -32,6 +32,7 @@ import { type ArticleInput, ArticlePark } from "../src/article-runtime";
 import {
   articleLayout,
   articleMetadata,
+  evidenceOutline,
   articleSlug,
   linkContribution,
   outlineIssues,
@@ -1165,4 +1166,38 @@ test("a citation link creates only a reviewable passage diff, pinned to an avail
     { ...suggestion, pages: [{ ...pages[0]!, links: [to] }, pages[1]!] },
   ])
     expect(() => linkRevision(changed, now)).toThrow(ArticlePark);
+});
+
+test("an unconfirmed first outline can use only the pinned template and relevant verified facts", () => {
+  const template = { ...starterTemplate("landing", "en"), conflicts: [] };
+  const selected = { ...input, template };
+  const evidence = {
+    ...sheet,
+    facts: sheet.facts.map((f) => ({ ...f, claim: phrase + " · " + f.quote })),
+  };
+  const outline = evidenceOutline(selected, evidence, "tutorial")!;
+  expect(outline.sections.map((s) => s.heading)).toEqual(template.sections);
+  expect(outline.reader).toBe(template.reader);
+  expect(outlineSupport(outline, evidence).issues).toEqual([]);
+  const facts = outline.sections.flatMap((s) => s.factIds);
+  expect(new Set(facts).size).toBe(facts.length);
+  expect(evidenceOutline(selected, sheet, "tutorial")).toBeNull();
+  expect(
+    evidenceOutline(
+      { ...selected, template: { ...template, language: "it" } },
+      evidence,
+      "tutorial",
+    ),
+  ).toBeNull();
+  expect(
+    evidenceOutline({ ...selected, target: url }, evidence, "tutorial"),
+  ).toBeNull();
+  expect(
+    evidenceOutline(
+      { ...selected, instructions: "Respect the house style" },
+      evidence,
+      "tutorial",
+    ),
+  ).toBeNull();
+  expect(evidenceOutline(input, evidence, "tutorial")).toBeNull();
 });
