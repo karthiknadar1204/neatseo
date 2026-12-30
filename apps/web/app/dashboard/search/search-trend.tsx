@@ -46,7 +46,7 @@ export function MetricButton({
       variant="ghost"
       onClick={onSelect}
       aria-pressed={active}
-      className="relative grid h-auto min-w-0 content-start justify-start justify-items-start gap-1 overflow-hidden px-1.5 py-2.5 text-left tabular-nums sm:px-3.5"
+      className="@container relative grid h-auto min-w-0 grid-cols-1 content-start justify-items-start gap-1 px-1.5 py-2.5 text-left whitespace-normal tabular-nums sm:px-3.5"
     >
       <span
         aria-hidden
@@ -76,15 +76,15 @@ export function MetricButton({
       >
         {count !== null && count >= 10000 ? (
           <>
-            <span className="lg:hidden">{compact.format(count)}</span>
-            <span className="hidden lg:inline">{label}</span>
+            <span className="@min-[10rem]:hidden">{compact.format(count)}</span>
+            <span className="hidden @min-[10rem]:inline">{label}</span>
           </>
         ) : (
           label
         )}
       </span>
       {previous !== undefined && (
-        <span className="relative text-xs font-normal text-muted-foreground">
+        <span className="relative text-xs font-normal wrap-anywhere text-muted-foreground">
           Previously {format(previous)}
         </span>
       )}

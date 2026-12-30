@@ -194,18 +194,20 @@ export function SearchChart({
       <div
         role="group"
         aria-label="Chart metric"
-        className="grid grid-cols-2 gap-1 sm:grid-cols-4 sm:gap-2"
+        className="@container min-w-0"
       >
-        {metrics.map((item) => (
-          <MetricButton
-            key={item.key}
-            metric={item}
-            active={metric.key === item.key}
-            count={r.reportedDays ? r.metrics[item.key] : null}
-            previous={baseline?.[item.key]}
-            onSelect={() => select(item)}
-          />
-        ))}
+        <div className="grid grid-cols-2 gap-1 sm:gap-2 @2xl:grid-cols-4">
+          {metrics.map((item) => (
+            <MetricButton
+              key={item.key}
+              metric={item}
+              active={metric.key === item.key}
+              count={r.reportedDays ? r.metrics[item.key] : null}
+              previous={baseline?.[item.key]}
+              onSelect={() => select(item)}
+            />
+          ))}
+        </div>
       </div>
       {r.reportedDays || series.published ? (
         <>

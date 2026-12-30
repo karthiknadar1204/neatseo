@@ -91,6 +91,22 @@ test("53A · Search metrics, publication markers and GA4 totals follow the selec
     ).toContainText("6");
     await expect(traffic).toContainText(/GA4 organic sessions\s*2,003/);
     await expect(traffic).toContainText("Indexed pages");
+    const desktop = page.viewportSize()!;
+    const buttons = metrics.getByRole("button");
+    await expect(buttons).toHaveCount(4);
+    for (const width of [820, 360]) {
+      await page.setViewportSize({ width, height: desktop.height });
+      await expect
+        .poll(() =>
+          buttons.evaluateAll((items) =>
+            items
+              .filter((item) => item.scrollWidth > item.clientWidth)
+              .map((item) => item.textContent),
+          ),
+        )
+        .toEqual([]);
+    }
+    await page.setViewportSize(desktop);
     const marker = page.getByRole("link", {
       name: /Jan 30.*900 clicks.*Published/,
     });
