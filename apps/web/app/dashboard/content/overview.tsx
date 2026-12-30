@@ -68,11 +68,18 @@ function RecentArticles({
   writing,
   overview,
   base,
-}: Pick<Props, "writing" | "overview" | "base">) {
+  featuredId,
+}: Pick<Props, "writing" | "overview" | "base"> & {
+  featuredId: string | null;
+}) {
   const visible = (writing?.articles ?? []).filter(
     (a) =>
-      !a.superseded && a.status !== "cancelled" && a.review !== "discarded",
+      a.id !== featuredId &&
+      !a.superseded &&
+      a.status !== "cancelled" &&
+      a.review !== "discarded",
   );
+  if (featuredId && !visible.length) return null;
   const releases = overview?.seo?.releases;
   const latest = releases?.length
     ? [...releases]
@@ -351,14 +358,10 @@ export function Overview(props: Props) {
         </section>
       </div>
       <div className="grid min-w-0 grid-cols-[repeat(auto-fit,minmax(min(100%,28rem),1fr))] items-start gap-6 empty:hidden">
-        {(!first?.title ||
-          !writing ||
-          writing.articles.filter(
-            (a) =>
-              !a.superseded &&
-              a.status !== "cancelled" &&
-              a.review !== "discarded",
-          ).length > 1) && <RecentArticles {...props} />}
+        <RecentArticles
+          {...props}
+          featuredId={first?.title ? cycle.articleId : null}
+        />
         {overview && <TopPosts posts={overview.posts} base={base} />}
       </div>
       {seo && (
