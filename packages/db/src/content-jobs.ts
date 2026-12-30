@@ -85,6 +85,16 @@ type Pass = {
   kind: "owner" | "pick";
   request: string;
 };
+function selectedIdea(state: ContentState) {
+  const check = state.config.check;
+  if (!check?.writeNow) return state.timing.canStart ? state.first : undefined;
+  if (!check.manual || !state.timing.canWriteNow || !check.page) return;
+  return state.next?.status === "approved" &&
+    state.next.id === check.page.ideaId
+    ? state.next
+    : undefined;
+}
+
 function nextCheck(state: ContentState) {
   const { now, config, timing } = state;
   if (!config.enabled || config.pause) return null;
@@ -336,8 +346,15 @@ export async function runContentJob(
             ),
           );
     }
-    if (!timing.canStart) return finish(timing.hold);
-    const redirected = await redirectRankedIdea(tx, state);
+    if (!config.check?.writeNow && !timing.canStart) return finish(timing.hold);
+    if (config.check?.writeNow && !selectedIdea(state))
+      return finish(
+        timing.canWriteNow
+          ? "The next topic changed. Review the queue before writing."
+          : timing.hold,
+      );
+    const redirected =
+      !config.check?.writeNow && (await redirectRankedIdea(tx, state));
     if (redirected) {
       await note(
         actor,
@@ -371,7 +388,7 @@ export async function runContentJob(
       manual: false,
       refused: 0,
     };
-    const row = state.first;
+    const row = selectedIdea(state);
     if (!row) return finish("No approved topics are available.");
     if (check.page && check.page.ideaId !== state.next?.id)
       return finish(
@@ -410,8 +427,7 @@ export async function runContentJob(
       config.check?.id === request &&
       config.authorization === r.input.authorization &&
       !r.readiness.blockers.length &&
-      fresh.timing.canStart &&
-      fresh.first?.id === row.id
+      selectedIdea(fresh)?.id === row.id
     );
   };
   const guard = async (tx: Tx) => {
@@ -591,8 +607,9 @@ export async function runContentJob(
           intent: verdict!.intent,
           reason: null,
         });
+        if (!config.check?.writeNow)
+          config.earliest = fresh.timing.nextAfter?.toISOString() ?? null;
         config.check = null;
-        config.earliest = fresh.timing.nextAfter?.toISOString() ?? null;
         message = "Scheduled for evidence collection";
       }
       config.message = message;

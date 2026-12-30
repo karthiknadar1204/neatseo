@@ -462,8 +462,11 @@ export function contentService(
           config.message = null;
           await promote(tx, state, settings.articlesPerWeek);
           return save("Resumed content automation");
+        case "write-now":
         case "check":
           if (config.pause || config.check || state.active) changed();
+          if (command.action === "write-now" && !state.timing.canWriteNow)
+            changed();
           if ("ideaId" in command && command.ideaId !== state.next?.id)
             changed();
           if (state.next) {
@@ -484,12 +487,17 @@ export function contentService(
             id: randomUUID(),
             manual: true,
             refused: 0,
-            ...("format" in command && {
+            ...(command.action === "write-now" && { writeNow: true }),
+            ...("ideaId" in command && {
               page: { ideaId: command.ideaId, format: command.format },
             }),
           };
           config.message = null;
-          return save("Requested a schedule check");
+          return save(
+            command.action === "write-now"
+              ? "Requested Write now · " + state.next?.keyword
+              : "Requested a schedule check",
+          );
         case "order":
           await reorder(tx, state, command.ids);
           return log(tx, "Changed queue order");

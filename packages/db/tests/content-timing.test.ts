@@ -39,6 +39,35 @@ const schedule = {
 };
 const mature = site(65, 5, 3);
 
+test("Write now skips calendar limits while keeping automatic starts and safety holds intact", () => {
+  const full = {
+    ...schedule,
+    starts: [monday],
+    quietDays: [monday.getUTCDay()],
+    earliest: new Date(+monday + 2 * day),
+  };
+  const young = site(2, 0, 0);
+  for (const quietDays of [full.quietDays, []]) {
+    const timing = contentTiming(young, { ...full, quietDays });
+    expect(timing).toMatchObject({
+      canStart: false,
+      canWriteNow: true,
+      quota: 1,
+      usedThisWeek: 1,
+      nextAfter: null,
+    });
+    expect(timing.nextAt?.getUTCDay()).toBe(quietDays.length ? 2 : 1);
+    expect(timing.dates[0]).toEqual(timing.nextAt!);
+  }
+  for (const block of [
+    { paused: true },
+    { active: true },
+    { pendingReview: 3 },
+  ])
+    expect(contentTiming(young, { ...full, ...block }).canWriteNow).toBeFalse();
+  expect(contentTiming(site(60, 6, 0), full).canWriteNow).toBeFalse();
+});
+
 test("31 · The site age limit changes at four and eight weeks and the indexing limit uses only mature, verified articles", () => {
   const pace = (o: ContentObservations) => contentPace(o, monday, 7);
   for (const [age, stage, cap] of [

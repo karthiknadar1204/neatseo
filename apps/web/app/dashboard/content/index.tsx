@@ -15,6 +15,7 @@ import {
   Bell,
   CalendarCheck2,
   ChevronRight,
+  FilePenLine,
   History,
   Pause,
   Play,
@@ -99,6 +100,7 @@ type Panel =
   | "automation"
   | "suggest"
   | "check"
+  | "write-now"
   | "pause"
   | "resume"
   | "writing"
@@ -207,6 +209,13 @@ function Board({
     schedule.cycle.articleId === awaiting[0]?.id &&
     canManage;
   const next = items.find((item) => item.id === data.nextId);
+  const canCheck = !current && next?.status === "approved";
+  const canWriteNow =
+    canManage &&
+    canCheck &&
+    !schedule.paused &&
+    !schedule.busy &&
+    schedule.canWriteNow;
   const approved = items.filter((item) => item.status === "approved");
   const decisions = items.filter(
     (item) => item.status === "pending" && item.needsDecision,
@@ -284,7 +293,12 @@ function Board({
   function submit(command: ContentCommand) {
     commit(command, (updated) => {
       display(null);
-      const id = "id" in command ? command.id : null;
+      const id =
+        command.action === "write-now"
+          ? command.ideaId
+          : "id" in command
+            ? command.id
+            : null;
       const changed = updated.items.find((row) => row.id === id);
       follow(changed?.id ?? null);
       if (changed) {
@@ -306,6 +320,30 @@ function Board({
     });
   }
   const controls = { pending, error, submit, close: () => display(null) };
+
+  const nextActions = (
+    <div className="flex flex-wrap items-center gap-1">
+      <Button
+        size={queue ? "default" : "xs"}
+        variant="outline"
+        disabled={pending || !canCheck || schedule.busy}
+        onClick={() => display("check")}
+      >
+        <CalendarCheck2 />
+        {schedule.busy ? "Checking…" : "Check now"}
+      </Button>
+      {canWriteNow && (
+        <Button
+          size={queue ? "default" : "xs"}
+          disabled={pending}
+          onClick={() => display("write-now")}
+        >
+          <FilePenLine />
+          Write now
+        </Button>
+      )}
+    </div>
+  );
 
   const priorityBar = (data.priority || canManage) && (
     <div className="flex min-w-0 flex-wrap items-center gap-x-3 gap-y-2 rounded-xl border bg-muted/20 px-4 py-2.5">
@@ -512,9 +550,22 @@ function Board({
       )}
       {(notice || followed) && (
         <p className="text-sm wrap-anywhere" role="status">
-          {followed
-            ? followed.title + " · " + statuses[followed.status]
-            : notice}
+          {followed ? (
+            <>
+              {followed.title} ·{" "}
+              {followed.status === "approved" && schedule.busy
+                ? "Checking topic…"
+                : statuses[followed.status]}
+              {followed.reason &&
+                ["parked", "rejected", "failed"].includes(followed.status) && (
+                  <span className="block text-muted-foreground">
+                    {followed.reason}
+                  </span>
+                )}
+            </>
+          ) : (
+            notice
+          )}
         </p>
       )}
       {(tab === "queue" || (tab === "calendar" && schedule.paused)) && (
@@ -559,20 +610,7 @@ function Board({
                       <Pause />
                       Pause
                     </Button>
-                    <Button
-                      variant="outline"
-                      disabled={
-                        pending ||
-                        !!current ||
-                        !next ||
-                        schedule.busy ||
-                        next.status !== "approved"
-                      }
-                      onClick={() => display("check")}
-                    >
-                      <CalendarCheck2 />
-                      {schedule.busy ? "Checking…" : "Check now"}
-                    </Button>
+                    {nextActions}
                   </>
                 )}
               </div>
@@ -604,22 +642,7 @@ function Board({
       {tab === "overview" && (
         <Overview
           overview={overview}
-          check={
-            canManage &&
-            !schedule.paused &&
-            !current &&
-            next?.status === "approved" && (
-              <Button
-                size="xs"
-                variant="outline"
-                disabled={pending || schedule.busy}
-                onClick={() => display("check")}
-              >
-                <CalendarCheck2 />
-                {schedule.busy ? "Checking…" : "Check now"}
-              </Button>
-            )
-          }
+          check={canManage && !schedule.paused && canCheck && nextActions}
           configureWriting={() => display("writing")}
           suggest={() => display("suggest")}
           activity={
@@ -899,13 +922,15 @@ function Board({
           save={actions.submit}
         />
       )}
-      {panel === "check" && next && (
-        <CheckNext
-          {...controls}
-          item={next}
-          disabledTypes={data.disabledTypes}
-        />
-      )}
+      {(panel === "check" || (panel === "write-now" && canWriteNow)) &&
+        next && (
+          <CheckNext
+            {...controls}
+            action={panel}
+            item={next}
+            disabledTypes={data.disabledTypes}
+          />
+        )}
       {panel === "pause" && <PauseAutomation {...controls} />}
       {panel === "resume" && (
         <Confirm

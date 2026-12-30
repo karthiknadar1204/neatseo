@@ -55,7 +55,15 @@ export const contentCommand = z.union([
     quietDays: weekdays,
   }),
 ]);
-export type ContentCommand = z.infer<typeof contentCommand>;
+export const dashboardContentCommand = z.union([
+  contentCommand,
+  z.strictObject({
+    action: z.literal("write-now"),
+    ideaId: resourceId,
+    format: z.optional(z.enum(pageFormats)),
+  }),
+]);
+export type ContentCommand = z.infer<typeof dashboardContentCommand>;
 export type ContentSuggestion = {
   title: string;
   rationale: string | null;
@@ -162,6 +170,7 @@ export type ContentDashboard = {
   };
   schedule: {
     cycle: ContentCycle;
+    canWriteNow: boolean;
     asOf: string;
     startsThisWeek: string[];
     indexingSample?: IndexingSample | null;

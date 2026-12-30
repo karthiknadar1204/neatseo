@@ -1,7 +1,7 @@
 import { Hono } from "hono";
 import {
   articleCommand,
-  contentCommand,
+  dashboardContentCommand,
   pageTemplateCommand,
   pageTemplatePreview,
   queueImprovement,
@@ -65,7 +65,7 @@ export async function changeContent(
   input: ContentCommand,
 ) {
   const needsWorker =
-    ["suggest", "check", "retry"].includes(input.action) ||
+    ["suggest", "check", "write-now", "retry"].includes(input.action) ||
     (input.action === "settings" && (input.enabled || input.refill));
   if (
     needsWorker &&
@@ -226,7 +226,7 @@ export function contentRoutes(
     );
   });
   api.get("/", async (c) => c.json(await c.var.content.dashboard()));
-  api.post("/", json(contentCommand), async (c) => {
+  api.post("/", json(dashboardContentCommand), async (c) => {
     return c.json(
       await changeContent(
         c.var.content,

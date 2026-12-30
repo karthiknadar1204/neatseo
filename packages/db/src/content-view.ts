@@ -375,6 +375,12 @@ export async function present(
     },
     schedule: {
       cycle,
+      canWriteNow:
+        canManage &&
+        timing.canWriteNow &&
+        !config.check &&
+        next?.status === "approved" &&
+        !readiness.blockers.length,
       asOf: state.now.toISOString(),
       startsThisWeek: timing.startsThisWeek.map((date) => date.toISOString()),
       domainRating: research.input?.lastRating ?? null,

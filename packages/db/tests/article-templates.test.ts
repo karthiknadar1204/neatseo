@@ -4,6 +4,7 @@ import { eq, sql } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
 import {
   contentCommand,
+  dashboardContentCommand,
   defaultAutomationModel,
   defaultUtilityModel,
   judgeAnswers,
@@ -235,6 +236,60 @@ test("the queue preserves verified page formats, pinned template versions and re
       ideaId,
       format: template.format,
     } as const;
+    const manual = { action: "write-now", ideaId } as const;
+    expect(contentCommand.safeParse(manual).success).toBeFalse();
+    expect(
+      dashboardContentCommand.safeParse({ action: "write-now" }).success,
+    ).toBeFalse();
+    await expect(
+      content.change({ ...manual, ideaId: randomUUID() }),
+    ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
+    const settings = {
+      action: "settings",
+      enabled: true,
+      quietDays: [new Date().getUTCDay()],
+      articlesPerWeek: 1,
+      refill: false,
+    } as const;
+    const before = await content.change({
+      ...settings,
+      quietDays: [...settings.quietDays],
+    });
+    expect(before.schedule.canWriteNow).toBeTrue();
+    const requested = await content.change(
+      dashboardContentCommand.parse(manual),
+    );
+    expect(requested.schedule).toMatchObject({
+      busy: true,
+      canWriteNow: false,
+      quietDays: settings.quietDays,
+      articlesPerWeek: 1,
+      nextAt: before.schedule.nextAt,
+    });
+    const [stored] = await admin.db
+      .select({ content: siteProfiles.content })
+      .from(siteProfiles)
+      .where(eq(siteProfiles.projectId, projectId));
+    expect(stored?.content?.check).toMatchObject({
+      manual: true,
+      writeNow: true,
+      page: { ideaId },
+    });
+    await expect(content.change(manual)).rejects.toMatchObject({
+      code: "CONTENT_CHANGED",
+    });
+    await content.change({ action: "pause" });
+    await expect(content.change(manual)).rejects.toMatchObject({
+      code: "CONTENT_CHANGED",
+    });
+    await content.change({
+      action: "settings",
+      enabled: false,
+      quietDays: [],
+      articlesPerWeek: 1,
+      refill: false,
+    });
+    await content.change({ action: "resume" });
     await expect(
       content.change({ ...command, ideaId: randomUUID() }),
     ).rejects.toMatchObject({ code: "CONTENT_CHANGED" });
@@ -253,6 +308,7 @@ test("the queue preserves verified page formats, pinned template versions and re
           null,
         );
         expect(state.first?.id).toBe(ideaId);
+        expect(state.config.check?.writeNow).toBeUndefined();
         return enqueueArticle(
           tx,
           state,

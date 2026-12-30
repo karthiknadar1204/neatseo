@@ -417,27 +417,39 @@ export function active(a: ArticleSummary) {
 }
 
 export function CheckNext({
+  action,
   item,
   disabledTypes,
   ...controls
-}: Controls & { item: ContentItem; disabledTypes?: string[] }) {
+}: Controls & {
+  action: "check" | "write-now";
+  item: ContentItem;
+  disabledTypes?: string[];
+}) {
   const [next] = useState(item);
   const [format, chooseFormat] = useState<PageFormat | "auto">(
     next.format ?? "auto",
   );
+  const writeNow = action === "write-now";
   return (
     <Confirm
       {...controls}
-      title="Check next idea"
+      title={writeNow ? "Write now" : "Check next idea"}
       disabled={formatDisabled(format, disabledTypes)}
       command={
-        format === "auto"
-          ? { action: "check" }
-          : { action: "check", ideaId: next.id, format }
+        writeNow
+          ? { action, ideaId: next.id, ...(format !== "auto" && { format }) }
+          : format === "auto"
+            ? { action }
+            : { action, ideaId: next.id, format }
       }
-      detail="If the next idea qualifies, this check automatically researches search results and creates a draft. DataForSEO and AI charges may apply. Weekly limits and quiet days still apply."
+      detail={
+        writeNow
+          ? "Research and draft this topic now. Only this run skips quiet days, weekly limits and the usual spacing between drafts. All other checks and your approval and publishing settings still apply. DataForSEO and AI charges may apply."
+          : "If the next idea qualifies, this check automatically researches search results and creates a draft. DataForSEO and AI charges may apply. Weekly limits and quiet days still apply."
+      }
     >
-      <p className="font-medium">{next.title}</p>
+      <p className="font-medium wrap-anywhere">{next.title}</p>
       {next.destination && (
         <p className="text-sm wrap-anywhere">
           Update existing page · {next.destination}

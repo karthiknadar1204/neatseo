@@ -226,10 +226,9 @@ export function contentTiming(
     return null;
   }
   const hold = reason();
-  const nextAt =
-    input.paused || !quota || input.pendingReview >= 3 || input.active
-      ? null
-      : afterQuiet(new Date(readyAt));
+  const canWriteNow =
+    !input.paused && quota > 0 && input.pendingReview < 3 && !input.active;
+  const nextAt = canWriteNow ? afterQuiet(new Date(readyAt)) : null;
   const nextAfter = hold ? null : following(now, usedThisWeek + 1);
   const projected: Date[] = [];
   if (nextAt) {
@@ -255,6 +254,7 @@ export function contentTiming(
     usageNote,
     hold,
     canStart: !hold,
+    canWriteNow,
     nextAt,
     nextAfter,
     dates: projected.slice(0, count),

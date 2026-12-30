@@ -43,7 +43,8 @@ export type ContentSettings = {
     id: string;
     manual: boolean;
     refused: number;
-    page?: { ideaId: string; format: PageFormat };
+    writeNow?: true;
+    page?: { ideaId: string; format?: PageFormat };
   } | null;
 };
 export type Verification = {

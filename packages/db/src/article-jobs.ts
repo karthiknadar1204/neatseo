@@ -315,6 +315,7 @@ export async function runArticleJob(
         if (
           slot === "returned" &&
           check &&
+          !check.writeNow &&
           (check.manual || config.enabled) &&
           !config.pause
         ) {

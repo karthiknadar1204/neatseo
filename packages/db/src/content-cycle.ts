@@ -210,6 +210,8 @@ export async function contentCycle(
     const { stage, reason } = progress(row.current);
     return cycle(stage, reason, row.current.id);
   }
+  if (config.check?.writeNow)
+    return cycle("queue", "Checking the selected topic before writing.", null);
   if (row.researching)
     return cycle("research", "Research is replenishing the queue.", null);
   if (!config.enabled && !state.research.settings.enabled && !config.check)
