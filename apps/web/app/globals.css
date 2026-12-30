@@ -48,43 +48,71 @@
 }
 
 :root {
-  color-scheme: dark;
-  --background: #0c151e;
-  --foreground: #eff5f5;
-  --card: #121f2a;
+  color-scheme: light;
+  --background: #ffffff;
+  --foreground: #191d27;
+  --card: #ffffff;
   --card-foreground: var(--foreground);
-  --popover: #162530;
+  --popover: #ffffff;
   --popover-foreground: var(--foreground);
-  --primary: #8be0cc;
-  --primary-foreground: #0c302d;
-  --secondary: #203240;
-  --secondary-foreground: #eaf0f3;
-  --muted: #192834;
-  --muted-foreground: #a1b4c2;
-  --accent: #233746;
+  --primary: #3655dc;
+  --primary-foreground: #ffffff;
+  --secondary: #f0f2f6;
+  --secondary-foreground: #393f4c;
+  --muted: #f4f6f9;
+  --muted-foreground: #616a7b;
+  --accent: #edf0f6;
   --accent-foreground: var(--foreground);
-  --destructive: #ff9787;
-  --border: #263744;
-  --input: #394e5e;
-  --ring: #8be0cc;
-  --chart-1: #87dfcb;
-  --chart-2: #bcadf4;
-  --chart-3: #86c0ff;
-  --chart-4: #e5bf73;
-  --chart-5: #d997bd;
-  --radius: 0.425rem;
-  --sidebar: #0e1923;
-  --sidebar-foreground: #cfdee6;
+  --destructive: #be3040;
+  --border: #e4e7ed;
+  --input: #d4d9e3;
+  --ring: #4667ed;
+  --chart-1: #3655d5;
+  --chart-2: #7951bf;
+  --chart-3: #06785e;
+  --chart-4: #975104;
+  --chart-5: #b23b68;
+  --radius: 0.5rem;
+  --sidebar: #f7f8fa;
+  --sidebar-foreground: #464e5e;
   --sidebar-primary: var(--primary);
   --sidebar-primary-foreground: var(--primary-foreground);
-  --sidebar-accent: #1b363b;
-  --sidebar-accent-foreground: var(--primary);
-  --sidebar-border: #253947;
+  --sidebar-accent: #e7edff;
+  --sidebar-accent-foreground: #2848c8;
+  --sidebar-border: var(--border);
   --sidebar-ring: var(--ring);
   --ink: var(--foreground);
   --rule: var(--border);
-  --green: var(--primary);
-  --highlight: #87dfcb;
+  --green: var(--chart-3);
+  --highlight: var(--chart-1);
+}
+
+:root.dark {
+  color-scheme: dark;
+  --background: #14161b;
+  --foreground: #f2f4f8;
+  --card: #1a1d23;
+  --popover: #22252e;
+  --primary: #a4b6ff;
+  --primary-foreground: #101e53;
+  --secondary: #2b303a;
+  --secondary-foreground: #e3e8f0;
+  --muted: #22252c;
+  --muted-foreground: #a7afbf;
+  --accent: #2e333e;
+  --destructive: #ff929a;
+  --border: #323640;
+  --input: #474d5b;
+  --ring: #9bafff;
+  --chart-1: #a4b6ff;
+  --chart-2: #c0a8fe;
+  --chart-3: #63d3ae;
+  --chart-4: #edbc72;
+  --chart-5: #f098b7;
+  --sidebar: #191b20;
+  --sidebar-accent: #273351;
+  --sidebar-foreground: #c5cad6;
+  --sidebar-accent-foreground: #bfcdff;
 }
 
 @layer base {
@@ -94,7 +122,7 @@
   body {
     @apply bg-background font-sans text-foreground antialiased;
     font-size: 14px;
-    letter-spacing: -0.012em;
+    letter-spacing: -0.009em;
     font-variant-numeric: tabular-nums;
   }
   :is(button, select, summary, [role="button"]):not(:disabled) {
@@ -105,44 +133,69 @@
     outline-offset: 3px;
   }
   ::selection {
-    background: #215f60;
-    color: white;
+    background: var(--primary);
+    color: var(--primary-foreground);
   }
   h1 {
-    font-size: 1.65rem;
+    font-size: 1.875rem;
     line-height: 1.24;
     letter-spacing: -0.036em;
-    font-weight: 530;
+    font-weight: 630;
   }
   h2 {
     font-size: 1.0625rem;
     line-height: 1.35;
     letter-spacing: -0.025em;
-    font-weight: 520;
+    font-weight: 600;
   }
   strong,
   h3,
   th {
-    font-weight: 540;
+    font-weight: 570;
   }
   input {
     accent-color: var(--primary);
   }
   svg.lucide {
-    stroke-width: 1.65;
+    stroke-width: 1.75;
+  }
+  :is(h1, h2, h3) {
+    text-wrap: pretty;
+    scroll-margin-top: 4rem;
+  }
+  :is(a, button, summary) {
+    touch-action: manipulation;
+  }
+  @media (max-width: 640px) {
+    h1 {
+      font-size: 1.55rem;
+    }
+  }
+  @media (prefers-reduced-motion: reduce) {
+    *,
+    *::before,
+    *::after {
+      animation-duration: 0.01ms !important;
+      animation-iteration-count: 1 !important;
+      transition-duration: 0.01ms !important;
+      scroll-behavior: auto !important;
+    }
   }
 }
 
 @layer components {
   [data-slot="button"] {
     font-size: 13px;
-    font-weight: 480;
+    font-weight: 520;
     letter-spacing: -0.008em;
   }
   [data-slot="button"]:where(.bg-primary) {
-    background-image: linear-gradient(#ffffff10, transparent);
     box-shadow:
-      inset 0 1px #ffffff1f,
-      0 1px 2px #0003;
+      inset 0 1px #ffffff22,
+      0 1px 2px #0014331c;
+  }
+  [data-slot="sheet-content"],
+  [data-slot="dialog-content"] {
+    overscroll-behavior: contain;
   }
 }

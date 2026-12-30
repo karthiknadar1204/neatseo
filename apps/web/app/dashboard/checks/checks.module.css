@@ -137,8 +137,8 @@ ol.sources {
 .highlight {
   border-radius: 3px;
   padding-inline: 2px;
-  background: #183529;
-  color: #90deb7;
+  background: color-mix(in srgb, var(--chart-3) 10%, var(--card));
+  color: var(--chart-3);
   box-decoration-break: clone;
   -webkit-box-decoration-break: clone;
 }
@@ -150,7 +150,7 @@ ol.sources {
 
 .highlight[data-review="true"] {
   color: var(--chart-4);
-  background: #362b19;
+  background: color-mix(in srgb, var(--chart-4) 10%, var(--card));
   text-decoration: underline dotted;
   text-underline-offset: 3px;
 }

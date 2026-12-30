@@ -1,4 +1,5 @@
 import type { Metadata } from "next";
+import Script from "next/script";
 import localFont from "next/font/local";
 import "./globals.css";
 
@@ -25,8 +26,14 @@ export default function RootLayout({
   return (
     <html
       lang="en"
-      className={`dark ${geistSans.variable} ${geistMono.variable}`}
+      suppressHydrationWarning
+      className={`${geistSans.variable} ${geistMono.variable}`}
     >
+      <head>
+        <Script id="neatseo-theme" strategy="beforeInteractive">
+          {`try{document.documentElement.classList.toggle("dark",localStorage.getItem("neatseo:theme")==="dark")}catch{}`}
+        </Script>
+      </head>
       <body>{children}</body>
     </html>
   );

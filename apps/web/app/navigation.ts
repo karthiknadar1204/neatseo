@@ -17,6 +17,8 @@ import {
   Globe,
   House,
   ListOrdered,
+  LayoutTemplate,
+  ScanSearch,
   MousePointerClick,
   Plug,
   Search,
@@ -181,25 +183,28 @@ export function destinations(
         href: root + "&view=operations" + context,
       }
     : null;
+  const shortcuts = [
+    page(
+      "Templates",
+      LayoutTemplate,
+      "/articles",
+      "voice audience outline style",
+      {
+        section: "templates",
+      },
+    ),
+    page("Website activity", Activity, "/dashboard", "events history", {
+      section: "activity",
+    }),
+    page("Research", ScanSearch, "/queue", "keywords discovery", {
+      section: "research",
+    }),
+  ];
   const search: Destination[] = [
     ...(project
       ? [
           ...primary,
-          page(
-            "Templates",
-            FileText,
-            "/articles",
-            "voice audience outline style",
-            {
-              section: "templates",
-            },
-          ),
-          page("Website activity", Activity, "/dashboard", "events history", {
-            section: "activity",
-          }),
-          page("Research", Search, "/queue", "keywords discovery", {
-            section: "research",
-          }),
+          ...shortcuts,
           page("Trends", TrendingUp, "/queue", "trending topics", {
             section: "trends",
           }),
@@ -267,6 +272,7 @@ export function destinations(
     operations,
     websites,
     search,
+    shortcuts,
     switchingPath,
     overview,
     back: { ...overview, name: "Back to overview", icon: ArrowLeft },

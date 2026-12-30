@@ -69,7 +69,7 @@
   color: var(--destructive);
 }
 .remove:hover {
-  background: #381d1a;
+  background: color-mix(in srgb, var(--destructive) 10%, var(--card));
 }
 .shell button:disabled,
 .modal button:disabled {

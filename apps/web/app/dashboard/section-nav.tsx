@@ -24,7 +24,7 @@ export function SectionNav({
           href={href}
           className={cn(
             buttonVariants({ variant: "ghost", size: "sm" }),
-            "h-10 rounded-none border-x-0 border-t-0 border-b-2 px-0 text-muted-foreground hover:bg-transparent focus-visible:ring-inset aria-[current=page]:border-foreground aria-[current=page]:text-foreground max-sm:text-xs dark:hover:bg-transparent",
+            "h-10 rounded-none border-x-0 border-t-0 border-b-2 px-0 text-muted-foreground hover:bg-transparent focus-visible:ring-inset aria-[current=page]:border-primary aria-[current=page]:text-primary max-sm:text-xs dark:hover:bg-transparent",
           )}
         >
           {label}

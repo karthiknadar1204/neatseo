@@ -145,7 +145,7 @@
 .badge {
   display: inline-block;
   background: var(--secondary);
-  color: #cccac8;
+  color: var(--muted-foreground);
   font-weight: 490;
   font-size: 12px;
   line-height: 1.5;
@@ -158,15 +158,15 @@
 .badge[data-state="ready"],
 .badge[data-state="pass"],
 .badge[data-state="included"] {
-  background: #152e2b;
+  background: color-mix(in srgb, var(--chart-3) 10%, var(--card));
   color: var(--chart-3);
 }
 .badge[data-state="fail"],
 .badge[data-state="incomplete"],
 .badge[data-state="correction"],
 .badge[data-state="verified_omission"] {
-  background: #37261e;
-  color: #ffbf94;
+  background: color-mix(in srgb, var(--chart-4) 10%, var(--card));
+  color: var(--chart-4);
 }
 .summary,
 .title,

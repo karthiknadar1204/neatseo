@@ -75,7 +75,7 @@
   font-weight: 500;
 }
 .standings td .loss {
-  color: #ffbf94;
+  color: var(--chart-4);
 }
 .standings {
   overflow-wrap: anywhere;

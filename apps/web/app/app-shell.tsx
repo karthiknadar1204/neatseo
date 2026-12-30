@@ -1,7 +1,15 @@
 "use client";
 
 import type { CurrentUser, Project, Workspace } from "@repo/contracts";
-import { LoaderCircle, Menu, Search } from "lucide-react";
+import {
+  ChevronsUpDown,
+  LoaderCircle,
+  Menu,
+  Moon,
+  PanelLeft,
+  Search,
+  Sun,
+} from "lucide-react";
 import Image from "next/image";
 import Link, { useLinkStatus } from "next/link";
 import { usePathname, useRouter } from "next/navigation";
@@ -9,6 +17,7 @@ import {
   useEffect,
   useRef,
   useState,
+  useSyncExternalStore,
   useTransition,
   type ReactNode,
 } from "react";
@@ -43,6 +52,19 @@ type Props = Navigation & {
 };
 type Panel = "Search" | "Account";
 
+function subscribeLayout(update: () => void) {
+  window.addEventListener("storage", update);
+  return () => window.removeEventListener("storage", update);
+}
+
+function savedLayout() {
+  try {
+    return sessionStorage.getItem("neatseo:compact") === "true";
+  } catch {
+    return false;
+  }
+}
+
 function Progress() {
   const { pending } = useLinkStatus();
   return pending ? (
@@ -69,17 +91,18 @@ function NavLink({
     <Link
       ref={first}
       prefetch={false}
+      title={item.name}
       onNavigate={close}
       href={item.href}
       aria-current={item === active ? "page" : undefined}
       className={buttonVariants({
         variant: "ghost",
         className:
-          "h-10 w-full justify-start gap-3 rounded-lg px-3 text-[15px] font-normal text-muted-foreground aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-medium aria-[current=page]:text-sidebar-accent-foreground [&_svg]:size-[18px]",
+          "h-9 w-full min-w-0 justify-start gap-2.5 rounded-lg px-2.5 text-[13.5px] font-[480] text-sidebar-foreground hover:bg-accent aria-[current=page]:bg-sidebar-accent aria-[current=page]:font-semibold aria-[current=page]:text-sidebar-accent-foreground [&_svg]:size-[17px]",
       })}
     >
       <item.icon aria-hidden />
-      {item.name}
+      <span className="truncate">{item.name}</span>
       <Progress />
     </Link>
   );
@@ -92,7 +115,7 @@ export function AppShell(props: Props) {
   const [switching, change] = useTransition();
   const {
     primary,
-    settingsPage,
+    shortcuts,
     site,
     organization,
     account,
@@ -105,6 +128,8 @@ export function AppShell(props: Props) {
     back,
     websites,
   } = destinations(props, path);
+  const saved = useSyncExternalStore(subscribeLayout, savedLayout, () => false);
+  const [compact, setCompact] = useState<boolean | undefined>();
   const [mobile, setMobile] = useState(false);
   const [panel, setPanel] = useState<Panel | null>(null);
   const [query, setQuery] = useState("");
@@ -183,11 +208,58 @@ export function AppShell(props: Props) {
   );
   const navigation = (
     <nav aria-label="Primary" className={s.primary}>
-      {links(primary, settings ? settingsPage : active)}
+      {links(primary)}
     </nav>
   );
+  const accountButton = (
+    <Button
+      variant="ghost"
+      aria-label="Account menu"
+      title={user.name || user.email}
+      className={s.account}
+      onClick={() => open("Account")}
+    >
+      <span className={s.avatar}>{Array.from(user.name || user.email)[0]}</span>
+      <span className="grid min-w-0 flex-1 gap-0.5 text-left">
+        <span className="truncate">{user.name || user.email}</span>
+        <span className="truncate text-xs font-normal text-muted-foreground">
+          {workspace.name}
+        </span>
+      </span>
+      <ChevronsUpDown aria-hidden />
+    </Button>
+  );
+  const find = (
+    <Button
+      variant="ghost"
+      aria-label="Search pages"
+      title="Search pages (⌘ K or Ctrl K)"
+      className={s.find}
+      onClick={() => open("Search")}
+    >
+      <Search aria-hidden />
+      <span>Search</span>
+      <kbd>⌘ K</kbd>
+    </Button>
+  );
+  const menu =
+    settings || !project ? (
+      preferences
+    ) : (
+      <>
+        {navigation}
+        <nav aria-label="Shortcuts" className={s.links}>
+          <p>Shortcuts</p>
+          {links(shortcuts)}
+        </nav>
+      </>
+    );
+  const minimal = (compact ?? saved) && !!project;
   return (
-    <div className={s.shell}>
+    <div className={s.shell} data-compact={minimal || undefined}>
+      <a href="#workspace-main" className={s.skip}>
+        Skip to content
+      </a>
       {project && (
         <RememberWebsite
           userId={user.id}
@@ -204,93 +276,83 @@ export function AppShell(props: Props) {
           <div className={s.progress} />
         </div>
       )}
-      <header className={s.header}>
-        <div className={s.bar}>
-          <div className={s.identity}>
-            <Link href={home} aria-label="Neatseo home" prefetch={false}>
-              <Brand />
-            </Link>
-            <div className={s.context}>{context}</div>
-          </div>
-          <div className="flex min-w-0 items-center gap-2 min-[801px]:hidden">
-            <Sheet open={mobile} onOpenChange={setMobile}>
-              <SheetTrigger
-                render={
-                  <Button
-                    variant="ghost"
-                    size="icon"
-                    aria-label="Open navigation"
-                  />
+      <aside className={s.rail}>
+        <div className={s.identity}>
+          <Link href={home} aria-label="Neatseo home" prefetch={false}>
+            <Brand />
+          </Link>
+          {project && (
+            <Button
+              size="icon-sm"
+              variant="ghost"
+              onClick={() => {
+                setCompact(!minimal);
+                try {
+                  sessionStorage.setItem("neatseo:compact", String(!minimal));
+                } catch {
+                  return;
                 }
-              >
-                <Menu />
-              </SheetTrigger>
-              <SheetContent
-                side="left"
-                className="gap-0 overflow-y-auto bg-sidebar p-0 data-[side=left]:w-[min(88vw,18rem)]"
-              >
-                <SheetTitle className="sr-only">Navigation</SheetTitle>
-                <Link
-                  href={home}
-                  prefetch={false}
-                  onNavigate={close}
-                  className="px-5 py-4"
-                >
-                  <Brand />
-                </Link>
-                <div className="min-w-0 px-3 pb-3">{context}</div>
-                <Separator />
-                {settings ? preferences : navigation}
-              </SheetContent>
-            </Sheet>
-            <Link href={home} prefetch={false} aria-label="Neatseo home">
-              <Image
-                src="/icon.svg"
-                width={24}
-                height={24}
-                alt=""
-                unoptimized
-              />
-            </Link>
-            <span className="truncate pl-1 text-sm font-medium">
-              {project?.company || project?.name || workspace.name}
-            </span>
-          </div>
-          {project && <div className={s.desktop}>{navigation}</div>}
-          <div className={s.actions}>
-            <Button
-              variant="ghost"
-              size="sm"
-              aria-label="Search pages"
-              title="Search pages (⌘ K or Ctrl K)"
-              className="gap-1.5 text-muted-foreground"
-              onClick={() => open("Search")}
+              }}
+              title={minimal ? "Expand sidebar" : "Collapse sidebar"}
+              aria-label={minimal ? "Expand sidebar" : "Collapse sidebar"}
+              aria-expanded={!minimal}
             >
-              <Search />
-              <span className="hidden xl:inline">Search</span>
-              <kbd className="ml-1 hidden rounded border px-1 text-[11px] min-[1120px]:inline">
-                ⌘ K
-              </kbd>
+              <PanelLeft />
             </Button>
-            <Button
-              variant="ghost"
-              size="icon"
-              className="rounded-full border border-chart-1/20 bg-chart-1/10 font-medium text-chart-1 uppercase hover:bg-chart-1/20"
-              aria-label="Account menu"
-              title={user.name || user.email}
-              onClick={() => open("Account")}
+          )}
+        </div>
+        <div className={s.context}>{context}</div>
+        {find}
+        <div className={s.scroll}>{menu}</div>
+        <div className={s.foot}>{accountButton}</div>
+      </aside>
+      <header className={s.header}>
+        <div className="flex min-w-0 items-center gap-2 min-[801px]:hidden">
+          <Sheet open={mobile} onOpenChange={setMobile}>
+            <SheetTrigger
+              render={
+                <Button
+                  variant="ghost"
+                  size="icon"
+                  aria-label="Open navigation"
+                />
+              }
             >
-              {Array.from(user.name || user.email)[0]}
-            </Button>
-          </div>
+              <Menu />
+            </SheetTrigger>
+            <SheetContent
+              side="left"
+              className="gap-0 overflow-y-auto bg-sidebar p-0 data-[side=left]:w-[min(88vw,18rem)]"
+            >
+              <SheetTitle className="sr-only">Navigation</SheetTitle>
+              <Link
+                href={home}
+                prefetch={false}
+                onNavigate={close}
+                className="px-5 py-4"
+              >
+                <Brand />
+              </Link>
+              <div className="min-w-0 px-3 pb-3">{context}</div>
+              <Separator />
+              {menu}
+            </SheetContent>
+          </Sheet>
+          <Link href={home} prefetch={false} aria-label="Neatseo home">
+            <Image src="/icon.svg" width={24} height={24} alt="" unoptimized />
+          </Link>
+          <span className="truncate pl-1 text-sm font-medium">
+            {project?.company || project?.name || workspace.name}
+          </span>
+        </div>
+        <div className="flex items-center gap-2">
+          {find}
+          {accountButton}
         </div>
       </header>
-      <div className={s.body}>
-        {settings && <aside className={s.sidebar}>{preferences}</aside>}
-        <main className={s.content} aria-busy={switching}>
-          {children}
-        </main>
-      </div>
+      <main id="workspace-main" className={s.content} aria-busy={switching}>
+        {children}
+      </main>
       <DetailSheet
         open={!!panel}
         onOpenChange={(value) => {
@@ -321,6 +383,26 @@ export function AppShell(props: Props) {
                   Workspace · {workspace.role}
                 </p>
                 {picker}
+                <Button
+                  variant="outline"
+                  onClick={() => {
+                    const dark =
+                      document.documentElement.classList.toggle("dark");
+                    try {
+                      localStorage.setItem(
+                        "neatseo:theme",
+                        dark ? "dark" : "light",
+                      );
+                    } catch {
+                      return;
+                    }
+                  }}
+                >
+                  <Moon className="dark:hidden" />
+                  <span className="dark:hidden">Use dark theme</span>
+                  <Sun className="hidden dark:block" />
+                  <span className="hidden dark:inline">Use light theme</span>
+                </Button>
                 <NavLink item={account} close={close} />
                 <NavLink item={websites} close={close} />
                 {operations && <NavLink item={operations} close={close} />}

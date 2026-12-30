@@ -1,159 +1,214 @@
 .shell {
-  --bar-height: 3.5rem;
-  --gutter: clamp(16px, 3vw, 64px);
+  --bar-height: 0px;
+  --gutter: clamp(22px, 3.15vw, 62px);
+  --rail-width: 228px;
+  display: grid;
+  grid-template-columns: var(--rail-width) minmax(0, 1fr);
   min-height: 100dvh;
 }
-.header {
+.rail {
+  display: flex;
   position: sticky;
-  z-index: 15;
   top: 0;
-  height: var(--bar-height);
-  border-bottom: 1px solid var(--border);
+  height: 100dvh;
+  min-width: 0;
+  flex-direction: column;
+  padding: 0 12px;
+  border-right: 1px solid var(--sidebar-border);
   background: var(--sidebar);
 }
-.bar {
-  height: 100%;
+.identity,
+.header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  padding-inline: var(--gutter);
-  gap: 12px;
-}
-.identity,
-.actions {
-  flex: 1;
-  min-width: 0;
-  display: flex;
-  align-items: center;
-  gap: 14px;
+  gap: 8px;
 }
 .identity {
-  flex-basis: 12rem;
+  min-height: 68px;
+  padding: 0 2px 0 9px;
 }
-.context {
-  width: min(100%, 14rem);
-  min-width: 0;
-  padding-left: 10px;
-  position: relative;
+.identity > button,
+.account > svg {
+  color: var(--muted-foreground);
 }
-.context::before {
-  content: "";
-  position: absolute;
-  top: 25%;
-  left: 0;
-  height: 50%;
-  width: 1px;
-  transform: rotate(15deg);
-  background: var(--input);
-}
-.actions {
-  flex-shrink: 0;
-  min-width: max-content;
-  justify-content: end;
-  gap: 10px;
+.scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: thin;
 }
 .primary,
 .links {
   display: grid;
-  gap: 4px;
-  padding: 16px 12px;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 3px;
+}
+.primary + .links {
+  margin-top: 22px;
+  padding-top: 16px;
+  border-top: 1px solid var(--border);
 }
 .links p {
   font-size: 12px;
-  font-weight: 500;
   color: var(--muted-foreground);
-  padding: 18px 12px 5px;
+  font-weight: 500;
+  padding: 15px 10px 4px;
 }
 .links p:first-child {
   padding-top: 0;
 }
-.body {
-  display: flex;
+.find {
+  justify-content: flex-start;
+  gap: 10px;
+  color: var(--muted-foreground);
+  padding-inline: 10px;
+  margin-block: 15px 8px;
 }
-.sidebar {
-  position: sticky;
-  top: var(--bar-height);
-  flex: none;
-  width: 15rem;
-  max-height: calc(100dvh - var(--bar-height));
-  align-self: flex-start;
-  margin-inline-start: calc(var(--gutter) - 12px);
-  overflow-y: auto;
-  margin-top: 12px;
+.find kbd {
+  margin-left: auto;
+  padding: 1px 5px;
+  background: var(--card);
+  border: 1px solid var(--border);
+  border-radius: 5px;
+  font:
+    11px var(--font-geist-sans),
+    sans-serif;
+}
+.foot {
+  padding-block: 10px;
+  border-top: 1px solid var(--border);
+}
+.account {
+  width: 100%;
+  justify-content: flex-start;
+  padding: 8px;
+  height: auto;
+  gap: 10px;
+}
+.avatar {
+  display: grid;
+  place-items: center;
+  height: 32px;
+  width: 32px;
+  border-radius: 50%;
+  color: var(--chart-2);
+  background: color-mix(in srgb, var(--chart-2) 13%, var(--card));
+  font-weight: 600;
+  text-transform: uppercase;
+}
+.header {
+  display: none;
 }
 .content {
   width: 100%;
+  max-width: 1640px;
   min-width: 0;
   padding: 36px var(--gutter) 80px;
   overflow-wrap: anywhere;
+  margin-inline: auto;
+}
+.skip {
+  position: fixed;
+  z-index: 60;
+  left: 16px;
+  top: 12px;
+  padding: 8px 12px;
+  background: var(--background);
+  transform: translateY(-180%);
+}
+.skip:focus {
+  transform: none;
 }
 @media (min-width: 801px) {
-  .primary {
-    display: flex;
-    padding: 0;
-    gap: clamp(2px, 1vw, 16px);
+  .shell[data-compact] {
+    --rail-width: 68px;
   }
-  .primary a {
-    height: var(--bar-height);
-    width: auto;
-    border-radius: 0;
-    background: transparent;
-    font-size: 14px;
-    padding-inline: 10px;
-    gap: 8px;
-  }
-  .primary a[aria-current] {
-    color: var(--primary);
-    box-shadow: inset 0 -2px var(--primary);
-  }
-  .primary a:hover {
-    color: var(--foreground);
-  }
-}
-@media (max-width: 1120px) {
-  .identity > a span > span {
+  [data-compact]
+    .rail
+    :is(
+      .identity a,
+      .find span,
+      .find kbd,
+      .account svg,
+      .account span:nth-child(2),
+      .context button > span:nth-child(2),
+      .context button > svg,
+      .links p
+    ) {
     display: none;
   }
-  .context {
-    padding-left: 0;
+  [data-compact] .rail :is(.identity, .find, .account, .context button, nav a) {
+    justify-content: center;
+    padding-inline: 0;
   }
-  .context::before {
-    display: none;
+  [data-compact] .context button {
+    height: 42px;
   }
-  .identity {
-    gap: 6px;
-    flex-basis: 7rem;
-  }
-  .bar {
-    padding-inline: 14px;
-  }
-}
-@media (min-width: 801px) and (max-width: 1120px) {
-  .primary a > svg[aria-hidden] {
-    display: none;
+  [data-compact] .rail nav a span {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
   }
 }
 @media (max-width: 800px) {
-  .identity,
-  .desktop,
-  .sidebar {
+  .shell {
+    --gutter: clamp(16px, 4vw, 26px);
+    --bar-height: 3.5rem;
+    display: block;
+  }
+  .rail {
     display: none;
   }
-  .bar {
-    padding-inline: 10px;
+  .header {
+    display: flex;
+    padding-inline: 10px 14px;
+    position: sticky;
+    top: 0;
+    z-index: 15;
+    height: var(--bar-height);
+    background: var(--background);
+    border-bottom: 1px solid var(--border);
+  }
+  .header .account,
+  .header .find {
+    width: auto;
+    margin: 0;
+    padding: 0;
+  }
+  .header .find {
+    width: 36px;
+    justify-content: center;
+  }
+  .header .account span:nth-child(2),
+  .header .account svg,
+  .header .find span,
+  .header .find kbd {
+    display: none;
+  }
+  .primary,
+  .links {
+    margin: 12px;
   }
   .shell:has([data-article-review]) .header {
     position: static;
   }
   .content {
-    padding-top: 24px;
+    padding-top: 22px;
   }
 }
 @media print {
-  .shell:has([data-print-report]) :is(.sidebar, .header) {
+  .shell {
+    display: block;
+  }
+  .rail,
+  .header {
     display: none;
   }
-  .content:has([data-print-report]) {
+  .content {
     max-width: none;
     padding: 0;
   }

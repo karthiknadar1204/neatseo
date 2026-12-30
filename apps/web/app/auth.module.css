@@ -10,18 +10,17 @@
   gap: 9px;
   padding-inline: 18px 21px;
   border-radius: 10px;
-  color: #161614;
-  background: #faf9f7;
+  color: var(--foreground);
+  background: var(--card);
+  border: 1px solid var(--input);
   font-size: 15px;
   font-weight: 530;
   letter-spacing: -0.02em;
-  box-shadow:
-    inset 0 -2px 0 #0001,
-    0 3px 12px #0003;
+  box-shadow: 0 2px 4px #141f390d;
 }
 
 .google:hover {
-  background: #e9e8e6;
+  background: var(--accent);
 }
 
 .google svg {

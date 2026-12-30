@@ -189,7 +189,7 @@
 .method {
   margin-right: 9px;
   color: var(--highlight);
-  background: #35231c;
+  background: color-mix(in srgb, var(--highlight) 10%, var(--card));
   font-size: 12px;
   font-weight: 620;
   padding: 3px 6px;

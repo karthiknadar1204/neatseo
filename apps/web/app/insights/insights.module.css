@@ -30,7 +30,7 @@
 }
 .tabs a[aria-current] {
   color: var(--foreground);
-  background: #2b2b29;
+  background: var(--muted);
 }
 .main,
 .stack,
@@ -135,7 +135,7 @@
 .tag,
 .loss {
   display: inline-flex;
-  color: #cfcecb;
+  color: var(--muted-foreground);
   font-size: 12px;
   font-weight: 480;
   border-radius: 5px;
@@ -144,8 +144,8 @@
   max-width: 100%;
 }
 .loss {
-  background: #37261e;
-  color: #ffbf94;
+  background: color-mix(in srgb, var(--chart-4) 10%, var(--card));
+  color: var(--chart-4);
 }
 .card,
 .panel,
@@ -182,7 +182,7 @@
   padding: 2px 7px;
   border-radius: 6px;
   background: var(--secondary);
-  color: #d1d1cf;
+  color: var(--foreground);
 }
 .tiles {
   display: grid;
@@ -253,8 +253,8 @@
   padding-block: 18px;
   gap: 22px;
   align-items: center;
-  border-color: #413028;
-  background: #191512;
+  border-color: var(--border);
+  background: color-mix(in srgb, var(--chart-4) 10%, var(--card));
 }
 .feature .row {
   color: var(--highlight);
@@ -352,7 +352,7 @@
   color: var(--ink);
 }
 .table tr:hover {
-  background: #191919;
+  background: var(--card);
 }
 .rate {
   min-width: 100px;
@@ -360,7 +360,7 @@
 .track {
   width: 64px;
   height: 6px;
-  background: #343432;
+  background: var(--accent);
   border-radius: 5px;
 }
 .track span {
@@ -500,10 +500,14 @@
   justify-items: start;
   align-content: center;
   padding: clamp(22px, 4vw, 40px);
-  border: 1px solid #332923;
+  border: 1px solid var(--border);
   border-radius: 10px;
   background:
-    radial-gradient(ellipse at right bottom, #361d13a3, transparent 60%),
+    radial-gradient(
+      ellipse at right bottom,
+      color-mix(in srgb, var(--primary) 10%, var(--card)),
+      transparent 60%
+    ),
     var(--card);
 }
 .start h2 {

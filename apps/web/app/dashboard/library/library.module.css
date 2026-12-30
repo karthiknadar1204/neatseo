@@ -236,11 +236,11 @@
 }
 .warning {
   color: var(--chart-4);
-  background: #362b19;
+  background: color-mix(in srgb, var(--chart-4) 10%, var(--card));
 }
 .good {
-  background: #183529;
-  color: #90deb7;
+  background: color-mix(in srgb, var(--chart-3) 10%, var(--card));
+  color: var(--chart-3);
 }
 .entry span,
 .preview span,

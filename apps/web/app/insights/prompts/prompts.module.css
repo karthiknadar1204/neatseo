@@ -109,7 +109,7 @@
   color: var(--muted-foreground);
   font-size: 13px;
   justify-content: space-between;
-  background: linear-gradient(145deg, #181817, var(--card));
+  background: var(--muted);
 }
 
 .track {
@@ -259,7 +259,7 @@
   font-size: 13.5px;
 }
 .attributes {
-  color: #c2c2bf;
+  color: var(--muted-foreground);
 }
 .attributes::after {
   content: "";

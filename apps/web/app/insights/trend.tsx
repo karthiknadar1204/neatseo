@@ -250,7 +250,7 @@ function Plot({ rows, from, to, measure }: Props & { measure: Measure }) {
 
   return (
     <>
-      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-neutral-300">
+      <div className="mt-4 flex flex-wrap gap-x-5 gap-y-1 text-[13px] text-muted-foreground">
         {series.map((channel) => (
           <span key={channel} className="flex items-center gap-2">
             <span

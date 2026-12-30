@@ -1,7 +1,7 @@
 "use client";
 
 import { can, type Project, type Workspace } from "@repo/contracts";
-import { Check, ChevronDown, Globe, Plus, Settings2 } from "lucide-react";
+import { Check, ChevronsUpDown, Plus, Settings2 } from "lucide-react";
 import Link from "next/link";
 import { buttonVariants } from "@/components/ui/button";
 import {
@@ -17,15 +17,18 @@ import { projectHref, websiteList } from "./routes";
 function Website({ site, name }: { site: Project; name: string }) {
   return (
     <>
-      <span className="flex size-8 shrink-0 items-center justify-center rounded-md border bg-muted text-muted-foreground">
-        <Globe className="size-4" aria-hidden />
+      <span
+        aria-hidden
+        className="flex size-8 shrink-0 items-center justify-center rounded-lg bg-foreground text-sm font-semibold text-background uppercase"
+      >
+        {Array.from(name)[0]}
       </span>
       <span className="grid min-w-0 flex-1 text-left leading-5">
-        <span className="overflow-hidden font-medium text-ellipsis text-foreground">
+        <span className="truncate text-[13px] font-semibold text-foreground">
           {name}
         </span>
         {site.hostname && (
-          <span className="overflow-hidden text-xs font-normal text-ellipsis text-muted-foreground">
+          <span className="truncate text-[11px] font-normal text-muted-foreground">
             {site.hostname}
           </span>
         )}
@@ -58,13 +61,14 @@ export function WebsiteSwitcher({
         disabled={pending}
         className={buttonVariants({
           variant: "ghost",
-          className: "h-11 w-full min-w-0 justify-start gap-2 rounded-lg px-2",
+          className:
+            "h-14 w-full min-w-0 justify-start gap-2.5 rounded-xl border-border bg-card px-2.5 shadow-xs",
         })}
         aria-label={"Switch website, " + label}
         title={project.hostname ?? project.name}
       >
         <Website site={project} name={label} />
-        <ChevronDown className="size-4 text-muted-foreground" />
+        <ChevronsUpDown className="size-4 text-muted-foreground" />
       </DropdownMenuTrigger>
       <DropdownMenuContent
         side="bottom"
