@@ -1,3 +1,4 @@
+import { readWithRetry } from "./database-read";
 import { contextWebhooks } from "./context-webhooks";
 import { setupRoutes } from "./setup-routes";
 import { setupGithub, type SetupGithub } from "./setup-github";
@@ -63,10 +64,12 @@ export function authRoutes(
     c,
     next,
   ) => {
-    const session = await auth.api.getSession({
-      headers: c.req.raw.headers,
-      query: { disableRefresh: true },
-    });
+    const session = await readWithRetry(() =>
+      auth.api.getSession({
+        headers: c.req.raw.headers,
+        query: { disableRefresh: true },
+      }),
+    );
     if (
       !session &&
       c.req.method === "GET" &&
