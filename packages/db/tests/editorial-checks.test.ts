@@ -401,6 +401,24 @@ test("claim checks preserve complete cited links and subsequent sentence offsets
     expect(input.slice(start, start + raw.length)).toBe(raw);
 });
 
+test("citations attached to punctuation stay with the preceding claim", () => {
+  const site = "[site](https://example.com/a?query=1)";
+  const study = "[study](https://example.org/b?key=2#results)";
+  const claims = [
+    "One fact." + site,
+    "Another fact.",
+    "New findings!" + site + study,
+    "Read " + study + " for details.",
+    "[The study](https://example.org/b?key=2) gives an estimate.",
+  ];
+  const input = "\n  " + claims.join(" ");
+  const units = editorialUnits(input, "en");
+  expect(units.map((u) => u.raw)).toEqual(claims);
+  expect(units.map((u) => u.start)).toEqual(
+    claims.map((s) => input.indexOf(s)),
+  );
+});
+
 test("table numbers are verified against their own cell and a wrong marker is fixed in place", () => {
   const ctx = context();
   const school = "([school.edu](https://school.edu/costs))";

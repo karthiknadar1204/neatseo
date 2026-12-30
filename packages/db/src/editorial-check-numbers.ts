@@ -91,7 +91,10 @@ export function editorialUnits(markdown: string, language: string) {
     const parts = /^(?:\||#{2,6}\s|[-+*>]\s|\d+[.)]\s)/.test(text)
       ? [{ segment: line, index: 0 }]
       : splitter.segment(
-          line.replace(inlineLink, (match) => "x".repeat(match.length)),
+          line.replace(inlineLink, (match, _label, _url, index: number) => {
+            const attached = index > 0 && /\S/.test(line[index - 1]!);
+            return (attached ? "]" : "X").repeat(match.length);
+          }),
         );
     for (const { segment, index } of parts) {
       const raw = line.slice(index, index + segment.length).trim();
