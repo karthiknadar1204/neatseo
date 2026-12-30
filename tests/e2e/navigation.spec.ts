@@ -460,6 +460,50 @@ test("Page search separates website and workspace activity and opens the selecte
   });
 });
 
+test("The sidebar and theme survive navigation, and search respects an open drawer", async ({
+  page,
+}) => {
+  test.setTimeout(60_000);
+  await withSession(page.context(), async ({ user }) => {
+    const site = project(user.id);
+    await page.goto(site.settings.replace("&view=google", ""));
+    await page.getByRole("button", { name: "Collapse sidebar" }).click();
+    const expand = page.getByRole("button", { name: "Expand sidebar" });
+    await expect(expand).toHaveAttribute("aria-expanded", "false");
+    const account = page.getByRole("button", { name: "Account menu" });
+    await account.click();
+    const theme = page.getByRole("button", { name: "Use dark theme" });
+    await theme.click();
+    await page.keyboard.press("Control+k");
+    await expect(page.getByRole("dialog", { name: "Account" })).toBeVisible();
+    await page.keyboard.press("Escape");
+    const shortcuts = page.getByRole("navigation", { name: "Shortcuts" });
+    await shortcuts.getByRole("link", { name: "Templates" }).click();
+    await assertRoute(page, "/articles", site, { section: "templates" });
+    await page.reload();
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "dark");
+    await expect(expand).toBeVisible();
+    await expand.click();
+    await page.getByRole("button", { name: "Search pages" }).click();
+    const field = page.getByRole("textbox", { name: "Search pages" });
+    await field.fill("templates");
+    await field.press("Control+k");
+    await expect(field).toHaveValue("templates");
+    await field.press("Escape");
+    await page.setViewportSize({ width: 390, height: 844 });
+    await account.click();
+    await page.getByRole("button", { name: "Use light theme" }).click();
+    await expect(page.locator("html")).toHaveCSS("color-scheme", "light");
+    await page.keyboard.press("Escape");
+    await menu(page).click();
+    await shortcuts.getByRole("link", { name: "Website activity" }).click();
+    await assertRoute(page, "/dashboard", site, { section: "activity" });
+    await expect(menu(page)).toBeVisible();
+    await expect(shortcuts).toBeHidden();
+    await fitsPhone(page);
+  });
+});
+
 test("The status page links back to the public website", async ({ page }) => {
   await page.goto("/status");
   await page.getByRole("link", { name: "Neatseo home" }).click();

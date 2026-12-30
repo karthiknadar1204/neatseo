@@ -34,7 +34,7 @@ export default function RootLayout({
           {`try{document.documentElement.classList.toggle("dark",localStorage.getItem("neatseo:theme")==="dark")}catch{}`}
         </Script>
       </head>
-      <body>{children}</body>
+      <body suppressHydrationWarning>{children}</body>
     </html>
   );
 }

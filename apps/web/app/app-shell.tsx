@@ -151,10 +151,22 @@ export function AppShell(props: Props) {
   }
   useEffect(() => {
     function keyboard(event: KeyboardEvent) {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
-        event.preventDefault();
-        open("Search");
-      }
+      if (
+        event.defaultPrevented ||
+        event.isComposing ||
+        event.altKey ||
+        event.shiftKey ||
+        !(event.metaKey || event.ctrlKey) ||
+        event.key.toLowerCase() !== "k"
+      )
+        return;
+      event.preventDefault();
+      if (
+        event.repeat ||
+        document.querySelector('[role="dialog"], [role="alertdialog"]')
+      )
+        return;
+      open("Search");
     }
     const desktop = window.matchMedia("(min-width: 801px)");
     const dismiss = () => setMobile(false);
