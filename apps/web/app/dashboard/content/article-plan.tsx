@@ -108,7 +108,7 @@ export function Plan({
   sheet: EvidenceSheet | null;
 }) {
   return (
-    <section className="grid min-w-0 gap-6 leading-relaxed wrap-anywhere">
+    <section className="@container grid min-w-0 gap-7 leading-relaxed wrap-anywhere">
       <div className="grid gap-2">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h2 data-article-heading tabIndex={-1} className="scroll-mt-32">
@@ -131,8 +131,8 @@ export function Plan({
         </div>
       </div>
       <Card>
-        <CardContent className="grid gap-4 divide-y">
-          <section className="grid gap-1.5 pb-4">
+        <CardContent className="grid gap-5 divide-y @2xl:grid-cols-2 @2xl:divide-x @2xl:divide-y-0">
+          <section className="grid content-start gap-1.5 pb-4 @2xl:pr-5 @2xl:pb-0">
             <h3 className="flex items-center gap-2 text-chart-1">
               <Users className="size-4" /> Reader
             </h3>
@@ -143,7 +143,7 @@ export function Plan({
             <h3
               data-article-heading
               tabIndex={-1}
-              className="flex scroll-mt-32 items-center gap-2 text-chart-1"
+              className="flex scroll-mt-32 items-center gap-2 text-chart-2"
             >
               <Lightbulb className="size-4" /> Original contribution
             </h3>
@@ -175,14 +175,14 @@ export function Plan({
           >
             <span
               aria-hidden
-              className="absolute top-0 left-0 grid size-7 place-items-center rounded-full bg-secondary text-xs font-medium text-chart-1"
+              className="absolute top-0 left-0 grid size-7 place-items-center rounded-full bg-primary/10 text-xs font-semibold text-primary ring-4 ring-background"
             >
               {i + 1}
             </span>
             <h3
               data-article-heading
               tabIndex={-1}
-              className="scroll-mt-32 text-base"
+              className="scroll-mt-32 text-base leading-snug font-semibold tracking-tight"
             >
               <span className="sr-only">{i + 1}. </span>
               {s.heading}

@@ -450,12 +450,9 @@ function Review({
         }
       >
         <div className="grid min-w-0 gap-3">
-          <h1 className="max-w-[40ch] text-[clamp(1.6rem,3vw,2.15rem)] leading-[1.2] font-semibold tracking-[-0.035em] text-balance">
-            {title}
-          </h1>
           <div
             aria-live="polite"
-            className="flex flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground"
+            className="flex flex-wrap items-center gap-x-3 gap-y-2 text-[13px] text-muted-foreground"
           >
             <ArticleStatus article={data} />
             {editable && (
@@ -491,8 +488,13 @@ function Review({
                 Score {data.score}/100
               </Button>
             )}
+          </div>
+          <h1 className="max-w-[40ch] text-[clamp(1.6rem,3vw,2.15rem)] leading-[1.2] font-semibold tracking-[-0.035em] text-balance wrap-anywhere">
+            {title}
+          </h1>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-4 gap-y-2 text-[13px] text-muted-foreground">
             {title !== data.keyword && (
-              <span className="inline-flex min-w-0 items-center gap-1.5">
+              <span className="inline-flex min-w-0 items-center gap-1.5 wrap-anywhere">
                 <Search size={14} className="shrink-0" />
                 {data.keyword}
               </span>
@@ -538,7 +540,7 @@ function Review({
         )}
       </header>
       {parkedReview && (
-        <div className="flex flex-wrap items-center justify-between gap-3 rounded-lg border bg-muted/30 p-4">
+        <div className="flex flex-wrap items-center justify-between gap-4 rounded-lg border border-chart-4/25 bg-chart-4/5 p-4">
           <div className="grid min-w-0 flex-1 basis-60 gap-1">
             <p className="font-medium">
               Draft parked after editorial checks
@@ -687,18 +689,18 @@ function Review({
         </div>
       )}
       <Tabs value={tab} onValueChange={change} className="min-w-0 gap-6">
-        <div className="z-9 flex min-w-0 flex-wrap items-center justify-between gap-x-2 border-b bg-background sticky top-0 min-[801px]:top-14">
+        <div className="z-9 flex min-w-0 flex-wrap items-center justify-between gap-x-2 border-b bg-background sticky top-0">
           <TabsList
             aria-label="Article details"
             variant="line"
-            className="-ml-1 w-full min-w-0 justify-between gap-0 overflow-x-auto px-0 group-data-horizontal/tabs:h-11 sm:w-auto lg:gap-1"
+            className="w-full max-w-full min-w-0 justify-start gap-3 overflow-x-auto px-0 group-data-horizontal/tabs:h-12 sm:w-auto lg:gap-4"
           >
             {visible.map(({ key, name, icon: Icon }) => (
               <TabsTrigger
                 key={key}
                 value={key}
                 disabled={!available.some((s) => s.key === key)}
-                className="min-w-fit flex-none px-0.5 text-xs group-data-horizontal/tabs:after:bottom-[-3px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-2 sm:text-[13px]"
+                className="min-w-fit flex-none px-0.5 text-[13px] group-data-horizontal/tabs:after:bottom-[-3px] group-data-[variant=line]/tabs-list:after:bg-chart-1 sm:px-1 sm:text-sm"
               >
                 <Icon className="hidden sm:block" />
                 {name}
@@ -856,8 +858,8 @@ function Review({
           </TabsContent>
         )}
         {tab !== "preview" && tab !== "performance" && (
-          <div className="grid min-w-0 items-start gap-8 min-[1100px]:grid-cols-[minmax(0,1fr)_17rem] min-[1300px]:gap-12">
-            <div className="min-w-0" ref={panel}>
+          <div className="grid min-w-0 items-start gap-8 min-[1180px]:grid-cols-[minmax(0,1fr)_18rem] min-[1300px]:gap-12">
+            <div className="@container min-w-0" ref={panel}>
               <TabsContent value="draft">
                 {tab === "draft" && draft && (
                   <>
@@ -947,7 +949,7 @@ function Review({
                 )}
               </TabsContent>
             </div>
-            <aside className="grid min-w-0 gap-6 text-[13px] min-[1100px]:sticky min-[1100px]:top-32 min-[1100px]:max-h-[calc(100dvh-9rem)] min-[1100px]:overflow-y-auto">
+            <aside className="grid min-w-0 gap-6 text-[13px] min-[1180px]:sticky min-[1180px]:top-28 min-[1180px]:max-h-[calc(100dvh-8rem)] min-[1180px]:overflow-y-auto min-[1180px]:border-l min-[1180px]:pl-6 min-[1180px]:pr-1">
               {(tab === "draft" || tab === "plan") && (
                 <Outline key={tab} panel={panel} />
               )}
@@ -996,7 +998,7 @@ function Review({
                   <p className="break-all text-xs text-muted-foreground">
                     {preview.url}
                   </p>
-                  <p className="text-sm font-medium text-chart-1">
+                  <p className="text-base leading-snug font-medium tracking-tight text-chart-1">
                     {plan.title}
                   </p>
                   <p className="text-muted-foreground">{preview.excerpt}</p>
@@ -1055,14 +1057,14 @@ function Outline({ panel }: { panel: React.RefObject<HTMLDivElement | null> }) {
   }, [panel]);
   if (!headings.length) return null;
   return (
-    <nav aria-label="On this page" className="hidden gap-3 min-[1100px]:grid">
+    <nav aria-label="On this page" className="hidden gap-3 min-[1180px]:grid">
       <h2 className="text-sm font-medium tracking-tight">On this page</h2>
       <div className="flex flex-col">
         {headings.map((node, i) => (
           <button
             key={i}
             type="button"
-            className="border-l-2 py-1.5 pl-3 text-left leading-5 text-muted-foreground hover:text-foreground aria-[current=location]:border-chart-1 aria-[current=location]:text-foreground"
+            className="border-l-2 py-1.5 pl-3 text-left leading-5 wrap-anywhere text-muted-foreground hover:text-foreground aria-[current=location]:border-chart-1 aria-[current=location]:font-medium aria-[current=location]:text-primary"
             aria-current={node === selected ? "location" : undefined}
             onClick={() => {
               node.scrollIntoView({ block: "start" });

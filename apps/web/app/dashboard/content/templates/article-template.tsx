@@ -144,7 +144,13 @@ export function ArticleTemplate({
   return (
     <DetailSheet>
       <SheetTrigger
-        render={<Button variant="link" size="xs" className="h-auto px-0" />}
+        render={
+          <Button
+            variant="link"
+            size="xs"
+            className="h-auto max-w-full px-0 text-left whitespace-normal wrap-anywhere"
+          />
+        }
       >
         <LayoutList /> {label}
         {template && " · " + versionName(template)}

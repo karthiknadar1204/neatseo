@@ -30,8 +30,8 @@ function Row({
     <div
       className={cn(
         "flex min-w-0 gap-2 pr-3 text-sm leading-6 [&_mark]:rounded-[3px] [&_mark]:text-inherit",
-        kind === "added" && "bg-emerald-500/10 [&_mark]:bg-emerald-500/30",
-        kind === "removed" && "bg-rose-500/10 [&_mark]:bg-rose-500/30",
+        kind === "added" && "bg-chart-3/10 [&_mark]:bg-chart-3/30",
+        kind === "removed" && "bg-destructive/10 [&_mark]:bg-destructive/30",
         kind === "same" && "text-muted-foreground",
       )}
     >
@@ -39,8 +39,8 @@ function Row({
         aria-hidden
         className={cn(
           "flex w-14 shrink-0 select-none justify-end gap-2 px-2 font-mono text-xs tabular-nums leading-6",
-          kind === "added" && "bg-emerald-500/10 text-emerald-300",
-          kind === "removed" && "bg-rose-500/10 text-rose-300",
+          kind === "added" && "bg-chart-3/10 text-chart-3",
+          kind === "removed" && "bg-destructive/10 text-destructive",
         )}
       >
         {line.number}
@@ -235,13 +235,13 @@ export function Comparison({
           <div className="flex flex-wrap items-center gap-2 border-b bg-muted/30 px-3 py-2">
             <div className="mr-auto flex gap-2 font-mono text-xs font-semibold tabular-nums">
               <span
-                className="text-emerald-300"
+                className="text-chart-3"
                 aria-label={additions + " lines added"}
               >
                 +{additions}
               </span>
               <span
-                className="text-rose-300"
+                className="text-destructive"
                 aria-label={deletions + " lines removed"}
               >
                 −{deletions}
@@ -280,11 +280,11 @@ export function Comparison({
           {split && (
             <div className="hidden grid-cols-2 divide-x border-b text-xs font-medium @2xl:grid">
               <span className="flex gap-2 px-4 py-2">
-                <span className="text-rose-300">−</span>Revision{" "}
+                <span className="text-destructive">−</span>Revision{" "}
                 {before.revision}
               </span>
               <span className="flex gap-2 px-4 py-2">
-                <span className="text-emerald-300">+</span>
+                <span className="text-chart-3">+</span>
                 {target}
               </span>
             </div>

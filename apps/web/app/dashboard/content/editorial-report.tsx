@@ -105,15 +105,49 @@ function Report({
   ];
   return (
     <div className="grid min-w-0 gap-6">
-      <div className="flex flex-wrap items-center gap-4 rounded-xl border bg-muted/20 p-4">
-        <div className="flex items-baseline text-muted-foreground tabular-nums">
-          <span className="text-3xl font-semibold tracking-tight text-foreground">
+      <div className="flex flex-wrap items-center gap-5 rounded-xl border p-4 @lg:p-5">
+        <div className="relative flex size-24 shrink-0 flex-col items-center justify-center text-xs text-muted-foreground tabular-nums">
+          <svg
+            aria-hidden
+            viewBox="0 0 72 72"
+            className="absolute inset-0 size-full -rotate-90"
+            fill="none"
+            strokeWidth="5"
+          >
+            <circle
+              cx="36"
+              cy="36"
+              r="32"
+              stroke="currentColor"
+              className="text-muted"
+            />
+            <circle
+              cx="36"
+              cy="36"
+              r="32"
+              pathLength="100"
+              strokeDasharray={report.score + " 100"}
+              stroke="currentColor"
+              className={
+                blockers.length || unchecked ? "text-chart-4" : "text-primary"
+              }
+            />
+          </svg>
+          <span className="text-2xl leading-tight font-semibold tracking-tight text-foreground">
             {report.score}
           </span>
           /100
         </div>
         <div className="min-w-0 flex-1 basis-48">
-          <h2 className="font-medium">Editorial score</h2>
+          <h2 className="text-lg font-semibold tracking-tight">
+            Editorial score
+          </h2>
+          {claims.length > 0 && (
+            <p className="mt-1 text-sm">
+              {claims.filter((claim) => claim.verdict === "supported").length}{" "}
+              of {claims.length} claims supported
+            </p>
+          )}
           <p className="mt-1 text-[13px] text-muted-foreground">
             {blockers.length
               ? blockers.length + " blocking"
@@ -193,7 +227,7 @@ function Report({
                   )}
                 </div>
                 {issue.passage && (
-                  <blockquote className="border-l-2 pl-3 leading-relaxed text-muted-foreground">
+                  <blockquote className="rounded-r-lg border-l-2 border-chart-4/50 bg-muted/50 px-4 py-3 leading-relaxed text-muted-foreground">
                     {issue.passage.replace(
                       /\[([^\]\n]+)\]\(https?:\/\/[^)\n]+\)/gu,
                       "$1",
@@ -274,7 +308,7 @@ function Report({
             {matches.map((claim, i) => (
               <li
                 key={filter + query + i}
-                className="grid min-w-0 gap-2 py-4 leading-relaxed"
+                className="grid min-w-0 gap-2 py-5 leading-relaxed wrap-anywhere"
               >
                 <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
                   <Badge

@@ -125,7 +125,7 @@ export function TemplateEditor({
         </div>
         <div className="flex flex-wrap items-center gap-2">
           <Button
-            className="lg:hidden"
+            className="min-[1180px]:hidden"
             variant="outline"
             onClick={() => {
               const target = document.getElementById("template-preview");
@@ -175,7 +175,7 @@ export function TemplateEditor({
           </div>
         </div>
       )}
-      <div className="grid min-w-0 grid-cols-1 items-start gap-6 lg:grid-cols-2 lg:gap-10">
+      <div className="grid min-w-0 grid-cols-1 items-start gap-6 min-[1180px]:grid-cols-2 min-[1180px]:gap-10">
         <Tabs
           value={tab}
           onValueChange={(value) => select(String(value))}

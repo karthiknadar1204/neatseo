@@ -160,7 +160,7 @@ export function VisualEditor({
   return (
     <div
       data-visual-editor
-      className="grid min-w-0 gap-4 text-base leading-relaxed break-words [overflow-wrap:anywhere] [&_a]:text-chart-1 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:text-sm [&_h2]:mt-4 [&_h2]:text-2xl [&_h2]:font-semibold [&_h3]:text-xl [&_h3]:font-semibold [&_h4]:font-medium [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4 [&_table]:w-full [&_table]:text-left [&_table]:text-sm [&_td]:min-w-28 [&_td]:border [&_td]:p-3 [&_th]:border [&_th]:bg-muted/50 [&_th]:p-3 [&_ul]:list-disc [&_ul]:pl-6"
+      className="grid min-w-0 grid-cols-1 gap-5 text-base leading-[1.78] tracking-[-0.005em] break-words sm:text-[17px] [overflow-wrap:anywhere] [&_a]:text-chart-1 [&_a]:underline [&_blockquote]:border-l-2 [&_blockquote]:border-primary/60 [&_blockquote]:pl-5 [&_code]:rounded [&_code]:bg-muted [&_code]:px-1 [&_code]:text-sm [&_h2]:mt-6 [&_h2]:leading-tight [&_h2]:tracking-tight [&_h2]:text-2xl [&_h2]:font-semibold [&_h3]:text-xl [&_h3]:font-semibold [&_h4]:font-medium [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4 [&_table]:w-full [&_table]:text-left [&_table]:text-sm [&_td]:min-w-28 [&_td]:border [&_td]:p-3 [&_th]:border [&_th]:bg-muted/50 [&_th]:p-3 [&_ul]:list-disc [&_ul]:pl-6"
       onClick={(e) => {
         if (e.target instanceof Element && e.target.closest("a"))
           e.preventDefault();

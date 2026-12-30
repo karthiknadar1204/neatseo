@@ -25,7 +25,7 @@ function Steps({ name, items }: { name: string; items: Milestone[] }) {
     <ol
       aria-label={name}
       className={cn(
-        "grid gap-x-6 gap-y-3 text-[13px]",
+        "grid gap-x-3 gap-y-4 text-[13px]",
         items.length === 4 ? "grid-cols-2 sm:grid-cols-4" : "sm:grid-cols-3",
       )}
     >
@@ -34,11 +34,18 @@ function Steps({ name, items }: { name: string; items: Milestone[] }) {
         return (
           <li
             key={label}
-            className="flex items-start gap-2"
+            className="relative flex min-w-0 items-start gap-2 pt-3"
             aria-current={state === "current" ? "step" : undefined}
           >
+            <span
+              aria-hidden
+              className={cn(
+                "absolute inset-x-0 top-0 h-1 rounded-full bg-current",
+                state === "pending" ? "text-border" : color,
+              )}
+            />
             <Icon aria-hidden className={cn("mt-0.5 size-4 shrink-0", color)} />
-            <span className="grid min-w-0 gap-0.5">
+            <span className="grid min-w-0 gap-0.5 wrap-anywhere">
               <span
                 className={
                   state === "pending" ? "text-muted-foreground" : "font-medium"
@@ -211,7 +218,7 @@ export function PublicationProgress({ article }: { article: ArticleDetail }) {
   const retry =
     live?.nextCheck ?? article.publicationNextAt ?? article.nativeNextAt;
   return (
-    <Card className="min-w-0 gap-4 p-5">
+    <Card className="min-w-0 gap-5 p-4 shadow-none">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h2 className="font-medium">
           {pr?.rollbackOf ? "Rollback progress" : "Publication progress"}

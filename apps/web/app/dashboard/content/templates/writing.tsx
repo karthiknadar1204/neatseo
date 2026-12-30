@@ -199,7 +199,7 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
     <Card
       id="template-preview"
       tabIndex={-1}
-      className="min-w-0 scroll-mt-20 lg:sticky lg:top-20 lg:max-h-[calc(100dvh-6rem)] lg:overflow-y-auto"
+      className="min-w-0 scroll-mt-20 shadow-none min-[1180px]:sticky min-[1180px]:top-6 min-[1180px]:max-h-[calc(100dvh-3rem)] min-[1180px]:overflow-y-auto"
     >
       <CardHeader className="flex flex-wrap items-center justify-between gap-2 border-b">
         <h2>Live sample</h2>
@@ -216,10 +216,10 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
             <dd className="inline">{template.voice}</dd>
           </div>
         </dl>
-        <div className="grid gap-3 border-t pt-5">
+        <div className="grid gap-4 border-t pt-5">
           <h3
             dir="auto"
-            className="text-lg font-medium leading-snug tracking-tight"
+            className="text-[21px] font-semibold leading-snug tracking-tight text-pretty"
           >
             {template.purpose}
           </h3>
@@ -238,7 +238,10 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
               <span className="text-[13px] text-muted-foreground">
                 Sample paragraph
               </span>
-              <p dir="auto" className="whitespace-pre-wrap">
+              <p
+                dir="auto"
+                className="whitespace-pre-wrap text-[15px] leading-7 wrap-anywhere"
+              >
                 {sample}
               </p>
             </div>
@@ -265,7 +268,7 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
                 <li key={i} className="flex items-baseline gap-2.5">
                   <span
                     aria-hidden
-                    className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-xs text-primary"
+                    className="grid size-6 shrink-0 place-items-center rounded-lg bg-primary/10 text-xs font-medium text-primary"
                   >
                     {i + 1}
                   </span>

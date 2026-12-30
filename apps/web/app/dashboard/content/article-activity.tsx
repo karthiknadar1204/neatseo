@@ -15,7 +15,11 @@ import {
   type LucideIcon,
 } from "lucide-react";
 import { useEffect, useState } from "react";
-import { Input } from "@/components/ui/input";
+import {
+  InputGroup,
+  InputGroupAddon,
+  InputGroupInput,
+} from "@/components/ui/input-group";
 import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { localDate } from "../providers/format";
@@ -287,13 +291,19 @@ export function ArticleActivity({
   return (
     <section className="mb-6 grid min-w-0 gap-4 border-b pb-5">
       <h2 className="font-medium tracking-tight">Article activity</h2>
-      <Input
-        type="search"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        aria-label="Search article activity"
-        placeholder="Search events, revisions or provider receipts"
-      />
+      <InputGroup>
+        <InputGroupAddon>
+          <Search aria-hidden />
+        </InputGroupAddon>
+        <InputGroupInput
+          type="search"
+          autoComplete="off"
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          aria-label="Search article activity"
+          placeholder="Search events, revisions or provider receipts"
+        />
+      </InputGroup>
       {term && (
         <p role="status" className="text-sm text-muted-foreground">
           {events.length + receipts.length === 0
@@ -323,22 +333,22 @@ export function ArticleActivity({
           ({ title, icon: Icon, at, note, tab, revision, attention }, i) => (
             <li
               key={i}
-              className="group grid min-w-0 grid-cols-[1.5rem_minmax(0,1fr)] gap-3"
+              className="group grid min-w-0 grid-cols-[2rem_minmax(0,1fr)] gap-3"
             >
               <div className="flex flex-col items-center gap-1" aria-hidden>
                 <Icon
                   className={cn(
-                    "mt-0.5 size-4",
+                    "size-8 rounded-full p-2",
                     attention
-                      ? "text-chart-4"
+                      ? "bg-chart-4/10 text-chart-4"
                       : i === 0
-                        ? "text-chart-1"
-                        : "text-muted-foreground",
+                        ? "bg-primary/10 text-primary"
+                        : "bg-muted text-muted-foreground",
                   )}
                 />
                 <div className="w-px grow bg-border group-last:hidden" />
               </div>
-              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 pb-5 group-last:pb-0">
+              <div className="flex flex-wrap items-start justify-between gap-x-4 gap-y-1 pt-1.5 pb-6 group-last:pb-0">
                 <div className="grid min-w-0 gap-1 wrap-anywhere">
                   <span className="text-sm font-medium">{title}</span>
                   {revision !== undefined && (

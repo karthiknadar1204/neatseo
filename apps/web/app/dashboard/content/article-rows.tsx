@@ -1,5 +1,5 @@
 import type { ArticleSummary } from "@repo/contracts";
-import { ChevronRight, FilePenLine } from "lucide-react";
+import { ChevronRight, FilePenLine, FileText } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { articleHref } from "@/app/routes";
@@ -65,7 +65,7 @@ export function ArticleStatus({
           !article.superseded &&
           failed &&
           "text-destructive bg-destructive/10",
-        "h-auto min-h-5 text-left whitespace-normal",
+        "h-auto min-h-6 gap-1.5 rounded-full px-2 text-left text-xs font-medium whitespace-normal",
       )}
     >
       <span className="size-1.5 shrink-0 rounded-full bg-current" />
@@ -82,7 +82,7 @@ export function Reviews({
   const libraryLink = useLibraryLink();
   return (
     <section aria-label="Awaiting approval">
-      <Card className="min-w-0 gap-0 divide-y py-0">
+      <Card className="min-w-0 gap-0 divide-y overflow-hidden py-0 shadow-none">
         {items.map((a) => {
           const preview = a.reviewPreview;
           const ready = preview?.readyAt ?? a.updatedAt;
@@ -92,12 +92,14 @@ export function Reviews({
               key={a.id}
               prefetch={false}
               href={libraryLink(articleHref(base, a.id, "review"))}
-              className="group grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-3 p-4 first:rounded-t-xl last:rounded-b-xl hover:bg-accent/30 focus-visible:ring-2 focus-visible:ring-ring @2xl:grid-cols-[auto_minmax(0,1fr)_auto] @2xl:gap-x-5 @2xl:p-5"
+              className="group grid grid-cols-[auto_minmax(0,1fr)] items-center gap-x-4 gap-y-4 p-4 transition-colors hover:bg-muted/40 focus-visible:ring-2 focus-visible:ring-ring focus-visible:ring-inset @2xl:grid-cols-[auto_minmax(0,1fr)_auto] @2xl:gap-x-5 @2xl:p-5"
             >
               {preview?.svg ? (
-                <picture className="overflow-hidden rounded-lg border">
+                <picture className="overflow-hidden rounded-lg bg-muted">
                   <img
-                    className="aspect-[4/3] w-20 object-cover @lg:w-32 @2xl:aspect-video @2xl:w-40"
+                    width={320}
+                    height={180}
+                    className="aspect-square h-auto w-20 object-cover @lg:aspect-[4/3] @lg:w-32 @2xl:aspect-video @2xl:w-44"
                     alt=""
                     loading="lazy"
                     src={
@@ -117,7 +119,7 @@ export function Reviews({
                   <time dateTime={ready}>{dateLabel(ready)}</time>
                   {preview && <span>{amount(preview.words)} words</span>}
                 </div>
-                <h2 className="text-[17px] leading-snug font-medium tracking-tight text-pretty wrap-anywhere">
+                <h2 className="text-base leading-snug font-semibold tracking-tight text-pretty wrap-anywhere group-hover:text-primary @lg:text-xl">
                   {title}
                 </h2>
                 <div className="flex flex-wrap gap-x-3 gap-y-1 text-[13px] text-muted-foreground">
@@ -172,7 +174,7 @@ function ArticleTitle({ a, href }: { a: ArticleSummary; href: string }) {
     <Link
       href={href}
       prefetch={false}
-      className="grid gap-1 text-sm wrap-anywhere after:absolute after:inset-0 focus-visible:outline-none"
+      className="grid gap-1.5 text-sm wrap-anywhere after:absolute after:inset-0 focus-visible:outline-none"
     >
       <span className="font-medium text-pretty group-hover:text-chart-1">
         {title}
@@ -216,15 +218,15 @@ export function ArticleTable({
   )?.stats;
   return (
     <div className="grid min-w-0 gap-3">
-      <div className="overflow-hidden rounded-xl border">
+      <div className="overflow-hidden rounded-lg border">
         <Table
           aria-label="Articles"
           className="table-fixed tabular-nums @max-3xl:block"
         >
           <TableHeader className="bg-muted/40 text-xs text-muted-foreground @max-3xl:sr-only">
             <TableRow>
-              <TableHead className="w-[18%] pl-4">Status</TableHead>
-              <TableHead>Article</TableHead>
+              <TableHead className="pl-4">Article</TableHead>
+              <TableHead className="w-[18%]">Status</TableHead>
               {measures.map(([key, label, hint]) => (
                 <TableHead
                   key={key}
@@ -244,16 +246,28 @@ export function ArticleTable({
             {items.map((a) => (
               <TableRow
                 key={a.id}
-                className="group relative cursor-pointer has-focus-visible:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset @max-3xl:grid @max-3xl:grid-cols-4 @max-3xl:gap-y-2 @max-3xl:p-3"
+                className="group relative cursor-pointer has-focus-visible:bg-muted has-focus-visible:ring-2 has-focus-visible:ring-ring has-focus-visible:ring-inset @max-3xl:grid @max-3xl:grid-cols-4 @max-3xl:gap-y-3 @max-3xl:p-4"
               >
-                <TableCell className="pl-4 @max-3xl:col-span-4 @max-3xl:p-0">
-                  <ArticleStatus article={a} manual={manual} />
+                <TableCell className="py-4 pl-4 whitespace-normal @max-3xl:col-span-4 @max-3xl:p-0">
+                  <div className="flex items-start gap-3">
+                    <span
+                      aria-hidden
+                      className="hidden size-8 shrink-0 items-center justify-center rounded-lg bg-muted text-muted-foreground @4xl:flex"
+                    >
+                      {a.target ? (
+                        <FilePenLine className="size-4" />
+                      ) : (
+                        <FileText className="size-4" />
+                      )}
+                    </span>
+                    <ArticleTitle
+                      a={a}
+                      href={libraryLink(articleHref(base, a.id))}
+                    />
+                  </div>
                 </TableCell>
-                <TableCell className="py-4 whitespace-normal @max-3xl:col-span-4 @max-3xl:p-0">
-                  <ArticleTitle
-                    a={a}
-                    href={libraryLink(articleHref(base, a.id))}
-                  />
+                <TableCell className="@max-3xl:col-span-4 @max-3xl:p-0">
+                  <ArticleStatus article={a} manual={manual} />
                 </TableCell>
                 {measures.map(([key, label]) => {
                   const metric =
@@ -266,7 +280,7 @@ export function ArticleTable({
                     <TableCell
                       key={key}
                       className={cn(
-                        "text-right text-[13px] last:pr-4 @max-3xl:p-0 @max-3xl:text-left @max-3xl:last:pr-0",
+                        "text-right text-[13px] last:pr-4 @max-3xl:border-t @max-3xl:px-0 @max-3xl:pt-3 @max-3xl:pb-0 @max-3xl:text-left @max-3xl:last:pr-0",
                         value === null && "text-muted-foreground",
                       )}
                     >

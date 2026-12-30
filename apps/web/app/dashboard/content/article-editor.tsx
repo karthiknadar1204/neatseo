@@ -486,10 +486,12 @@ export function ArticleEditor({
       onValueChange={(v) => setView(String(v))}
       className="mx-auto w-full max-w-3xl min-w-0 gap-6"
     >
-      <div className="sticky top-0 z-10 grid min-w-0 gap-3 border-b bg-background py-3 min-[801px]:top-14">
+      <div className="sticky top-0 z-10 grid min-w-0 gap-3 border-b bg-background py-3">
         <div className="flex items-center justify-between gap-2">
           <div className="grid min-w-0 gap-0.5">
-            <h1 className="text-base font-semibold">Edit draft</h1>
+            <h1 className="text-base! font-semibold tracking-tight">
+              Edit draft
+            </h1>
             <span
               role="status"
               className="truncate text-xs text-muted-foreground"
@@ -578,7 +580,7 @@ export function ArticleEditor({
               <Label htmlFor="article-title">Article title</Label>
               <Textarea
                 id="article-title"
-                className="min-h-12 resize-none text-lg leading-tight font-semibold md:text-2xl"
+                className="min-h-12 resize-none border-transparent bg-transparent px-0 text-xl leading-tight font-semibold tracking-tight shadow-none hover:border-input md:text-3xl"
                 rows={1}
                 value={title}
                 maxLength={200}
@@ -631,7 +633,7 @@ export function ArticleEditor({
                 headings without raw HTML or JSX.
               </p>
               <Textarea
-                className="min-h-64 min-w-0 font-mono leading-relaxed [overflow-wrap:anywhere]"
+                className="min-h-96 min-w-0 p-5 font-mono leading-7 [overflow-wrap:anywhere]"
                 aria-label="Article Markdown"
                 value={body}
                 maxLength={200000}

@@ -1,5 +1,11 @@
 import { activityMessage, type ArticleDetail } from "@repo/contracts";
-import { ArrowRight, BookOpen, ClipboardCheck } from "lucide-react";
+import {
+  ArrowRight,
+  BookOpen,
+  ClipboardCheck,
+  CheckCircle2,
+  CircleAlert,
+} from "lucide-react";
 import {
   Accordion,
   AccordionContent,
@@ -39,27 +45,40 @@ export function ReviewGuide({
   ).length;
   const ready = readyForApproval(article) && !unchecked;
   return (
-    <div className="mb-5 flex min-w-0 flex-wrap items-center justify-between gap-3 border-b pb-5">
-      <div className="grid min-w-0 flex-1 basis-48 gap-1">
-        <h2 className="text-base font-medium tracking-tight">
-          {ready
-            ? "Ready for your review"
-            : blocker
-              ? "Changes needed"
-              : "Verification required"}
-        </h2>
-        <p className="text-[13px] leading-relaxed text-muted-foreground">
-          {summary ??
-            (unchecked
-              ? (unchecked === 1
-                  ? "One claim could not be verified."
-                  : unchecked + " claims could not be verified.") +
-                " Check the supporting evidence and verify the draft again before approval."
-              : ready
-                ? "Read the article and check the evidence before approval."
-                : activityMessage(article.reason) ||
-                  "Verify this revision before approval.")}
-        </p>
+    <div className="mb-6 flex min-w-0 flex-wrap items-center justify-between gap-3 rounded-xl bg-muted/60 px-4 py-3">
+      <div className="flex min-w-0 flex-1 basis-56 items-start gap-3">
+        {ready ? (
+          <CheckCircle2
+            aria-hidden
+            className="mt-0.5 size-5 shrink-0 text-chart-3"
+          />
+        ) : (
+          <CircleAlert
+            aria-hidden
+            className="mt-0.5 size-5 shrink-0 text-chart-4"
+          />
+        )}
+        <div className="grid min-w-0 gap-1 wrap-anywhere">
+          <h2 className="text-base font-medium tracking-tight">
+            {ready
+              ? "Ready for your review"
+              : blocker
+                ? "Changes needed"
+                : "Verification required"}
+          </h2>
+          <p className="text-[13px] leading-relaxed text-muted-foreground">
+            {summary ??
+              (unchecked
+                ? (unchecked === 1
+                    ? "One claim could not be verified."
+                    : unchecked + " claims could not be verified.") +
+                  " Check the supporting evidence and verify the draft again before approval."
+                : ready
+                  ? "Read the article and check the evidence before approval."
+                  : activityMessage(article.reason) ||
+                    "Verify this revision before approval.")}
+          </p>
+        </div>
       </div>
       <Button
         variant="outline"
@@ -97,16 +116,16 @@ export function KeywordDetails({ article }: { article: ArticleDetail }) {
       </h2>
       <p>{article.keyword}</p>
       {intent && <p className="text-muted-foreground">Intent · {intent}</p>}
-      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/40 p-3">
+      <dl className="grid grid-cols-2 gap-3 rounded-lg bg-muted/60 p-3">
         <div>
           <dt className="text-xs text-muted-foreground">Searches / mo</dt>
-          <dd className="pt-1 text-lg font-medium tabular-nums">
+          <dd className="pt-1 text-xl font-semibold tracking-tight tabular-nums">
             {amount(stats?.volume ?? null)}
           </dd>
         </div>
         <div>
           <dt className="text-xs text-muted-foreground">Difficulty</dt>
-          <dd className="pt-1 text-lg font-medium tabular-nums">
+          <dd className="pt-1 text-xl font-semibold tracking-tight tabular-nums">
             {amount(stats?.difficulty ?? null)}
             {stats?.difficulty != null && (
               <span className="text-xs font-normal text-muted-foreground">

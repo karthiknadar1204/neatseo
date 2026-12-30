@@ -68,7 +68,7 @@ function Gallery({
   path: string;
 }) {
   return (
-    <div className="grid min-w-0 gap-5">
+    <div className="@container grid min-w-0 gap-6">
       <header className="grid gap-2">
         <h1>Articles</h1>
         <p className="text-sm text-muted-foreground">
@@ -93,7 +93,7 @@ function Gallery({
       </div>
       {data.canEdit && (
         <Accordion>
-          <AccordionItem className="rounded-xl border bg-card">
+          <AccordionItem className="rounded-lg border bg-muted/40">
             <AccordionTrigger className="items-center gap-2 px-4 py-3">
               <Sparkles className="size-4 text-primary" /> Try a topic
             </AccordionTrigger>
@@ -108,10 +108,10 @@ function Gallery({
           </AccordionItem>
         </Accordion>
       )}
-      <div className="grid min-w-0 gap-4 md:grid-cols-2">
+      <div className="grid min-w-0 gap-5 @3xl:grid-cols-2">
         {data.templates.map(({ template, articles, conflicts }) => {
           const { format, purpose } = template;
-          const { sample } = templateCopy(template);
+          const { sample, sections } = templateCopy(template);
           const { Icon, color } = icons[format];
           const example = selectedExample(template, data.examples);
           const excerpt = example ? example.excerpt : sample;
@@ -121,26 +121,36 @@ function Gallery({
               href={templateHref(base, format, language)}
               prefetch={false}
               aria-label={formatNames[format]}
-              className="min-w-0 rounded-xl"
+              className="group/template min-w-0 rounded-xl focus-visible:ring-2 focus-visible:ring-primary focus-visible:ring-offset-4"
             >
-              <Card className="h-full gap-4 transition-colors hover:ring-primary/50 sm:[--card-spacing:--spacing(5)]">
+              <Card className="h-full gap-4 shadow-none transition-[box-shadow] group-hover/template:ring-primary/50 sm:[--card-spacing:--spacing(5)]">
                 <CardHeader className="flex flex-wrap items-center gap-3">
-                  <span className={"rounded-lg p-2 " + color}>
+                  <span className={"rounded-xl p-3 " + color}>
                     <Icon className="size-5" aria-hidden />
                   </span>
-                  <h3 className="mr-auto text-base">{formatNames[format]}</h3>
+                  <div className="mr-auto grid gap-0.5">
+                    <h3 className="text-lg leading-tight font-semibold tracking-tight">
+                      {formatNames[format]}
+                    </h3>
+                    <span className="text-xs text-muted-foreground">
+                      {sections.length
+                        ? sections.length +
+                          (sections.length === 1 ? " section" : " sections")
+                        : "Outline follows topic"}
+                    </span>
+                  </div>
                   <Badge variant="secondary">
                     {template.locked && <LockKeyhole aria-label="Locked" />}
                     {versionName(template)}
                   </Badge>
                 </CardHeader>
-                <CardContent className="grid gap-3 leading-relaxed">
+                <CardContent className="grid grow grid-rows-[auto_1fr] gap-4 leading-relaxed wrap-anywhere">
                   <p dir="auto" className="line-clamp-2">
                     {purpose}
                   </p>
-                  <div className="grid gap-1 border-l-2 border-input pl-3 text-muted-foreground">
+                  <div className="grid min-w-0 content-start gap-1.5 rounded-lg bg-muted/60 p-4 text-[13px] text-muted-foreground">
                     {example && (
-                      <span className="truncate text-xs text-primary">
+                      <span className="truncate text-xs font-medium text-foreground">
                         Approved example · {example.title}
                       </span>
                     )}
@@ -154,7 +164,10 @@ function Gallery({
                         Outline · <bdi>{template.sections.join(" · ")}</bdi>
                       </p>
                     ) : (
-                      <blockquote dir="auto" className="line-clamp-3">
+                      <blockquote
+                        dir="auto"
+                        className="line-clamp-3 leading-relaxed"
+                      >
                         {excerpt}
                       </blockquote>
                     )}
@@ -163,12 +176,12 @@ function Gallery({
                     <p className="text-chart-4">Review conflicting rules</p>
                   )}
                 </CardContent>
-                <CardFooter className="mt-auto justify-between gap-3 py-3 text-[13px]">
+                <CardFooter className="mt-auto flex-wrap justify-between gap-2 bg-transparent py-3 text-[13px]">
                   <span className="text-muted-foreground">
                     {articles} {articles === 1 ? "article" : "articles"} ·{" "}
                     {languages.of(template.language)}
                   </span>
-                  <span className="flex items-center gap-1 text-primary">
+                  <span className="flex items-center gap-1 font-medium text-primary group-hover/template:underline">
                     {data.canEdit ? "Edit template" : "View template"}{" "}
                     <ArrowRight className="size-4" />
                   </span>

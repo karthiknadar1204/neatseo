@@ -73,10 +73,10 @@ function Illustration({
   sheet: EvidenceSheet | null;
 }) {
   return (
-    <figure className="grid gap-2 text-sm">
+    <figure className="grid gap-2.5 text-[13px]">
       <picture>
         <img
-          className="w-full rounded-xl border"
+          className="max-h-[50vh] w-full rounded-xl bg-muted/40 object-contain"
           alt={item.alt}
           src={
             "data:image/svg+xml;charset=utf-8," + encodeURIComponent(item.svg)
@@ -107,7 +107,7 @@ export function Draft({
 }) {
   const { markdown, figures, cover, citations, warnings } = draft;
   return (
-    <article className="mx-auto grid w-full max-w-3xl min-w-0 gap-5">
+    <article className="mx-auto grid w-full max-w-[43rem] min-w-0 gap-7">
       {warnings.length > 0 && (
         <Details title={"Drafting notes (" + warnings.length + ")"}>
           {warnings.map((text, i) => (
@@ -118,7 +118,7 @@ export function Draft({
         </Details>
       )}
       {cover && <Illustration item={cover} sheet={sheet} />}
-      <div className="grid min-w-0 gap-4 text-[16px] leading-[1.8] tracking-[-0.005em] text-foreground/90 sm:text-[17px] [&_h2]:text-foreground [&_h3]:text-foreground [&_blockquote]:border-l-2 [&_blockquote]:pl-4 [&_blockquote]:text-muted-foreground [&_code]:whitespace-pre-wrap [&_h2]:mt-5 [&_h2]:text-[1.4rem] [&_h2]:font-semibold [&_h3]:mt-2 [&_h3]:text-lg [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4 [&_ul]:list-disc [&_ul]:pl-6">
+      <div className="grid min-w-0 grid-cols-1 gap-5 text-base leading-[1.78] tracking-[-0.005em] wrap-anywhere [&_p]:text-pretty text-foreground/90 sm:text-[17px] [&_h2]:text-foreground [&_h3]:text-foreground [&_blockquote]:border-l-2 [&_blockquote]:border-primary/60 [&_blockquote]:pl-5 [&_blockquote]:text-muted-foreground [&_code]:whitespace-pre-wrap [&_h2]:mt-6 [&_h2]:text-[1.5rem] [&_h2]:leading-tight [&_h2]:font-semibold [&_h2]:tracking-tight [&_h2]:text-balance [&_h3]:mt-3 [&_h3]:text-xl [&_h3]:leading-snug [&_li]:ps-1 [&_li]:marker:text-muted-foreground [&_li]:my-1 [&_ol]:list-decimal [&_ol]:pl-6 [&_pre]:overflow-x-auto [&_pre]:rounded-lg [&_pre]:bg-muted [&_pre]:p-4 [&_ul]:list-disc [&_ul]:pl-6">
         <Markdown
           remarkPlugins={[remarkGfm]}
           skipHtml

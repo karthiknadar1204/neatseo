@@ -24,6 +24,7 @@ import {
 import {
   Select,
   SelectContent,
+  SelectGroup,
   SelectItem,
   SelectTrigger,
   SelectValue,
@@ -63,6 +64,7 @@ function SearchBox({ pages, value }: { pages: boolean; value: string }) {
       <InputGroupInput
         aria-label={pages ? "Search website pages" : "Search articles"}
         type="search"
+        autoComplete="off"
         placeholder={
           pages ? "Search by title or URL" : "Search articles or keywords"
         }
@@ -70,7 +72,7 @@ function SearchBox({ pages, value }: { pages: boolean; value: string }) {
         onChange={(event) => update("q", event.target.value)}
       />
       <InputGroupAddon>
-        <Search />
+        <Search aria-hidden />
       </InputGroupAddon>
     </InputGroup>
   );
@@ -138,16 +140,16 @@ function ArticleLibrary({
       <div className="flex min-w-0 flex-wrap items-center justify-between gap-3">
         <TabsList
           aria-label="Filter articles"
-          className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+          className="max-w-full flex-wrap justify-start gap-1 group-data-horizontal/tabs:h-auto"
         >
           {filters.map((f) => (
             <TabsTrigger
               value={f.value}
               key={f.value}
-              className="h-7 grow-0 px-2 text-[13px]"
+              className="h-7 grow-0 gap-2 px-2.5 text-[13px]"
             >
               {f.label}{" "}
-              <span className="text-xs text-muted-foreground tabular-nums">
+              <span className="rounded bg-foreground/5 px-1 text-[11px] text-muted-foreground tabular-nums">
                 {counts[f.value]}
               </span>
             </TabsTrigger>
@@ -167,11 +169,13 @@ function ArticleLibrary({
               <SelectValue />
             </SelectTrigger>
             <SelectContent align="end">
-              {orders.map((o) => (
-                <SelectItem key={o.value} value={o.value}>
-                  {o.label}
-                </SelectItem>
-              ))}
+              <SelectGroup>
+                {orders.map((o) => (
+                  <SelectItem key={o.value} value={o.value}>
+                    {o.label}
+                  </SelectItem>
+                ))}
+              </SelectGroup>
             </SelectContent>
           </Select>
         </div>
@@ -184,7 +188,7 @@ function ArticleLibrary({
           <ArticleTable items={items} base={base} manual={manual} />
         )}
         {!items.length && !approvals.length && (
-          <Card className="items-center gap-2 px-5 py-9 text-center">
+          <Card className="items-center gap-2 border-dashed px-5 py-14 text-center shadow-none">
             {query ? (
               <FileSearch className="mb-2 text-muted-foreground" />
             ) : (

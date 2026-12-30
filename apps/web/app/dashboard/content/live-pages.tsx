@@ -599,7 +599,7 @@ export function LivePages({ path, article }: LiveProps) {
                 <div className="flex min-h-8 min-w-0 items-center">
                   <FormatTools pending={pending} />
                 </div>
-                <div className="max-h-[55vh] overflow-y-auto rounded-lg border p-4">
+                <div className="max-h-[55vh] overflow-y-auto rounded-lg border p-4 sm:p-6">
                   <VisualEditor
                     source={page.body}
                     change={(body) => open({ ...page, body })}
@@ -612,7 +612,7 @@ export function LivePages({ path, article }: LiveProps) {
                 readOnly={page.status === "available"}
                 id="owner-body"
                 aria-label="Markdown"
-                className="min-h-72 max-h-[60vh] font-mono text-sm leading-6"
+                className="min-h-72 max-h-[60vh] p-4 font-mono text-sm leading-7"
                 value={page.body}
                 onChange={(e) => open({ ...page, body: e.target.value })}
                 maxLength={200000}

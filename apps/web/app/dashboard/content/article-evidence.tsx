@@ -49,7 +49,7 @@ export function Passages({
   return (
     <ul className="divide-y">
       {rows.map((fact) => (
-        <li className="grid gap-2 py-4 first:pt-0 last:pb-0" key={fact.id}>
+        <li className="grid gap-3 py-5 first:pt-0 last:pb-0" key={fact.id}>
           <div className="flex flex-wrap items-center gap-2 text-xs text-muted-foreground">
             <Badge variant="secondary">{fact.id}</Badge>
             <Reference url={fact.url} />
@@ -57,9 +57,11 @@ export function Passages({
               .filter(Boolean)
               .join(" · ")}
           </div>
-          <p className="font-medium">{fact.claim}</p>
+          <p className="text-[15px] leading-relaxed font-medium text-pretty">
+            {fact.claim}
+          </p>
           {fact.quote && (
-            <blockquote className="border-l-2 border-chart-1/40 pl-3 text-muted-foreground">
+            <blockquote className="rounded-r-lg border-l-2 border-chart-1/40 bg-muted/50 px-4 py-3 text-[13px] leading-6 text-muted-foreground">
               {fact.quote}
             </blockquote>
           )}
@@ -372,7 +374,9 @@ export function Evidence({
         <div className="grid min-w-0 flex-1 basis-60 gap-1.5">
           {sheet.intent && (
             <p>
-              <span className="mr-2 text-muted-foreground">Search intent</span>
+              <span className="mb-1 block text-xs font-medium text-muted-foreground">
+                Search intent
+              </span>
               {sheet.intent}
             </p>
           )}
@@ -389,7 +393,10 @@ export function Evidence({
       </div>
       <Tabs defaultValue="facts" className="min-w-0 gap-5">
         <div className="overflow-x-auto">
-          <TabsList aria-label="Evidence type">
+          <TabsList
+            aria-label="Evidence type"
+            className="max-w-full flex-wrap justify-start group-data-horizontal/tabs:h-auto"
+          >
             <TabsTrigger value="facts">Facts</TabsTrigger>
             <TabsTrigger value="sources">Sources</TabsTrigger>
             {hasSearch && <TabsTrigger value="search">Search</TabsTrigger>}
