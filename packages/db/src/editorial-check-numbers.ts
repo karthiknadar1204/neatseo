@@ -90,14 +90,16 @@ export function editorialUnits(markdown: string, language: string) {
     if (/^##\s/.test(text)) section = text.slice(3).trim();
     const parts = /^(?:\||#{2,6}\s|[-+*>]\s|\d+[.)]\s)/.test(text)
       ? [{ segment: line, index: 0 }]
-      : splitter.segment(line);
+      : splitter.segment(
+          line.replace(inlineLink, (match) => "x".repeat(match.length)),
+        );
     for (const { segment, index } of parts) {
-      const raw = segment.trim();
+      const raw = line.slice(index, index + segment.length).trim();
       if (raw)
         units.push({
           raw,
           section,
-          start: base + index + segment.indexOf(raw),
+          start: base + index + segment.length - segment.trimStart().length,
         });
     }
   }

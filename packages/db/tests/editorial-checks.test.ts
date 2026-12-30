@@ -390,6 +390,17 @@ test("number preflight fixes a uniquely misattributed source while preserving ad
     units.every((u) => text.slice(u.start, u.start + u.raw.length) === u.raw),
   ).toBe(true);
 });
+test("claim checks preserve complete cited links and subsequent sentence offsets", () => {
+  const claim =
+    "Read [the guide](https://example.org/search?topic=math&lang=en).";
+  const next = "Check the schedule.";
+  const input = "  " + claim + "  " + next;
+  const units = editorialUnits(input, "en");
+  expect(units.map((u) => u.raw)).toEqual([claim, next]);
+  for (const { raw, start } of units)
+    expect(input.slice(start, start + raw.length)).toBe(raw);
+});
+
 test("table numbers are verified against their own cell and a wrong marker is fixed in place", () => {
   const ctx = context();
   const school = "([school.edu](https://school.edu/costs))";
