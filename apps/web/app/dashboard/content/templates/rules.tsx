@@ -80,6 +80,7 @@ export function Rules({ template, update, data }: Fields) {
       <Label className="grid gap-2">
         Evidence requirements
         <Textarea
+          dir="auto"
           value={template.evidence}
           maxLength={templateLimits.evidence}
           onChange={(e) => update({ evidence: e.target.value })}
@@ -88,6 +89,7 @@ export function Rules({ template, update, data }: Fields) {
       <Label className="grid gap-2">
         Required links
         <Textarea
+          dir="auto"
           value={template.requiredLinks.join("\n")}
           placeholder="One URL per line"
           onChange={(e) =>
@@ -98,6 +100,7 @@ export function Rules({ template, update, data }: Fields) {
       <Label className="grid gap-2">
         Forbidden phrases
         <Textarea
+          dir="auto"
           value={template.forbiddenPhrases.join("\n")}
           placeholder="One phrase per line"
           onChange={(e) =>
@@ -159,6 +162,7 @@ export function Examples({ template, update, data }: Fields) {
       ) : (
         <>
           <Input
+            dir="auto"
             type="search"
             placeholder="Search pages by title or URL"
             aria-label="Search examples"

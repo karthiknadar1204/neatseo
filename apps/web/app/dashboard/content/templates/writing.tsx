@@ -1,7 +1,7 @@
 import {
   pageFormats,
-  setupMarkets,
   starterTemplate,
+  templateCopy,
   templateLimits,
 } from "@repo/contracts";
 import { LockKeyhole } from "lucide-react";
@@ -12,15 +12,15 @@ import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Choice } from "../../search/keywords/market";
 import { Reference } from "../reference";
-import { blockNames, formatNames, languages, selectedExample } from "./labels";
+import {
+  blockNames,
+  formatNames,
+  languages,
+  localeOptions,
+  selectedExample,
+} from "./labels";
 import type { Fields } from "./rules";
 
-const localeOptions = [
-  ...new Set(setupMarkets.flatMap((m) => m.languages)),
-].map((value) => ({
-  value,
-  label: languages.of(value) ?? value,
-}));
 const styles = pageFormats.map((format) => {
   const { reader, voice, sample } = starterTemplate(format, "en");
   return {
@@ -30,7 +30,12 @@ const styles = pageFormats.map((format) => {
   };
 });
 
-export function Writing({ template, update, data }: Fields) {
+export function Writing({
+  template,
+  update,
+  data,
+  chooseLanguage,
+}: Fields & { chooseLanguage: (language: string) => void }) {
   const selected = styles.find(
     ({ wording }) =>
       wording.reader === template.reader &&
@@ -45,7 +50,7 @@ export function Writing({ template, update, data }: Fields) {
           title="Language"
           options={localeOptions}
           value={template.language}
-          choose={(language) => update({ language })}
+          choose={chooseLanguage}
         />
       </div>
       {template.language !== data.language && (
@@ -54,15 +59,17 @@ export function Writing({ template, update, data }: Fields) {
           {languages.of(template.language)} will use this version.
         </p>
       )}
-      {template.language !== "en" && (!template.version || selected) && (
-        <p className="text-chart-4">
-          The starter is in English. Adapt the wording and headings to{" "}
-          {languages.of(template.language)} before approval.
+      {template.language !== "en" && !template.version && (
+        <p className="text-muted-foreground">
+          The starter writes in {languages.of(template.language)} automatically.
+          For a custom template, enter the exact headings and call to action you
+          want in Structure.
         </p>
       )}
       <Label className="grid gap-2">
         Purpose
         <Textarea
+          dir="auto"
           value={template.purpose}
           maxLength={templateLimits.purpose}
           onChange={(e) => update({ purpose: e.target.value })}
@@ -92,6 +99,7 @@ export function Writing({ template, update, data }: Fields) {
       <Label className="grid gap-2">
         Audience
         <Textarea
+          dir="auto"
           value={template.reader}
           maxLength={templateLimits.reader}
           onChange={(e) => update({ reader: e.target.value })}
@@ -100,6 +108,7 @@ export function Writing({ template, update, data }: Fields) {
       <Label className="grid gap-2">
         Voice
         <Textarea
+          dir="auto"
           value={template.voice}
           maxLength={templateLimits.voice}
           onChange={(e) => update({ voice: e.target.value })}
@@ -108,13 +117,18 @@ export function Writing({ template, update, data }: Fields) {
       <Label className="grid gap-2">
         Sample paragraph
         <Textarea
+          dir="auto"
           value={template.sample}
           maxLength={templateLimits.sample}
           onChange={(e) => update({ sample: e.target.value })}
         />
       </Label>
       <p className="text-[13px] text-muted-foreground">
-        The writer uses this sample when no approved examples match.
+        {templateCopy(template).sample
+          ? "The writer uses this sample when no approved examples match."
+          : "Replace this example with your own text in " +
+            languages.of(template.language) +
+            " to guide the writer."}
       </p>
     </>
   );
@@ -135,6 +149,7 @@ export function Structure({ template, update }: Fields) {
           headings in order, one per line. Keep the FAQ separate.
         </p>
         <Textarea
+          dir="auto"
           id="template-sections"
           aria-describedby="template-section-hint"
           value={template.sections.join("\n")}
@@ -165,6 +180,7 @@ export function Structure({ template, update }: Fields) {
               : "The writer can use this suggestion when relevant."}
         </p>
         <Textarea
+          dir="auto"
           id="template-cta"
           value={template.cta}
           maxLength={templateLimits.cta}
@@ -177,6 +193,8 @@ export function Structure({ template, update }: Fields) {
 
 export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
   const example = selectedExample(template, data.examples);
+  const { sections, cta, sample } = templateCopy(template);
+  const language = languages.of(template.language);
   return (
     <Card
       id="template-preview"
@@ -199,7 +217,10 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
           </div>
         </dl>
         <div className="grid gap-3 border-t pt-5">
-          <h3 className="text-lg font-medium leading-snug tracking-tight">
+          <h3
+            dir="auto"
+            className="text-lg font-medium leading-snug tracking-tight"
+          >
             {template.purpose}
           </h3>
           {example ? (
@@ -208,15 +229,23 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
                 Selected example ·{" "}
                 <Reference url={example.url}>{example.title}</Reference>
               </span>
-              {example.excerpt && <blockquote>{example.excerpt}</blockquote>}
+              {example.excerpt && (
+                <blockquote dir="auto">{example.excerpt}</blockquote>
+              )}
             </div>
-          ) : (
+          ) : sample ? (
             <div className="grid gap-1.5">
               <span className="text-[13px] text-muted-foreground">
                 Sample paragraph
               </span>
-              <p className="whitespace-pre-wrap">{template.sample}</p>
+              <p dir="auto" className="whitespace-pre-wrap">
+                {sample}
+              </p>
             </div>
+          ) : (
+            <p className="text-muted-foreground">
+              The writer follows your audience and voice guidance in {language}.
+            </p>
           )}
         </div>
         <div className="grid gap-3">
@@ -230,23 +259,27 @@ export function Sample({ template, data }: Pick<Fields, "template" | "data">) {
               "Required sections"
             )}
           </h3>
-          <ol className="grid gap-2">
-            {template.sections.map((heading, i) => (
-              <li key={i} className="flex items-baseline gap-2.5">
-                <span
-                  aria-hidden
-                  className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-xs text-primary"
-                >
-                  {i + 1}
-                </span>
-                <span>{heading}</span>
-              </li>
-            ))}
-          </ol>
+          {sections.length ? (
+            <ol className="grid gap-2">
+              {sections.map((heading, i) => (
+                <li key={i} className="flex items-baseline gap-2.5">
+                  <span
+                    aria-hidden
+                    className="grid size-5 shrink-0 place-items-center rounded-full bg-muted text-xs text-primary"
+                  >
+                    {i + 1}
+                  </span>
+                  <span dir="auto">{heading}</span>
+                </li>
+              ))}
+            </ol>
+          ) : (
+            <p>Headings follow the topic in {language}.</p>
+          )}
         </div>
         {!template.prohibitedBlocks.includes("cta") && (
-          <p className="border-l-2 border-primary pl-3 text-primary">
-            {template.cta}
+          <p dir="auto" className="border-s-2 border-primary ps-3 text-primary">
+            {cta ?? "Adapted to the topic in " + language}
           </p>
         )}
         <p className="border-t pt-3 text-[13px] text-muted-foreground">

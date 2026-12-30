@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 import { readMigrationConfig } from "@repo/config";
-import { resourceId } from "@repo/contracts";
+import { resourceId, type PageFormat } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import { openDatabase } from "../src";
 import { initialContent } from "../src/content-view";
@@ -102,6 +102,16 @@ try {
     )
       return savedArticles(tx, profile, required(process.argv[5]));
     const fields = { ...scope, site: profile.url };
+    const formats = process.argv[4] === "formats";
+    const verification = (format: PageFormat) =>
+      formats
+        ? {
+            owner: required(process.argv[5]),
+            authorization: null,
+            request: randomUUID(),
+            format,
+          }
+        : null;
     return tx
       .insert(contentIdeas)
       .values([
@@ -109,6 +119,7 @@ try {
           ...fields,
           keyword: "monthly bank reconciliation",
           title: "How to reconcile a bank statement",
+          verification: verification("guide"),
           source: "discovery",
           status: process.argv[4] === "scheduled" ? "scheduled" : "approved",
           startedAt: process.argv[4] === "scheduled" ? new Date() : null,
@@ -121,6 +132,7 @@ try {
           ...fields,
           keyword: "vendor payment workflows",
           title: "Track supplier payments",
+          verification: verification("landing"),
           source: "owner",
           status: "approved",
           position: 2,
@@ -129,9 +141,21 @@ try {
           ...fields,
           keyword: "employee expense report",
           title: "Prepare an expense report",
+          verification: verification("audience"),
           source: "agent",
           status: "pending",
         },
+        ...(formats
+          ? [
+              {
+                ...fields,
+                keyword: "difference between employee reimbursements and wages",
+                title: "Tax treatment of employee reimbursements",
+                source: "owner" as const,
+                status: "pending" as const,
+              },
+            ]
+          : []),
         {
           ...fields,
           keyword: "client invoice reminders",

@@ -1,18 +1,31 @@
 "use client";
 
-import type { PageTemplates } from "@repo/contracts";
+import {
+  starterTemplate,
+  templateConflicts,
+  templateCopy,
+  templateLanguage,
+  type PageTemplates,
+} from "@repo/contracts";
 import {
   ArrowRight,
   BookOpenText,
   Columns2,
   LayoutPanelTop,
   LockKeyhole,
+  Sparkles,
   Users,
 } from "lucide-react";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
 import { useEffect, useState } from "react";
 import { projectHref } from "@/app/routes";
+import {
+  Accordion,
+  AccordionContent,
+  AccordionItem,
+  AccordionTrigger,
+} from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
@@ -23,10 +36,14 @@ import {
 } from "@/components/ui/card";
 import { Placeholder } from "../../placeholders";
 import { ArticleNav } from "../article-nav";
+import { Choice } from "../../search/keywords/market";
 import { TemplateEditor } from "./editor";
+import { TopicPreview } from "./topic-preview";
 import {
   formatNames,
   languages,
+  localeOptions,
+  selectTemplateLanguage,
   templateHref,
   versionName,
   selectedExample,
@@ -39,34 +56,69 @@ const icons = {
   landing: { Icon: LayoutPanelTop, color: "bg-chart-4/10 text-chart-4" },
 };
 
-function Gallery({ data, base }: { data: PageTemplates; base: string }) {
+function Gallery({
+  data,
+  base,
+  language,
+  path,
+}: {
+  data: PageTemplates;
+  base: string;
+  language: string;
+  path: string;
+}) {
   return (
     <div className="grid min-w-0 gap-5">
       <header className="grid gap-2">
         <h1>Articles</h1>
         <p className="text-sm text-muted-foreground">
-          Choose the voice and structure for future articles. Existing drafts
-          keep their original version.
+          Neatseo matches the page type and language to each new draft. Approve
+          a template to set its voice and structure.
         </p>
       </header>
       <ArticleNav base={base} />
       <div className="flex flex-wrap items-baseline justify-between gap-2">
         <h2>Page templates</h2>
+        <Choice
+          title="Template language"
+          value={language}
+          options={localeOptions}
+          choose={selectTemplateLanguage}
+        />
         {!data.canEdit && (
           <p className="text-sm text-muted-foreground">
             Only the owner can approve changes.
           </p>
         )}
       </div>
+      {data.canEdit && (
+        <Accordion>
+          <AccordionItem className="rounded-xl border bg-card">
+            <AccordionTrigger className="items-center gap-2 px-4 py-3">
+              <Sparkles className="size-4 text-primary" /> Try a topic
+            </AccordionTrigger>
+            <AccordionContent keepMounted className="h-auto px-4 pb-4">
+              <TopicPreview
+                key={path + ":" + language}
+                path={path}
+                base={base}
+                language={language}
+              />
+            </AccordionContent>
+          </AccordionItem>
+        </Accordion>
+      )}
       <div className="grid min-w-0 gap-4 md:grid-cols-2">
         {data.templates.map(({ template, articles, conflicts }) => {
-          const { format, purpose, sample } = template;
+          const { format, purpose } = template;
+          const { sample } = templateCopy(template);
           const { Icon, color } = icons[format];
           const example = selectedExample(template, data.examples);
+          const excerpt = example ? example.excerpt : sample;
           return (
             <Link
               key={format}
-              href={templateHref(base, format)}
+              href={templateHref(base, format, language)}
               prefetch={false}
               aria-label={formatNames[format]}
               className="min-w-0 rounded-xl"
@@ -83,20 +135,27 @@ function Gallery({ data, base }: { data: PageTemplates; base: string }) {
                   </Badge>
                 </CardHeader>
                 <CardContent className="grid gap-3 leading-relaxed">
-                  <p className="line-clamp-2">{purpose}</p>
+                  <p dir="auto" className="line-clamp-2">
+                    {purpose}
+                  </p>
                   <div className="grid gap-1 border-l-2 border-input pl-3 text-muted-foreground">
                     {example && (
                       <span className="truncate text-xs text-primary">
                         Approved example · {example.title}
                       </span>
                     )}
-                    {example && !example.excerpt ? (
+                    {!template.version && template.language !== "en" ? (
+                      <p>
+                        The writer creates headings and copy in{" "}
+                        {languages.of(template.language)} for each topic.
+                      </p>
+                    ) : !excerpt ? (
                       <p className="line-clamp-3">
-                        Outline · {template.sections.join(" · ")}
+                        Outline · <bdi>{template.sections.join(" · ")}</bdi>
                       </p>
                     ) : (
-                      <blockquote className="line-clamp-3">
-                        {example?.excerpt ?? sample}
+                      <blockquote dir="auto" className="line-clamp-3">
+                        {excerpt}
                       </blockquote>
                     )}
                   </div>
@@ -137,7 +196,8 @@ export default function Templates({
   path: string;
   base: string;
 }) {
-  const format = useSearchParams().get("format");
+  const params = useSearchParams();
+  const format = params.get("format");
   const [data, setData] = useState<PageTemplates>();
   const [error, setError] = useState("");
   const [attempt, retry] = useState(0);
@@ -197,11 +257,39 @@ export default function Templates({
       </div>
     );
   if (!data) return <Placeholder shape="rows" label="Loading templates" />;
-  if (!format) return <Gallery data={data} base={base} />;
-  const entry = data.templates.find(
-    ({ template }) => template.format === format,
-  );
-  const back = projectHref(base, "/articles", { section: "templates" });
+  const language =
+    templateLanguage(params.get("language") ?? "") ?? data.language;
+  const templates =
+    language === data.language
+      ? data.templates
+      : data.templates.map(({ template: { format } }) => {
+          const saved = data.variants.find(
+            (row) =>
+              row.template.format === format &&
+              row.template.language === language,
+          );
+          if (saved) return saved;
+          const template = starterTemplate(format, language);
+          return {
+            template,
+            articles: 0,
+            conflicts: templateConflicts(template, data.disabledBlocks),
+          };
+        });
+  if (!format)
+    return (
+      <Gallery
+        data={{ ...data, templates }}
+        base={base}
+        language={language}
+        path={path}
+      />
+    );
+  const entry = templates.find(({ template }) => template.format === format);
+  const back = projectHref(base, "/articles", {
+    section: "templates",
+    language,
+  });
   if (!entry)
     return (
       <p role="alert">
@@ -213,7 +301,7 @@ export default function Templates({
     );
   return (
     <TemplateEditor
-      key={format}
+      key={format + ":" + language}
       initial={entry.template}
       data={data}
       path={path}

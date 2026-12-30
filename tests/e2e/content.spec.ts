@@ -154,6 +154,10 @@ test("59F · Business priorities persist separately from demand and the owner ca
     await expect(topic).not.toContainText("Business priority");
     await button(page, "Suggest topic").click();
     const format = drawer.getByRole("combobox", { name: "Page format" });
+    await expect(format).toContainText("Automatic");
+    await format.click();
+    await page.getByRole("option", { name: "Landing page" }).click();
+    await expect(format).toContainText("Landing page");
     await format.click();
     await page.getByRole("option", { name: "Audience page" }).click();
     await expect(drawer).toContainText("distinct task");
@@ -170,7 +174,13 @@ test("59F · Opportunities filter by page type and add a pending suggestion to t
 }) => {
   await withSession(context, async ({ user }) => {
     const { settings, workspaceId, projectId, api } = project(user.id);
-    const [, , suggestion] = fixture("content-data", workspaceId, projectId);
+    const [guide, landing, suggestion, unclassified] = fixture(
+      "content-data",
+      workspaceId,
+      projectId,
+      "formats",
+      user.id,
+    );
     const priority = await page.request.post(api + "/content", {
       headers,
       data: {
@@ -186,10 +196,19 @@ test("59F · Opportunities filter by page type and add a pending suggestion to t
     const topics = page.getByRole("list", { name: "Opportunities" });
     const rows = topics.getByRole("listitem");
     const select = page.getByRole("combobox", { name: "Filter by page type" });
-    await expect(rows).toHaveCount(3);
+    await expect(rows).toHaveCount(4);
+    await expect(rows.filter({ hasText: unclassified.title })).toContainText(
+      "Choose with AI",
+    );
     await select.click();
     await page.getByRole("option", { name: "Guides" }).click();
-    await expect(rows).toHaveCount(2);
+    await expect(rows).toHaveCount(1);
+    await expect(topics).toContainText(guide.title);
+    await select.click();
+    await page.getByRole("option", { name: "Landing pages" }).click();
+    await expect(rows).toHaveCount(1);
+    await expect(topics).toContainText(landing.title);
+    await expect(topics).toContainText("Landing page");
     await select.click();
     await page.getByRole("option", { name: "Comparisons" }).click();
     await expect(page.getByText("No topics of this type")).toBeVisible();
@@ -215,7 +234,12 @@ test("59F · Opportunities filter by page type and add a pending suggestion to t
     await nav.getByRole("link", { name: "Upcoming" }).click();
     await expect(button(queue(page), suggestion.title)).toBeVisible();
     await page.reload();
-    await expect(button(queue(page), suggestion.title)).toBeVisible();
+    await expect(button(queue(page), suggestion.title)).toContainText(
+      "Audience page",
+    );
+    await expect(button(queue(page), landing.title)).toContainText(
+      "Landing page",
+    );
   });
 });
 

@@ -1,6 +1,8 @@
 import {
   canLockTemplate,
+  templateCopy,
   templateHeadings,
+  templateLanguage,
   type ArticleDetail,
   type PinnedTemplate,
 } from "@repo/contracts";
@@ -31,6 +33,8 @@ import {
 } from "./labels";
 
 function PinnedRules({ template }: { template: PinnedTemplate }) {
+  const { sections, cta } = templateCopy(template);
+  const language = languages.of(template.language);
   return (
     <>
       {!!template.conflicts.length && (
@@ -49,11 +53,18 @@ function PinnedRules({ template }: { template: PinnedTemplate }) {
               ? "Locked outline"
               : "Required sections"}
         </h3>
-        <ol className="grid list-decimal gap-1 pl-5 marker:text-muted-foreground">
-          {template.sections.map((section) => (
-            <li key={section}>{section}</li>
-          ))}
-        </ol>
+        {sections.length ? (
+          <ol className="grid list-decimal gap-1 pl-5 marker:text-muted-foreground">
+            {sections.map((section) => (
+              <li key={section}>{section}</li>
+            ))}
+          </ol>
+        ) : (
+          <p className="text-muted-foreground">
+            The writer chooses headings in {language} based on the topic and
+            sources.
+          </p>
+        )}
       </section>
       <dl className="grid gap-4 border-t pt-4">
         {[
@@ -76,7 +87,9 @@ function PinnedRules({ template }: { template: PinnedTemplate }) {
           ["Forbidden phrases", template.forbiddenPhrases.join(" · ")],
           [
             "Call to action",
-            template.prohibitedBlocks.includes("cta") ? "" : template.cta,
+            template.prohibitedBlocks.includes("cta")
+              ? ""
+              : (cta ?? "Adapted to the topic in " + language),
           ],
         ].map(
           ([label, text]) =>
@@ -118,6 +131,8 @@ export function ArticleTemplate({
   const { approve, pending, error, clearError } = useTemplateApproval(path);
   const { template, writing, editorial, draft, plan } = article;
   const format = template?.format ?? article.format;
+  const language =
+    template?.language ?? templateLanguage(article.focus?.language ?? "");
   if (!format) return null;
   const version = template?.version ?? 0;
   const revision = editorial?.revisions.at(-1)?.revision;
@@ -168,7 +183,7 @@ export function ArticleTemplate({
             <Link
               className="text-primary hover:underline"
               prefetch={false}
-              href={templateHref(base, format)}
+              href={templateHref(base, format, language)}
             >
               View current template
             </Link>
@@ -186,13 +201,21 @@ export function ArticleTemplate({
                   )}
                 </div>
               ))
+            ) : template && !templateCopy(template).sample ? (
+              <p>
+                The writer follows the audience and voice guidance in{" "}
+                {languages.of(template.language)}.
+              </p>
             ) : template ? (
               <>
                 <p>
                   No approved example matched. The writer used this sample for
                   style.
                 </p>
-                <blockquote className="border-l-2 pl-3 text-muted-foreground">
+                <blockquote
+                  dir="auto"
+                  className="border-l-2 pl-3 text-muted-foreground"
+                >
                   {template.sample}
                 </blockquote>
               </>
@@ -226,7 +249,7 @@ export function ArticleTemplate({
                 ask(undefined);
               }}
               submit={(command) =>
-                approve(format, command, (version) => {
+                approve(format, language, command, (version) => {
                   notify(versionName(version) + " locked for future drafts.");
                   ask(undefined);
                   reload();

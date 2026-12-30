@@ -1,6 +1,8 @@
 import {
   pageTemplate,
   templateConflicts,
+  templateCopy,
+  templateLanguageIssue,
   templateLimits,
   type PageTemplate,
   type PageTemplates,
@@ -14,7 +16,12 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { useTemplateApproval } from "./approval";
 import { Confirm } from "../controls";
 import { DiscardDialog, useDiscard } from "../discard-edits";
-import { formatNames, languages, versionName } from "./labels";
+import {
+  formatNames,
+  languages,
+  selectTemplateLanguage,
+  versionName,
+} from "./labels";
 import { Examples, Rules } from "./rules";
 import { Sample, Structure, Writing } from "./writing";
 
@@ -53,7 +60,11 @@ export function TemplateEditor({
   const [notice, notify] = useState("");
   const { approve, pending, error, clearError } = useTemplateApproval(path);
   const dirty = JSON.stringify(template) !== JSON.stringify(initial);
-  const guard = useDiscard(dirty, () => set(initial));
+  const [nextLanguage, change] = useState<string>();
+  const guard = useDiscard(dirty, () => {
+    set(initial);
+    if (nextLanguage) selectTemplateLanguage(nextLanguage);
+  });
   const preview = {
     ...template,
     sections: nonempty(template.sections),
@@ -79,7 +90,7 @@ export function TemplateEditor({
       ? "Uncheck Lock outline in Structure before changing a locked outline."
       : missing
         ? "Remove unavailable pages in Examples before approving."
-        : "";
+        : (templateLanguageIssue(preview) ?? "");
   const fields = {
     template,
     data,
@@ -181,7 +192,14 @@ export function TemplateEditor({
           </TabsList>
           <fieldset disabled={!data.canEdit || pending} className="min-w-0">
             <TabsContent value="Writing" className="grid gap-4">
-              <Writing {...fields} />
+              <Writing
+                {...fields}
+                chooseLanguage={(language) => {
+                  if (!dirty) return selectTemplateLanguage(language);
+                  change(language);
+                  guard.request();
+                }}
+              />
             </TabsContent>
             <TabsContent value="Structure" className="grid gap-5">
               <Structure {...fields} />
@@ -196,7 +214,16 @@ export function TemplateEditor({
         </Tabs>
         <Sample template={preview} data={data} />
       </div>
-      <DiscardDialog guard={guard} pending={pending} />
+      <DiscardDialog
+        guard={{
+          ...guard,
+          cancel() {
+            change(undefined);
+            guard.cancel();
+          },
+        }}
+        pending={pending}
+      />
       {confirm && parsed.success && (
         <Confirm
           title={"Approve version " + next}
@@ -211,7 +238,9 @@ export function TemplateEditor({
               : "The writer may add sections between the required headings.",
             template.examples.length
               ? "Selected examples will be approved for writing guidance."
-              : "The writer will use the sample paragraph for style.",
+              : templateCopy(template).sample
+                ? "The writer will use the sample paragraph for style."
+                : "The writer will use the audience and voice guidance.",
           ].join(" ")}
           command={{ action: "approve", template: parsed.data } as const}
           pending={pending}
@@ -221,7 +250,7 @@ export function TemplateEditor({
             clearError();
           }}
           submit={(command) =>
-            approve(format, command, (version, updated) => {
+            approve(format, language, command, (version, updated) => {
               saved(updated);
               set(version);
               ask(false);

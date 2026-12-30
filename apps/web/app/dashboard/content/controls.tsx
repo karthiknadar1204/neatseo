@@ -1,5 +1,6 @@
 import {
   contentCommand,
+  formatDisabled,
   pageFormats,
   type PageFormat,
   maxScheduledMerges,
@@ -117,7 +118,7 @@ export function FormatChoice({
         options={[
           { value: "auto", label: "Automatic" },
           ...pageFormats.map((value) => {
-            const disabled = disabledTypes?.includes(value);
+            const disabled = formatDisabled(value, disabledTypes);
             return {
               value,
               label: formatNames[value] + (disabled ? " (off)" : ""),
@@ -195,7 +196,7 @@ export function Suggest({
         <Button
           type="submit"
           disabled={
-            pending || !command.success || disabledTypes?.includes(format)
+            pending || !command.success || formatDisabled(format, disabledTypes)
           }
         >
           {pending ? "Submitting…" : "Check topic"}

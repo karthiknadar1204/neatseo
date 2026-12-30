@@ -385,3 +385,115 @@ test("59E · Preview an outline, reject conflicting guidance and keep the approv
     await fitsPhone(page);
   });
 });
+
+async function openTemplates(page: Page, userId: string) {
+  const { workspaceId, projectId } = project(userId);
+  fixture("improvement-data", workspaceId, projectId, userId);
+  await page.goto(
+    "/articles?" +
+      new URLSearchParams({
+        workspace: workspaceId,
+        project: projectId,
+        section: "templates",
+      }),
+  );
+}
+
+test("59E · Mobile topic preview sends the selected language and explains a missing provider", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    await page.setViewportSize({ width: 390, height: 844 });
+    await openTemplates(page, user.id);
+    await page.getByRole("combobox", { name: "Template language" }).click();
+    await page.getByRole("option", { name: "Hindi", exact: true }).click();
+    await page.getByRole("button", { name: "Try a topic" }).click();
+    const topic = page.getByRole("textbox", { name: "Topic", exact: true });
+    const choose = page.getByRole("button", { name: "Choose with AI" });
+    await expect(choose).toBeDisabled();
+    await topic.fill("  ");
+    await expect(choose).toBeDisabled();
+    const title = "मासिक खर्चों का हिसाब कैसे रखें";
+    await topic.fill(title);
+    const preview = page.waitForResponse("**/templates/preview");
+    await choose.click();
+    expect((await preview).request().postDataJSON()).toMatchObject({
+      topic: title,
+      language: "hi",
+    });
+    await expect(
+      page.getByRole("alert").filter({ hasText: "AI provider connection" }),
+    ).toBeVisible();
+    await expect(topic).toHaveValue(title);
+    await fitsPhone(page);
+  });
+});
+
+test("59E · Landing page templates retain separate approved outlines when switching languages", async ({
+  page,
+  context,
+}) => {
+  await withSession(context, async ({ user }) => {
+    await openTemplates(page, user.id);
+    const tab = (name: string) =>
+      page.getByRole("tab", { name, exact: true }).click();
+    const language = (name: string) =>
+      page.getByRole("combobox", { name, exact: true });
+    const switchToEnglish = async () => {
+      await tab("Writing");
+      await language("Language").click();
+      await page.getByRole("option", { name: "English", exact: true }).click();
+    };
+    const outline = page.getByRole("textbox", { name: "Required sections" });
+    const cta = page.getByRole("textbox", { name: "Call to action" });
+    const approve = page.getByRole("button", {
+      name: "Approve template",
+      exact: true,
+    });
+    const english = "Collect receipts\nTrack expenses\nRequest a demo";
+    const french =
+      "Collecter les reçus\nSuivre les dépenses\nDemander une démo";
+    const frenchCta = "Réserver une démonstration";
+    const save = async () => {
+      await approve.click();
+      await page
+        .getByRole("button", { name: "Approve version 1", exact: true })
+        .click();
+      await expect(page.getByText("Version 1", { exact: true })).toBeVisible();
+    };
+    await page.getByRole("link", { name: "Landing page", exact: true }).click();
+    await tab("Structure");
+    await outline.fill(english);
+    await save();
+    await page.getByRole("link", { name: "Back to templates" }).click();
+    await language("Template language").click();
+    await page.getByRole("option", { name: "French", exact: true }).click();
+    await expect(page).toHaveURL(/language=fr/);
+    await page.getByRole("link", { name: "Landing page", exact: true }).click();
+    await expect(language("Language")).toContainText("French");
+    await tab("Structure");
+    await expect(outline).not.toHaveValue(english);
+    await expect(approve).toBeDisabled();
+    await outline.fill(french);
+    await expect(approve).toBeDisabled();
+    await cta.fill(frenchCta);
+    await switchToEnglish();
+    await page.getByRole("button", { name: "Keep editing" }).click();
+    await expect(language("Language")).toContainText("French");
+    await tab("Structure");
+    await expect(outline).toHaveValue(french);
+    await save();
+    await page.reload();
+    await tab("Structure");
+    await expect(outline).toHaveValue(french);
+    await expect(cta).toHaveValue(frenchCta);
+    await page.setViewportSize({ width: 390, height: 844 });
+    await switchToEnglish();
+    await expect(language("Language")).toContainText("English");
+    await tab("Structure");
+    await expect(outline).toHaveValue(english);
+    await expect(cta).not.toHaveValue(frenchCta);
+    await fitsPhone(page);
+  });
+});

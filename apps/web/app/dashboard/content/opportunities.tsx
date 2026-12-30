@@ -35,6 +35,8 @@ function evidence(item: ContentItem, article?: ArticleSummary) {
     return "Verify both options against at least two independent sources.";
   if (item.format === "audience")
     return "Show proof for this audience’s task and a useful next step.";
+  if (item.format === "landing")
+    return "Verify the offer and the next step visitors can take.";
   return "Check supporting sources before drafting.";
 }
 
@@ -71,7 +73,7 @@ export function Opportunities({
         articles.get(item.id)?.title),
   );
   const rows = topics.filter(
-    (item) => filter === "all" || (item.format ?? "guide") === filter,
+    (item) => filter === "all" || item.format === filter,
   );
   return (
     <section aria-label="Page opportunities" className="grid min-w-0 gap-3">
@@ -105,7 +107,9 @@ export function Opportunities({
                   <div className="grid min-w-0 gap-2 wrap-anywhere">
                     <div className="flex flex-wrap items-center gap-2">
                       <Badge variant="outline">
-                        {formatNames[item.format ?? "guide"]}
+                        {item.format
+                          ? formatNames[item.format]
+                          : "Choose with AI"}
                       </Badge>
                       <Badge variant="secondary">
                         {item.needsDecision

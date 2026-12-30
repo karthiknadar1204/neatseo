@@ -1,4 +1,8 @@
-import { pictureAccount, type PageFormat } from "@repo/contracts";
+import {
+  formatDisabled,
+  pictureAccount,
+  type PageFormat,
+} from "@repo/contracts";
 import { Input } from "@/components/ui/input";
 import { Textarea } from "@/components/ui/textarea";
 import type {
@@ -425,7 +429,7 @@ export function CheckNext({
     <Confirm
       {...controls}
       title="Check next idea"
-      disabled={disabledTypes?.includes(format)}
+      disabled={formatDisabled(format, disabledTypes)}
       command={
         format === "auto"
           ? { action: "check" }
@@ -543,7 +547,9 @@ export function ArticleStart({
           />
           <Button
             disabled={
-              pending || (edit && !choice) || disabledTypes?.includes(format)
+              pending ||
+              (edit && !choice) ||
+              formatDisabled(format, disabledTypes)
             }
             onClick={() => ask(true)}
           >

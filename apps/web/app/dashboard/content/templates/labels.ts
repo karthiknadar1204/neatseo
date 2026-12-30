@@ -1,8 +1,9 @@
-import type {
-  PageFormat,
-  PageTemplate,
-  PageTemplates,
-  TemplateBlock,
+import {
+  templateLanguages,
+  type PageFormat,
+  type PageTemplate,
+  type PageTemplates,
+  type TemplateBlock,
 } from "@repo/contracts";
 import { projectHref } from "@/app/routes";
 
@@ -23,13 +24,30 @@ export const blockNames: Record<TemplateBlock, string> = {
 };
 
 export const languages = new Intl.DisplayNames(["en"], { type: "language" });
+export const localeOptions = templateLanguages
+  .map((value) => ({ value, label: languages.of(value) ?? value }))
+  .sort((a, b) => a.label.localeCompare(b.label));
 
-export function versionName(template: PageTemplate) {
+export function selectTemplateLanguage(language: string) {
+  const url = new URL(window.location.href);
+  url.searchParams.set("language", language);
+  window.history.replaceState(null, "", url);
+}
+
+export function versionName(template: Pick<PageTemplate, "version">) {
   return template.version ? "Version " + template.version : "Starter";
 }
 
-export function templateHref(base: string, format: PageFormat) {
-  return projectHref(base, "/articles", { section: "templates", format });
+export function templateHref(
+  base: string,
+  format: PageFormat,
+  language: string | undefined,
+) {
+  return projectHref(base, "/articles", {
+    section: "templates",
+    format,
+    ...(language && { language }),
+  });
 }
 
 export function selectedExample(

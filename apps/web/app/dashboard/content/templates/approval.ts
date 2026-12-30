@@ -21,14 +21,17 @@ export function useTemplateApproval(path: string) {
   const { run, pending, error, clearError } = useMutation();
   function approve(
     format: PageFormat,
+    language: string | undefined,
     command: PageTemplateCommand,
     saved: (template: PageTemplate, data: PageTemplates) => void,
   ) {
     run(async (send) => {
       const response = await send(path, "POST", command, templateErrors);
       const data: PageTemplates = await response.json();
-      const entry = data.templates.find(
-        (item) => item.template.format === format,
+      const entry = [...data.templates, ...data.variants].find(
+        (item) =>
+          item.template.format === format &&
+          item.template.language === (language ?? data.language),
       );
       if (!entry) throw new Error("Refresh to check the saved template.");
       saved(entry.template, data);
