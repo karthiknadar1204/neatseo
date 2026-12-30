@@ -1,6 +1,7 @@
 import { expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 import {
+  candidateBatchSize,
   candidateTask,
   judgeAnswers,
   modelTask,
@@ -25,7 +26,6 @@ import {
   openCluster,
   overlappingPage,
   keywordEligibility,
-  pageFormatOf,
   priorityMatch,
   topicPolicy,
   pageTypeOf,
@@ -35,6 +35,7 @@ import {
   proposedKeywords,
   proposedSeeds,
   readJudgment,
+  readSavedJudgment,
   reviewablePriority,
   rejectionReason,
   researchEveryMs,
@@ -316,8 +317,8 @@ test("research keeps the first six topic labels and later queries from those top
   ]);
 });
 
-test("a ten-candidate batch uses all forty questions, independently of editorial decisions", () => {
-  const terms = Array.from({ length: 10 }, (_, i) =>
+test("each research batch reserves one independent format judgment per candidate", () => {
+  const terms = Array.from({ length: candidateBatchSize() }, (_, i) =>
     candidate("alpine course " + i, 100, 0),
   );
   const task = candidateTask(profile, terms);
@@ -325,6 +326,7 @@ test("a ten-candidate batch uses all forty questions, independently of editorial
     terms.flatMap((_, i) => [
       ["fit_" + i, { noul: pass.fit }],
       ["intent_" + i, { choice: pass.intent }],
+      ["format_" + i, { choice: "guide" }],
       ["pitch_" + i, { noul: pass.pitch }],
       ["evergreen_" + i, { noul: pass.evergreen }],
     ]),
@@ -332,8 +334,11 @@ test("a ten-candidate batch uses all forty questions, independently of editorial
   expect(Object.keys(task.questions)).toHaveLength(40);
   const result = judgeAnswers(task.questions, values);
   expect(result.answers).toBeDefined();
-  expect(readJudgment(result.answers!, 9)).toEqual(pass);
-  expect(() => readJudgment(result.answers!, 10)).toThrow();
+  expect(readJudgment(result.answers!, terms.length - 1)).toEqual({
+    ...pass,
+    format: "guide",
+  });
+  expect(() => readJudgment(result.answers!, terms.length)).toThrow();
   expect(passesJudge(pass)).toBeTrue();
   expect(passesJudge({ ...pass, intent: "informational" })).toBeTrue();
   for (const change of [
@@ -349,7 +354,112 @@ test("a ten-candidate batch uses all forty questions, independently of editorial
   }
 });
 
-test("duplicate, threshold, language and page limits apply before opportunity ordering", () => {
+test("the model chooses the format independently of wording, intent and marketing priority", () => {
+  const priority = { kind: "audience" as const, text: "今すぐ予約" };
+  const site = { ...profile, priority, language: "ja", market: "Japan" };
+  const terms = ["今すぐ予約", "boots vs skis", "初心者の服装", "選び方"].map(
+    (keyword) => candidate(keyword, 100, 8),
+  );
+  const task = candidateTask(site, terms);
+  const formats = ["landing", "guide", "audience", "comparison"] as const;
+  const { answers } = judgeAnswers(
+    task.questions,
+    Object.fromEntries(
+      terms.flatMap((_, i) => [
+        ["fit_" + i, { noul: pass.fit }],
+        [
+          "intent_" + i,
+          { choice: i === 0 ? "transactional" : "informational" },
+        ],
+        ["format_" + i, { choice: formats[i] }],
+        ["pitch_" + i, { noul: pass.pitch }],
+        ["evergreen_" + i, { noul: pass.evergreen }],
+        ["goal_" + i, { noul: i === 0 ? 1 : 0 }],
+      ]),
+    ),
+  );
+  const rows = terms.map((term, i) => ({
+    ...term,
+    ...readJudgment(answers!, i),
+    cluster: null,
+  }));
+  expect(rows.every(passesJudge)).toBeTrue();
+  const results = selectRanked(rows, {
+    needed: 4,
+    visibleNeeded: 4,
+    young: false,
+    open: [],
+    policy: {
+      ...topicPolicy(site, history()),
+      disabledTypes: ["comparison", "audience"],
+    },
+  });
+  expect(results.map((row) => row.format)).toEqual([...formats]);
+  expect(results.map((row) => row.status)).toEqual([
+    "approved",
+    "approved",
+    "deferred",
+    "deferred",
+  ]);
+  expect(passesJudge({ ...rows[0]!, pitch: 0.9 })).toBeFalse();
+  expect(passesJudge({ ...rows[0]!, intent: "navigational" })).toBeFalse();
+});
+
+test("a missing or invalid format cannot qualify a new candidate while previous reports remain readable", () => {
+  const choice = (value: string) => ({
+    type: "choice" as const,
+    choice: value,
+    confidence: 1,
+    probabilities: { [value]: 1 },
+  });
+  const previous = {
+    fit_0: { type: "noul" as const, noul: 0.9 },
+    evergreen_0: { type: "noul" as const, noul: 0.9 },
+    pitch_0: { type: "noul" as const, noul: 0.2 },
+    intent_0: choice("comparison"),
+  };
+  expect(readSavedJudgment(previous, 0)).toMatchObject({
+    intent: "commercial",
+    format: "comparison",
+  });
+  expect(
+    readSavedJudgment({ ...previous, intent_0: choice("informational") }, 0)
+      .format,
+  ).toBeUndefined();
+  expect(() => readJudgment(previous, 0)).toThrow();
+  expect(() =>
+    readJudgment({ ...previous, format_0: choice("other") }, 0),
+  ).toThrow();
+});
+
+test("research accepts unspaced search phrases and combining marks in local markets", () => {
+  expect(proposedKeywords(JSON.stringify(["写真を編集"]), 5)).toEqual([
+    { keyword: "写真を編集", topic: "proposed" },
+  ]);
+  for (const [language, category, query] of [
+    ["ja", "写真編集", "写真を編集"],
+    ["hi", "फोटो", "फोटो सुधार"],
+  ] as const) {
+    const source = history();
+    source.search = Array.from({ length: 25 }, (_, i) => ({
+      date: ago(i + 1).slice(0, 10),
+      queries: [{ query, impressions: 5, position: 20 }],
+    }));
+    const plan = searchPlan(
+      { ...profile, language, categories: [category] },
+      source,
+      now,
+      { total: 0, approved: 0, fromSearch: 0 },
+    );
+    expect(plan.batch.map((item) => item.keyword)).toEqual([query]);
+    applySearchJudgments(plan, 0, [
+      { ...pass, format: "landing", intent: "transactional" },
+    ]);
+    expect(plan.batch[0]?.status).toBe("approved");
+  }
+});
+
+test("page limits apply after the model selects the format and before adding an idea", () => {
   const filter = context();
   const pool = [
     candidate("  SKI  BOOT sizing", 100, 5),
@@ -371,6 +481,7 @@ test("duplicate, threshold, language and page limits apply before opportunity or
   ];
   const result = filterCandidates(pool, filter);
   expect(result.kept.map((row) => row.keyword)).toEqual([
+    "best snow shoes",
     "moonlight trail",
     "what is ice",
     "wax removal",
@@ -379,18 +490,28 @@ test("duplicate, threshold, language and page limits apply before opportunity or
   expect(result.dropped).toEqual({
     volume: 1,
     kd: 1,
-    blocked: 4,
+    blocked: 3,
     duplicate: 1,
     "near-duplicate": 2,
     language: 2,
   });
-  expect(filter.pageTypeRoom?.listLike).toEqual(0);
+  expect(filter.pageTypeRoom?.listLike).toBe(2);
+  const selected = selectRanked(
+    result.kept.map((row) => ({
+      ...row,
+      format: "guide" as const,
+      cluster: null,
+    })),
+    { needed: 6, visibleNeeded: 6, young: false, open: [], policy: filter },
+  );
   expect(
-    filterCandidates([candidate("8 ideas for skiers", 1000, 0)], filter).dropped
-      .blocked,
-  ).toEqual(1);
+    selected
+      .filter((row) => row.status === "deferred")
+      .map((row) => row.reason),
+  ).toEqual(["List and glossary limit reached"]);
+  expect(filter.pageTypeRoom?.listLike).toBe(2);
   expect(pageTypeOf("best time for skiing")).toBeNull();
-  expect(pageTypeOf("מה ההבדל בין גלישה להליכה")).toBe("versus");
+  expect(pageTypeOf("מה ההבדל בין גלישה להליכה")).toBeNull();
   expect(pageTypeOf("אפליקציות סקי מומלצות")).toBe("self-promo");
 });
 
@@ -430,9 +551,12 @@ test("distinct comparisons are eligible immediately without changing list limits
   expect(keywordEligibility("shoes versus boots", filter)).toBe(
     "Similar to an existing topic",
   );
-  expect(keywordEligibility("3 tips for waterskiing", filter)).toBe(
-    "List and glossary limit reached",
-  );
+  expect(
+    keywordEligibility("3 tips for waterskiing", {
+      ...filter,
+      format: "guide",
+    }),
+  ).toBe("List and glossary limit reached");
   expect(keywordEligibility("top 5 boot apps", filter)).toContain("ranking");
   expect(keywordEligibility("best boot alternatives", filter)).toBeNull();
   expect(
@@ -449,11 +573,23 @@ test("distinct comparisons are eligible immediately without changing list limits
       disabledTypes: ["audience"],
     }),
   ).toContain("disabled");
-  expect(pageFormatOf("alternatives to bindings")).toBe("comparison");
-  expect(pageFormatOf("competitors to alpine supplies")).toBe("comparison");
   expect(
     keywordEligibility("snow vs rain", {
       ...filter,
+      disabledTypes: ["comparison"],
+    }),
+  ).toBeNull();
+  expect(
+    keywordEligibility("snow vs rain", {
+      ...filter,
+      format: "guide",
+      disabledTypes: ["comparison"],
+    }),
+  ).toBeNull();
+  expect(
+    keywordEligibility("choosing bindings", {
+      ...filter,
+      format: "comparison",
       disabledTypes: ["comparison"],
     }),
   ).toContain("disabled");
@@ -488,7 +624,7 @@ test("Search Console and both market strategies share comparison eligibility, de
   applySearchJudgments(
     plan,
     0,
-    plan.batch.map(() => pass),
+    plan.batch.map(() => ({ ...pass, format: "comparison" })),
   );
   const admitted = plan.decisions.filter((row) => row.status === "approved");
   expect(admitted.map((row) => row.keyword)).toEqual([keyword, alternative]);
@@ -523,11 +659,21 @@ test("Search Console and both market strategies share comparison eligibility, de
   expect(overlappingPage(reversed, pages)).toBe(pages[0]!.url);
   expect(overlappingPage(alternative, pages)).toBeUndefined();
   const disabled = { ...profile, disabledTypes: ["comparison"] };
-  expect(searchPlan(disabled, source, now, stats).batch).toHaveLength(0);
+  const restricted = searchPlan(
+    disabled,
+    { ...source, topics: [] },
+    now,
+    stats,
+  );
+  expect(restricted.batch.length).toBeGreaterThan(0);
+  applySearchJudgments(
+    restricted,
+    0,
+    restricted.batch.map(() => ({ ...pass, format: "comparison" })),
+  );
   expect(
-    filterCandidates(pool, { ...market, disabledTypes: disabled.disabledTypes })
-      .kept,
-  ).toHaveLength(0);
+    restricted.batch.every((row) => row.reason.includes("disabled")),
+  ).toBeTrue();
 });
 
 test("a marketing priority selects a matching task without changing measured rankings or filling missing metrics", () => {
@@ -543,7 +689,8 @@ test("a marketing priority selects a matching task without changing measured ran
   const task = candidateTask(focused, [candidate(phrase, 100, 10)]);
   const { answers } = judgeAnswers(task.questions, {
     fit_0: { noul: 0.93 },
-    intent_0: { choice: "audience" },
+    intent_0: { choice: "informational" },
+    format_0: { choice: "audience" },
     pitch_0: { noul: 0.1 },
     evergreen_0: { noul: 0.8 },
     goal_0: { noul: 0.92 },
@@ -613,11 +760,15 @@ test("a marketing priority selects a matching task without changing measured ran
   });
   expect(unknown.reason).toContain("unknown");
   expect(
-    keywordEligibility(phrase, { ...policy, disabledTypes: ["audience"] }),
+    keywordEligibility(phrase, {
+      ...policy,
+      format: "audience",
+      disabledTypes: ["audience"],
+    }),
   ).toContain("disabled");
 });
 
-test("reviewing a strategic proposal cannot bypass a known difficulty, volume, language or format failure", () => {
+test("strategic proposals still require demand and language screening before format is determined", () => {
   const missing = {
     ...candidate("ski boot alternatives", 90, null),
     volume: null,
@@ -630,7 +781,7 @@ test("reviewing a strategic proposal cannot bypass a known difficulty, volume, l
   expect(reviewablePriority([missing, missing], policy)).toEqual([missing]);
   expect(
     reviewablePriority([missing], { ...policy, disabledTypes: ["comparison"] }),
-  ).toEqual([]);
+  ).toEqual([missing]);
   for (const failure of [
     { kd: policy.kdCeiling + 1 },
     { volume: 0 },

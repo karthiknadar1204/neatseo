@@ -1,3 +1,4 @@
+import { formatDisabled } from "@repo/contracts";
 import { day } from "./keyword-rules";
 import type {
   BusinessPriority,
@@ -161,7 +162,7 @@ export function languageFits(row: Candidate, language: string) {
   );
 }
 
-type PageKind = "self-promo" | "versus" | "glossary" | "listicle";
+type PageKind = "self-promo" | "glossary" | "listicle";
 
 export function pageTypeOf(keyword: string): PageKind | null {
   const query = normalizeKeyword(keyword);
@@ -170,15 +171,6 @@ export function pageTypeOf(keyword: string): PageKind | null {
     !/^(?:what|which|who) (?:is|are)\b/.test(query)
   )
     return "self-promo";
-  if (
-    /\b(?:vs|versus|alternatives?|competitors?|compar(?:e|ed|es|ing|ison|isons)|difference between)\b/.test(
-      query,
-    ) ||
-    /(?:^מה ההבדל בין|(?:^| )(?:לעומת|מתחרים|אלטרנטיבות|אלטרנטיבה|חלופות|חלופה))(?: |$)/u.test(
-      query,
-    )
-  )
-    return "versus";
   if (
     /\b(?:top|best)\b.*\b(?:saas|software|(?:tool|app|platform|plugin|extension)s?|services)\b/.test(
       query,
@@ -240,37 +232,13 @@ export function priorityMatch(
   return goal.size > 0 && sharedTerms(goal, query) === goal.size;
 }
 
-export function pageFormatOf(
-  keyword: string,
-  priority?: BusinessPriority | null,
-): PageFormat | undefined {
-  if (pageTypeOf(keyword) === "versus") return "comparison";
-  if (priority?.kind === "audience" && priorityMatch(keyword, priority))
-    return "audience";
-}
-
-type Decision = { keyword: string; format?: PageFormat; goalMatch?: boolean };
+type Decision = { keyword: string; goalMatch?: boolean };
 
 export function supportsGoal(
   row: Decision,
   priority?: BusinessPriority | null,
 ) {
   return !!priority && (row.goalMatch ?? priorityMatch(row.keyword, priority));
-}
-
-export function researchFormat(
-  row: Decision,
-  priority?: BusinessPriority | null,
-) {
-  const detected = pageFormatOf(row.keyword);
-  if (detected || row.format) return detected ?? row.format;
-  return priority?.kind === "audience" && supportsGoal(row, priority)
-    ? "audience"
-    : undefined;
-}
-
-export function qualificationBatch(priority?: BusinessPriority | null) {
-  return priority ? 8 : 10;
 }
 
 export function opportunity({ volume, kd }: Pick<Candidate, "kd" | "volume">) {
@@ -293,25 +261,16 @@ function topicExclusion(
   history: Set<string>[],
 ) {
   const kind = pageTypeOf(keyword);
-  const inferred = pageFormatOf(keyword, ctx.priority);
-  const format = inferred ?? ctx.format;
+  const { format } = ctx;
   if (kind === "self-promo")
     return {
       code: "blocked",
       reason: "Self-promotional ranking or predetermined winner",
     } as const;
-  const disabled = [ctx.format, inferred].find(
-    (type) =>
-      (type === "comparison" || type === "audience") &&
-      ctx.disabledTypes?.includes(type),
-  );
-  if (disabled)
+  if (format && formatDisabled(format, ctx.disabledTypes))
     return {
       code: "blocked",
-      reason:
-        disabled === "comparison"
-          ? "Comparison pages are disabled"
-          : "Audience pages are disabled",
+      reason: `${format[0]!.toUpperCase() + format.slice(1)} pages are disabled`,
     } as const;
   if (matchesBlockedTopic(keyword, ctx.blockedTopics))
     return { code: "blocked", reason: "Excluded topic" } as const;
@@ -324,7 +283,6 @@ function topicExclusion(
       reason: "Similar to an existing topic",
     } as const;
   if (
-    !format &&
     !priorityMatch(keyword, ctx.priority) &&
     ctx.coverage?.some((previous) => covered(words, previous))
   )
@@ -333,6 +291,7 @@ function topicExclusion(
       reason: "Already covered on the website",
     } as const;
   if (
+    format === "guide" &&
     (kind === "glossary" || kind === "listicle") &&
     ctx.pageTypeRoom &&
     ctx.pageTypeRoom.listLike <= 0
@@ -401,9 +360,6 @@ function exclusion(
   if (!languageFits(c, ctx.languageCode))
     return { code: "language", reason: "language" };
   if (recovering) return null;
-  const kind = pageTypeOf(c.keyword);
-  if ((kind === "listicle" || kind === "glossary") && ctx.pageTypeRoom)
-    ctx.pageTypeRoom.listLike--;
   history.push(topicTerms(c.keyword));
   return null;
 }
@@ -469,12 +425,17 @@ export function kdRecoveryKeys(
 export function rejectionReason({
   fit,
   intent,
+  format,
   evergreen,
   pitch,
 }: JudgedCandidate) {
   const reasons: string[] = [];
   if (!(fit >= 0.7)) reasons.push(`Audience fit ${fit.toFixed(2)} below 0.70`);
-  if (intent !== "commercial" && intent !== "informational")
+  if (
+    intent !== "commercial" &&
+    intent !== "informational" &&
+    !(intent === "transactional" && format === "landing")
+  )
     reasons.push(`${intent ?? "Unclear"} intent`);
   if (!(evergreen >= 0.5))
     reasons.push(`Evergreen score ${evergreen.toFixed(2)} below 0.50`);
@@ -512,6 +473,7 @@ export function selectRanked<
   let visible = limits.visibleNeeded;
   let remaining = limits.needed;
   const { policy } = limits;
+  const pageTypeRoom = policy?.pageTypeRoom && { ...policy.pageTypeRoom };
   const focus = (row: T) => Number(supportsGoal(row, policy?.priority));
   const history = policy?.existingTexts.map(topicTerms) ?? [];
   const match = visibilityMatch(policy?.visibility);
@@ -536,7 +498,7 @@ export function selectRanked<
       policy &&
       topicExclusion(
         row.keyword,
-        { ...policy, format: researchFormat(row, policy.priority) },
+        { ...policy, pageTypeRoom, format: row.format },
         history,
       );
     if (excluded)
@@ -549,6 +511,10 @@ export function selectRanked<
           reason: "Young site already has two active topics",
         };
       topics.add(row.cluster);
+    }
+    if (pageTypeRoom && row.format === "guide") {
+      const kind = pageTypeOf(row.keyword);
+      if (kind === "listicle" || kind === "glossary") pageTypeRoom.listLike--;
     }
     history.push(topicTerms(row.keyword));
     remaining--;

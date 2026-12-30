@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { templateOutlineIssues } from "./article-writer-plan";
 import {
   templateHeadings,
@@ -17,6 +18,10 @@ import { inlineCode, inlineLink, proseLines } from "./editorial-check-numbers";
 import { sectionBlocks } from "./editorial-judge-sections";
 import type { EditorialContext } from "./editorial-context";
 import { templateInstructions, writingContext } from "./article-style";
+
+export function summaryPrefix(text: string) {
+  return /^>\s*\*\*[^*\n]+\*\*[:：]?/u.exec(text)?.[0];
+}
 
 export function hasTable(text: string) {
   return text.split("\n").some((line, index, all) => {
@@ -90,7 +95,7 @@ export function templateIssues(template: PinnedTemplate, draft: ArticleDraft) {
       });
   }
   const present: Record<TemplateBlock, boolean> = {
-    tldr: /^>\s*\*\*TL;DR/i.test(intro),
+    tldr: !!summaryPrefix(intro),
     comparison_table: hasTable(visible),
     cover: !!draft.cover,
     visuals: draft.figures.length > 0,
@@ -164,7 +169,7 @@ export function styleTask(
       title: ctx.plan.title,
       description: ctx.plan.description,
       markdown: ctx.draft.markdown,
-      language: ctx.input.market.language,
+      language: writingLanguage(ctx.input),
       facts: evidencePassages(ctx.evidence.facts).map(({ quote, url }) => ({
         quote,
         url,

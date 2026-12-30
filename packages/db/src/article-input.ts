@@ -9,9 +9,9 @@ import {
   notInArray,
   sql,
 } from "drizzle-orm";
+import { templateLanguage, formatDisabled } from "@repo/contracts";
 import type {
   ArticleSubmission,
-  CrawlPage,
   PageFormat,
   WriterSettings,
 } from "@repo/contracts";
@@ -22,13 +22,14 @@ import { bindScheduledMerge } from "./publication-policy";
 import { selectWriting, pageConstraints, profileVoice } from "./article-style";
 import { visibilityInsights } from "./visibility-intelligence";
 import { includesCitationFacts } from "./citation-evidence";
+import { templateChoices } from "./format-selection";
 import { resolvePageTemplate } from "./page-templates";
 import { pageKey } from "./article-evidence-sources";
 import { urlSegment } from "./article-writer-plan";
 import type { ArticleInput } from "./article-runtime";
 import type { ContentState } from "./content-view";
 import type { Idea } from "./content-schema";
-import { matchesBlockedTopic, pageFormatOf } from "./research-choices-math";
+import { matchesBlockedTopic } from "./research-choices-math";
 import { relevantPriority } from "./content-order";
 import { researchSite } from "./research-site";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -109,28 +110,15 @@ export function articleFormat({
   selected,
   verified,
   known,
-  original,
-  keyword,
 }: {
   selected?: PageFormat;
   verified?: PageFormat;
   known?: { format: PageFormat | null; archetype: string };
-  original?: Pick<CrawlPage, "purpose">;
-  keyword: string;
-}): PageFormat {
-  const required = [
-    known?.format,
-    known?.archetype,
-    pageFormatOf(keyword),
-    verified,
-  ].find((type) => type === "comparison" || type === "audience");
-  return (
-    required ??
-    selected ??
-    verified ??
-    known?.format ??
-    (original?.purpose === "landing" ? "landing" : "guide")
+}): PageFormat | undefined {
+  const required = [known?.format, known?.archetype, verified].find(
+    (type) => type === "comparison" || type === "audience",
   );
+  return required ?? selected ?? known?.format ?? verified;
 }
 
 export async function enqueueArticle(
@@ -267,44 +255,46 @@ export async function enqueueArticle(
     submission?.format ??
     (checked?.ideaId === idea.id ? checked.format : undefined);
   const priority = relevantPriority(idea, prefs.priority, explicit);
-  const verified =
-    idea.verification?.format ?? pageFormatOf(idea.keyword, priority);
+  const verified = idea.verification?.format;
   const format = articleFormat({
     selected: explicit,
     verified,
     known: priorPage,
-    original,
-    keyword: idea.keyword,
   });
   if (
-    prefs.disabledTypes.includes(format) ||
+    (format && formatDisabled(format, prefs.disabledTypes)) ||
     (idea.verification?.target && idea.verification.target !== target) ||
     (explicit && explicit !== format) ||
     ((verified === "audience" || verified === "comparison") &&
       verified !== format)
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
-  const template = improvement?.linkOnly
-    ? undefined
-    : pageConstraints(
-        resolvePageTemplate(
-          site?.setup,
-          format,
-          input.market.language,
-          prefs.disabledBlocks,
-          target === null,
-        ),
-        original,
-        settings.internalLinks,
-        idea.site,
-      );
+  const language =
+    templateLanguage(original?.language ?? "") ?? input.market.language;
+  const templateFor = (type: PageFormat) =>
+    pageConstraints(
+      resolvePageTemplate(
+        site?.setup,
+        type,
+        language,
+        prefs.disabledBlocks,
+        target === null,
+      ),
+      original,
+      settings.internalLinks,
+      idea.site,
+    );
+  const focused = improvement?.linkOnly || originalCopy;
+  const template = !focused && format ? templateFor(format) : undefined;
+  const formatOptions =
+    !focused && !format ? templateChoices(templateFor) : undefined;
   const { writing, recent: published } = selectWriting({
     template,
     site: idea.site,
     pages,
     keyword: idea.keyword,
     target,
-    language: input.market.language,
+    language,
     namedAuthor: !!prefs.author,
     repository:
       source && inspection?.preview?.status === "complete"
@@ -413,6 +403,7 @@ export async function enqueueArticle(
     ideaId: idea.id,
     requesterId: actor,
     context: {
+      ...(formatOptions && { formatOptions }),
       settings,
       ...(config.picture?.owner === actor && {
         pictureVersion: config.picture.version,
@@ -444,6 +435,7 @@ export async function enqueueArticle(
       history: input.history,
       pages,
       market: input.market,
+      ...(language !== input.market.language && { writingLanguage: language }),
       now: now.toISOString(),
       requireSources: settings.requireSources,
       minFacts: strictMinimumFacts(),
@@ -451,7 +443,7 @@ export async function enqueueArticle(
       instructions: prefs.houseRules,
       ...(priority && { priority }),
       format,
-      ...(template && !originalCopy && { template }),
+      ...(template && { template }),
       writing,
       style: voice,
       tone: voice,
@@ -478,7 +470,7 @@ export async function enqueueArticle(
     },
     status: "queued",
     stage: "research",
-    step: "Collecting evidence",
+    step: formatOptions ? "Choosing a page template" : "Collecting evidence",
     nextAt: now,
     memo: {},
   });

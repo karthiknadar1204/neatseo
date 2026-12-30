@@ -4,6 +4,7 @@ import {
   acceptInput,
   canLockTemplate,
   pageFormats,
+  setupMarkets,
   starterTemplate,
   type ArticleDetail,
   type PageTemplates,
@@ -22,6 +23,7 @@ import {
 import { betterAuth } from "better-auth";
 import { testUtils } from "better-auth/plugins";
 import { resolvePageTemplate } from "../../../packages/db/src/page-templates";
+import { writingSkill } from "../../../packages/db/src/writing-skill";
 import { inventory } from "../../../packages/db/tests/inventory-fixture";
 import { fingerprint } from "../../../packages/db/src/keyword-rules";
 import { requestId } from "../../../packages/db/src/research-provider";
@@ -688,6 +690,49 @@ test("owner stores, retains and revokes encrypted picture access independently o
   });
 }, 30000);
 
+test("every article language receives an Eve starter without fixed English copy", () => {
+  const languages = new Set(setupMarkets.flatMap((market) => market.languages));
+  for (const format of pageFormats) {
+    const defaults = starterTemplate(format, "en");
+    for (const language of languages) {
+      const resolved = resolvePageTemplate(null, format, language, [], true);
+      expect(resolved).toMatchObject({ format, language, version: 0 });
+      const skill = writingSkill(resolved!);
+      expect(skill.metadata).toMatchObject({ format, language });
+      expect(skill.content).toContain(
+        new Intl.DisplayNames(["en"], { type: "language" }).of(language)!,
+      );
+      if (language === "en") continue;
+      expect(skill.content).not.toContain(defaults.cta);
+      expect(skill.content).not.toContain(defaults.sample);
+      for (const heading of defaults.sections)
+        expect(skill.content).not.toContain(heading);
+    }
+  }
+});
+
+test("existing approved templates remain available only in the matching language", () => {
+  const landing = {
+    ...starterTemplate("landing", "en"),
+    version: 3,
+    approvedAt: new Date().toISOString(),
+    locked: true,
+  };
+  const setup = { pageTemplates: { landing } };
+  expect(
+    resolvePageTemplate(setup, "landing", "en-GB", [], true),
+  ).toMatchObject(landing);
+  expect(
+    resolvePageTemplate(setup, "landing", "fr-CA", [], false),
+  ).toBeUndefined();
+  const french = resolvePageTemplate(setup, "landing", "fr-CA", [], true)!;
+  expect(french).toMatchObject({ language: "fr", version: 0, locked: false });
+  french.sections.unshift("Tarifs et conditions");
+  const skill = writingSkill(french);
+  expect(skill.content).toContain("Tarifs et conditions");
+  expect(skill.content).not.toContain(landing.cta);
+});
+
 test("template approval is scoped, preserves site edits, and detects concurrent versions", async () => {
   const team = await project();
   const { owner, verify, scope, base, workspace } = team;
@@ -830,6 +875,45 @@ test("template approval is scoped, preserves site edits, and detects concurrent 
   ]);
   expect(pinned.version).toBe(1);
   expect(pinned.voice).toBe(guide.voice);
+  const french = {
+    ...starterTemplate("guide", "fr"),
+    sections: [
+      "Préparer le cours",
+      "Choisir une date",
+      "Confirmer la réservation",
+    ],
+    cta: "Choisissez une date.",
+    locked: true,
+    examples: [site + "autre"],
+  };
+  const result = await owner.request(path, { ...approve, template: french });
+  expect(result.status).toBe(200);
+  const languages = await read();
+  expect(languages.templates[0]?.template).toMatchObject({
+    language: "en",
+    version: 2,
+  });
+  expect(languages.variants[0]?.template).toMatchObject({
+    language: "fr",
+    version: 1,
+  });
+  expect(
+    (await owner.request(path, { ...approve, template: french })).status,
+  ).toBe(409);
+  const configured = (await setup.current()).setup;
+  const localized = resolvePageTemplate(configured, "guide", "fr-CA", [], true);
+  expect(localized).toMatchObject({
+    ...french,
+    approvedAt: expect.any(String),
+    version: 1,
+  });
+  expect(writingSkill(localized!).content).toContain(french.cta);
+  expect(
+    resolvePageTemplate(configured, "guide", "en", [], false)?.version,
+  ).toBe(2);
+  expect(
+    resolvePageTemplate(configured, "guide", "hi_IN", [], true),
+  ).toMatchObject({ language: "hi", version: 0, examples: [] });
   await setup.edit({ disabledBlocks: ["comparison_table"] });
   const resolved = resolvePageTemplate(
     (await setup.current()).setup,

@@ -390,6 +390,7 @@ test("the pick task judges the nearest titles with inclusive topic and duplicate
   const review = (fit: number, same: number) => {
     const result = judgeAnswers(task.questions, {
       intent: { choice: "informational" },
+      format: { choice: "audience" },
       on_topic: { noul: fit },
       same_0: { noul: same },
       same_1: { noul: 0.1 },
@@ -402,9 +403,19 @@ test("the pick task judges the nearest titles with inclusive topic and duplicate
   expect(pickResult(review(0.31, 0.69), titles)).toEqual({
     reason: null,
     intent: "informational",
+    format: "audience",
   });
+  const incomplete = review(1, 0);
+  Reflect.deleteProperty(incomplete, "format");
+  expect(() => pickResult(incomplete, titles)).toThrow(
+    "Incomplete topic review",
+  );
   expect(() =>
     pickResult(review(1, 0), [...titles, "English classes"]),
   ).toThrow("Missing page comparison");
   expect(() => pickResult({}, titles)).toThrow("Incomplete topic review");
+  const assigned = pickTask(keyword, site, titles, "landing");
+  if (assigned.kind !== "judge") throw new Error("Expected a topic judgment");
+  expect(assigned.questions.format).toBeUndefined();
+  expect(pickResult(incomplete, titles, "landing").format).toBe("landing");
 });

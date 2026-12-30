@@ -1,4 +1,4 @@
-import type { BusinessPriority } from "@repo/contracts";
+import { guidelineTokens, type BusinessPriority } from "@repo/contracts";
 import {
   covered,
   normalizeKeyword,
@@ -162,7 +162,7 @@ function homeSubject(pages: ResearchHistory["pages"]) {
   );
   for (const heading of home?.keywords ?? []) {
     const subject = heading.split(/\s+[|·•–—-]\s+|[:：]/u, 1)[0]!.trim();
-    const size = subject.split(/\s+/).length;
+    const size = searchTerms(subject).length;
     if (subject.length >= 4 && size >= 2 && size <= 5) return subject;
   }
   return "";
@@ -200,11 +200,20 @@ function brandNames(profile: TopicProfile) {
   return [profile.name, profile.domain.replace(/^www\./, "").split(".", 1)[0]!];
 }
 
+export function searchTerms(phrase: string) {
+  const text = normalizeKeyword(phrase);
+  return text.includes(" ")
+    ? text.split(" ")
+    : guidelineTokens(text).split(" ").filter(Boolean);
+}
+
 function words(entries: string[], minimum: number) {
   return new Set(
-    entries
-      .flatMap((text) => normalizeKeyword(text).split(" "))
-      .filter((word) => word.length >= minimum),
+    entries.flatMap((text) => {
+      const parts = searchTerms(text);
+      const unspaced = parts.length > 1 && !/\s/u.test(text);
+      return parts.filter((word) => word.length >= (unspaced ? 2 : minimum));
+    }),
   );
 }
 
@@ -238,16 +247,12 @@ export function seedsFor(
   const vocabulary = topicWords(profile);
   const useful = (phrase: string) => {
     const subject = normalizeKeyword(phrase);
-    return subject.includes(" ") || site.has(subject);
+    return searchTerms(subject).length > 1 || site.has(subject);
   };
   const demand = recentSearch(history.search)
     .slice(0, 3)
     .map((row) => row.query)
-    .filter((query) =>
-      normalizeKeyword(query)
-        .split(" ")
-        .some((word) => vocabulary.has(word)),
-    );
+    .filter((query) => searchTerms(query).some((word) => vocabulary.has(word)));
   const head = (text: string) =>
     stripQuestionLead(text, profile.language).split(/\s+/);
   const approved = history.approved

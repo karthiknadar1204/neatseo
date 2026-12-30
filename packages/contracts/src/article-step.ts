@@ -28,6 +28,7 @@ export function stepTitle(key: string) {
     if (action === "patch") return "Repair draft";
     return "Editorial checks";
   }
+  if (key === "page-format") return "Choose page template";
   if (stage === "plan")
     return source === "judge"
       ? "Review outline · " + index

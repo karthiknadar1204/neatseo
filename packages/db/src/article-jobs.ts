@@ -1,3 +1,4 @@
+import { applyFormat, articleFormatTask } from "./format-selection";
 import { invalidSupport, proofChanged } from "./context-dependencies";
 import {
   articleDatabaseFailure,
@@ -10,7 +11,9 @@ import {
   type FailureKind,
 } from "./article-recovery";
 import { day } from "./keyword-rules";
-import { and, lte, sql } from "drizzle-orm";
+import { contentIdeas } from "./content-schema";
+import { checkTemplate } from "./article-writer-intake";
+import { and, eq, lte, sql } from "drizzle-orm";
 import type { WorkspaceRole } from "@repo/contracts";
 import type { Database } from "./index";
 import type { KeywordProvider } from "./keyword-store";
@@ -369,6 +372,52 @@ export async function runArticleJob(
       run,
     );
     const { input, evidence, plan } = run;
+    if (run.context.formatOptions) {
+      const { formatOptions, ...context } = run.context;
+      const decision = await runtime.model(
+        "page-format",
+        "judge",
+        articleFormatTask(input),
+      );
+      const classified = applyFormat(input, formatOptions, decision.answers);
+      if (classified.submission && classified.template)
+        checkTemplate(
+          classified.submission,
+          classified.template,
+          (_, reason) => {
+            throw new ArticlePark(reason);
+          },
+        );
+      return await access("spend.write", async (tx) => {
+        const result = await checkpoint(tx, {
+          input: classified,
+          context,
+          status: "queued",
+          nextAt: new Date(),
+          step: "Collecting evidence",
+        });
+        if (result.status === "idle") return idle;
+        const original = {
+          owner: actorId,
+          authorization: context.authorization,
+          request: run.id,
+        };
+        await tx
+          .update(contentIdeas)
+          .set({
+            verification: sql`coalesce(${contentIdeas.verification}, ${JSON.stringify(original)}::jsonb) || jsonb_build_object('format', ${classified.format}::text)`,
+            changedAt: new Date(),
+          })
+          .where(
+            and(
+              matches(scope, contentIdeas),
+              eq(contentIdeas.id, run.ideaId),
+              eq(contentIdeas.status, "scheduled"),
+            ),
+          );
+        return result;
+      });
+    }
     if (!evidence) {
       const sheet = await collectEvidence(input, runtime);
       return await access("spend.write", (tx) =>

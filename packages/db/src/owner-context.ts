@@ -2,11 +2,13 @@ import type {
   EditorialSupport,
   JudgmentAnswers,
   JudgmentQuestions,
+  PageFormat,
 } from "@repo/contracts";
-import { judgmentDecision } from "@repo/contracts";
+import { judgmentDecision, templateLanguage } from "@repo/contracts";
 import { articleFormat, defaultWriter } from "./article-input";
 import { pageKey } from "./article-evidence-sources";
 import { pageConstraints } from "./article-style";
+import { formatTask, templateChoices } from "./format-selection";
 import { resolvePageTemplate } from "./page-templates";
 import {
   livePageContext,
@@ -48,24 +50,36 @@ export async function ownerContext(
   const original = current?.snapshot?.pages.find(
     (p) => pageKey(p.url) === pageKey(page.url),
   );
-  const format = articleFormat({
-    known,
-    original,
-    keyword: known?.keyword ?? original?.h1 ?? page.title ?? edit.title,
+  const format = articleFormat({ known });
+  const language =
+    templateLanguage(original?.language ?? "") ??
+    templateLanguage(known?.language ?? "") ??
+    market.language;
+  const templateFor = (format: PageFormat) =>
+    pageConstraints(
+      resolvePageTemplate(
+        site.setup,
+        format,
+        language,
+        prefs.disabledBlocks,
+        false,
+      ),
+      original,
+      (site.content?.writer ?? defaultWriter).internalLinks,
+      site.url,
+    );
+  if (format) return { selection, prior, template: templateFor(format) };
+  const options = templateChoices(templateFor);
+  if (!Object.keys(options).length) return { selection, prior };
+  const task = formatTask({
+    language,
+    market: market.country,
+    site: site.url,
+    title: original?.h1 || page.title || edit.title,
+    headings: original?.headings ?? [],
+    excerpt: (original?.text || edit.body).slice(0, 1200),
   });
-  const template = pageConstraints(
-    resolvePageTemplate(
-      site.setup,
-      format,
-      original?.language || known?.language || market.language,
-      prefs.disabledBlocks,
-      false,
-    ),
-    original,
-    (site.content?.writer ?? defaultWriter).internalLinks,
-    site.url,
-  );
-  return { selection, prior, template };
+  return { selection, prior, decision: { task, options } };
 }
 
 export async function staleOwnerReviews(

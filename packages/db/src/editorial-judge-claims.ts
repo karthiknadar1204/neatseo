@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { evidencePassages } from "@repo/contracts";
 import { createHash } from "node:crypto";
 import { safeUrl } from "@repo/contracts";
@@ -277,7 +278,7 @@ async function factualClaims(
       {
         kind: "judge",
         state: {
-          language: ctx.input.market.language,
+          language: writingLanguage(ctx.input),
           sentences: group.map((u) => u.text),
         },
         questions,
@@ -566,7 +567,11 @@ async function review(
   ctx: EditorialContext,
   runtime: ArticleRuntime,
 ) {
-  const evidence = claimEvidence(unit, ctx.evidence, ctx.input.market.language);
+  const evidence = claimEvidence(
+    unit,
+    ctx.evidence,
+    writingLanguage(ctx.input),
+  );
   const answers: JudgmentAnswers[] = [];
   try {
     for (let i = 0; i < evidence.length; i += 31)
@@ -694,7 +699,7 @@ export async function reviewClaims(
   let markdown = ctx.draft.markdown;
   const { units: candidates, overflow } = reviewableClaims(
     markdown,
-    ctx.input.market.language,
+    writingLanguage(ctx.input),
   );
   const units = await factualClaims(candidates, ctx, runtime);
   const claims: EditorialClaim[] = [],

@@ -4,13 +4,13 @@ import type {
   BusinessPriority,
   PageFormat,
 } from "@repo/contracts";
+import { selectedFormat, pageFormatQuestion } from "@repo/contracts";
 import { day } from "./keyword-rules";
 import {
   ideasNeeded,
   matchesBlockedTopic,
   normalizeKeyword,
   priorityMatch,
-  pageFormatOf,
   keywordEligibility,
 } from "./research-choices-math";
 import type {
@@ -212,8 +212,7 @@ export function preflight(
     blockedTopics: profile.blockedTopics,
     disabledTypes: profile.disabledTypes,
     priority: profile.priority,
-    format:
-      idea.verification?.format ?? pageFormatOf(keyword, profile.priority),
+    format: idea.verification?.format,
   });
   if (reason) return reason;
   if (idea.verification?.improvement) return null;
@@ -282,6 +281,7 @@ export function pickTask(
   keyword: string,
   profile: ResearchProfile,
   titles: string[],
+  assigned?: PageFormat,
 ): ModelTask {
   return {
     kind: "judge",
@@ -289,9 +289,15 @@ export function pickTask(
       keyword,
       site: profile.name + ": " + profile.about + " " + profile.details,
       capabilities: profile.capabilities ?? [],
+      market: profile.market,
+      language: profile.language,
+      priority: profile.priority ?? null,
       titles,
     },
     questions: {
+      ...(!assigned && {
+        format: pageFormatQuestion("Search phrase in keyword"),
+      }),
       intent: {
         type: "choice",
         instructions: "Identify the main intent of this search phrase.",
@@ -322,10 +328,15 @@ export function pickTask(
     },
   };
 }
-export function pickResult(answers: JudgmentAnswers, titles: string[]) {
+export function pickResult(
+  answers: JudgmentAnswers,
+  titles: string[],
+  assigned?: PageFormat,
+) {
   const intent = answers.intent;
   const onTopic = answers.on_topic;
-  if (intent?.type !== "choice" || onTopic?.type !== "noul")
+  const format = assigned ?? selectedFormat(answers.format);
+  if (!format || intent?.type !== "choice" || onTopic?.type !== "noul")
     throw new Error("Incomplete topic review");
   const duplicate = titles.find((_, i) => {
     const same = answers["same_" + i];
@@ -333,6 +344,7 @@ export function pickResult(answers: JudgmentAnswers, titles: string[]) {
     return same.noul >= 0.7;
   });
   return {
+    format,
     intent: intent.choice,
     reason:
       onTopic.noul <= 0.3

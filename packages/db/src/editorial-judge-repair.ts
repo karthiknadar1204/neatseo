@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { evidencePassages } from "@repo/contracts";
 import {
   safeUrl,
@@ -14,7 +15,7 @@ import {
 } from "./article-guidelines";
 import { words } from "./article-evidence-sources";
 import { writingContext } from "./article-style";
-import { actionPlacement } from "./editorial-template";
+import { actionPlacement, summaryPrefix } from "./editorial-template";
 import { currentPassages, disputedClaims } from "./editorial-evidence";
 import {
   articleSlug,
@@ -340,7 +341,7 @@ function patchTask(
         .lines.join("\n")
         .replace(inlineCode, " ")
         .replace(inlineLink, "$1"),
-      input.market.language,
+      writingLanguage(input),
     ).length;
   const missing = resize ? minimumArticleWords - count(draft.markdown) : 0;
   const expand =
@@ -360,7 +361,7 @@ function patchTask(
     maxOutputTokens: 12000,
     instructions: [
       authorRules,
-      pageGuidance(plan.archetype),
+      pageGuidance(input.template?.format ?? input.format ?? plan.archetype),
       ...(plan.archetype === "comparison"
         ? [
             "If any price or promotional terms are uncertain, remove them throughout the targets including examples and tables. For a required cost question explain which terms to verify without quoting or inferring offers. Preserve the publisher disclosure in the introduction.",
@@ -392,14 +393,14 @@ function patchTask(
       "For source_overlap or style_overlap, locate every listed phrase even across sentences, list items, links or table cells. The listed words are lowercased without punctuation. Rebuild the affected explanation around the reader's decision. Replace copied lists and examples with an original structure that preserves the requested format. Do not wrap the text in quotes or change only punctuation or individual synonyms. Keep supported facts, exact values, necessary citations and the author's voice.",
       "Every replacement will be checked against all sources again. Never paste source sentences to fix an unsupported claim. Extract the deciding conditions, preserve names and exact values, and give the reader a new explanation or example in your own words. Avoid strings of eight consecutive source words. Omit a nonessential detail if you cannot express it accurately without copying. For an answer-first issue, lead with a specific recommendation, condition or usable example.",
       plan.layout.summary
-        ? "Preserve the opening summary. Start the introduction with > **TL;DR:** and the answer followed by the deciding condition."
+        ? "Preserve the opening summary. Start the introduction with a blockquote, a short bold label in the article language and the answer followed by the deciding condition."
         : "Keep the direct answer in the first paragraph.",
       "Fix an incorrect number using ONE quoted passage or remove the sentence. Do not calculate an alternative. Cite evidence inline using Markdown links with exact supplied URLs. No bare URLs, reference markers, or invented links. For a repeated passage replace the reasoning or example. An article length issue applies to the total article, not each section. Preserve a concise introduction. For a metadata target use a single plain-text line. Include the exact primary keyword naturally within the first 120 words when revising the introduction. Keep the primary keyword in a revised title. Preserve the requested table and list placement.",
     ].join("\n"),
     state: {
       ...(actionSection && { actionSection }),
       ...(feedback && { feedback }),
-      language: input.market.language,
+      language: writingLanguage(input),
       market: input.market.country,
       keyword: input.keyword,
       reader: plan.reader,
@@ -556,14 +557,19 @@ function applyParts(
   for (const b of sectionBlocks(markdown).reverse()) {
     let text = parts.get(b.id);
     if (!text || text === b.text) continue;
+    const prefix = summaryPrefix(b.text);
     if (
       b.id === "section_0" &&
       plan.layout.summary &&
-      /^>\s*\*\*TL;DR/i.test(b.text) &&
+      prefix &&
       !/^[>|#\x60~-]/.test(text)
     ) {
-      text =
-        "> **TL;DR:** " + text.replace(/^(?:\*\*)?TL;DR:?(?:\*\*)?:?\s+/i, "");
+      const label = prefix.slice(1).trim();
+      const plain = label.replaceAll("**", "");
+      for (const start of [label, plain]) {
+        if (text.startsWith(start)) text = text.slice(start.length).trimStart();
+      }
+      text = prefix + " " + text;
     }
     const end = b.end < draft.markdown.length ? "\n\n" : "";
     const rest = markdown.slice(b.end);
@@ -728,7 +734,7 @@ export async function editorialRepair(
   const blocking = issues.filter((i) => i.severity === "block");
   if (mode === "fallback")
     return {
-      ...removeUnresolved(ctx.draft, blocking, ctx.input.market.language),
+      ...removeUnresolved(ctx.draft, blocking, writingLanguage(ctx.input)),
       usedPatch: false,
       plan: ctx.plan,
     };

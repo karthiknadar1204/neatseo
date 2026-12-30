@@ -1,4 +1,8 @@
-import type { KeywordResponse, ResearchCandidate } from "@repo/contracts";
+import {
+  candidateBatchSize,
+  type KeywordResponse,
+  type ResearchCandidate,
+} from "@repo/contracts";
 import { researchPolicy } from "./research-engine-policy";
 import {
   backlogNeeded,
@@ -7,8 +11,6 @@ import {
   keywordEligibility,
   overlappingPage,
   priorityMatch,
-  qualificationBatch,
-  researchFormat,
   reviewablePriority,
   supportsGoal,
   topicPolicy,
@@ -43,6 +45,7 @@ function scores(v: JudgedCandidate | null) {
     evergreen: v?.evergreen ?? null,
     intent: v?.intent ?? null,
     competitor: v?.pitch ?? null,
+    ...(v?.format && { format: v.format }),
   };
 }
 
@@ -55,7 +58,7 @@ export function recommendPage(
   if (!verdict || (row.status !== "approved" && row.status !== "pending"))
     return row;
   const judged = { ...verdict, keyword: row.keyword };
-  const format = researchFormat(judged, profile.priority);
+  const { format } = judged;
   const priority = supportsGoal(judged, profile.priority)
     ? profile.priority
     : undefined;
@@ -68,6 +71,8 @@ export function recommendPage(
       `Matches the selected ${priority.kind === "decision" ? "buyer decision" : priority.kind} “${priority.text}”.`,
     format === "comparison" && "Compare the options on the same terms.",
     format === "audience" && "Address this audience’s specific task.",
+    format === "landing" &&
+      "Show the relevant offering and the next step for visitors.",
     target && "Review the existing page before creating a new one.",
     unknown &&
       "Monthly demand or difficulty is unknown. Review before scheduling.",
@@ -232,7 +237,7 @@ async function reviewUnmeasured(
     Number(priorityMatch(row.keyword, priority));
   const batch = possible
     .sort((a, b) => focus(b) - focus(a))
-    .slice(0, qualificationBatch(priority));
+    .slice(0, candidateBatchSize(priority));
   if (!batch.length) return;
   const votes = await judgeCandidates(
     profile,

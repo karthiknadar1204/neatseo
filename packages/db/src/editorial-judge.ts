@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { evidencePassages, judgmentDecision } from "@repo/contracts";
 import {
   repeatedPageTitles,
@@ -163,7 +164,7 @@ export function rubricTask(
     state: {
       keyword: input.keyword,
       intent: input.intent,
-      language: input.market.language,
+      language: writingLanguage(input),
       writing,
       site: {
         name: site.name,
@@ -212,8 +213,8 @@ export function rubricResult(
     .slice(1)
     .sort(
       (a, b) =>
-        overlap(b.heading, ctx.plan.gain.where, ctx.input.market.language) -
-        overlap(a.heading, ctx.plan.gain.where, ctx.input.market.language),
+        overlap(b.heading, ctx.plan.gain.where, writingLanguage(ctx.input)) -
+        overlap(a.heading, ctx.plan.gain.where, writingLanguage(ctx.input)),
     )[0];
   const opening = blocks[0]!.text.split("\n")[0];
   const target = gain?.heading || opening;
@@ -350,7 +351,7 @@ export async function reviewPageReferences(
       {
         kind: "judge",
         questions,
-        state: { language: ctx.input.market.language, samples },
+        state: { language: writingLanguage(ctx.input), samples },
       },
       runtime,
     );

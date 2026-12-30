@@ -35,6 +35,51 @@ const plainMarkdown = (s: string) =>
   s.replace(/^```[^\n]*\n[\s\S]*?^```[ \t]*$/gm, "").replace(/`[^`\n]*`/g, "");
 const references = /\[(\d+)\](?!\()|\[[^\]\n]*\]\(([^)\s]+)\)/g;
 
+function manuscript(article: ArticleSubmission) {
+  const markdown = article.markdown.replace(/\r\n/g, "\n");
+  const faq = article.faq ?? [];
+  const all = [markdown, ...faq.map((q) => q.question + "\n" + q.answer)].join(
+    "\n\n",
+  );
+  return { markdown, faq, all };
+}
+
+export function checkTemplate(
+  article: ArticleSubmission,
+  template: PinnedTemplate,
+  issue: (id: string, fix: string) => void,
+) {
+  const { markdown, faq, all } = manuscript(article);
+
+  if (template.version) {
+    for (const reason of templateOutlineIssues(
+      templateHeadings(markdown, null),
+      template,
+    ))
+      issue("template-outline", reason);
+    const terms = introducedTerms(
+      "",
+      [article.title, article.meta_description, all].join("\n"),
+      { avoidTerms: template.forbiddenPhrases },
+    );
+    if (terms.length)
+      issue(
+        "template-phrases",
+        "Remove wording excluded by the approved template: " + terms.join(", "),
+      );
+    if (template.requiredBlocks.includes("faq") && !faq.length)
+      issue(
+        "faq-required",
+        "Supply the FAQ required by the approved template.",
+      );
+  }
+  if (faq.length && template.prohibitedBlocks.includes("faq"))
+    issue(
+      "faq-disabled",
+      "Remove the FAQ to respect this site's content preferences.",
+    );
+}
+
 export function checkSubmission(
   article: ArticleSubmission,
   site: SubmissionSite,
@@ -43,11 +88,7 @@ export function checkSubmission(
   const issue = (id: string, fix: string) => {
     if (!blocking.some((b) => b.id === id)) blocking.push({ id, fix });
   };
-  const markdown = article.markdown.replace(/\r\n/g, "\n");
-  const faq = article.faq ?? [];
-  const all = [markdown, ...faq.map((q) => q.question + "\n" + q.answer)].join(
-    "\n\n",
-  );
+  const { markdown, faq, all } = manuscript(article);
   const prose = plainMarkdown(markdown);
   const visible = plainMarkdown(all);
   if ((all.match(/^```/gm)?.length ?? 0) % 2 !== 0)
@@ -88,29 +129,7 @@ export function checkSubmission(
       "sections",
       "Provide three to nine distinct H2 sections. Supply any FAQ separately.",
     );
-  const { template } = site;
-  if (template?.version) {
-    for (const reason of templateOutlineIssues(
-      templateHeadings(markdown, null),
-      template,
-    ))
-      issue("template-outline", reason);
-    const terms = introducedTerms(
-      "",
-      [article.title, article.meta_description, all].join("\n"),
-      { avoidTerms: template.forbiddenPhrases },
-    );
-    if (terms.length)
-      issue(
-        "template-phrases",
-        "Remove wording excluded by the approved template: " + terms.join(", "),
-      );
-    if (template.requiredBlocks.includes("faq") && !faq.length)
-      issue(
-        "faq-required",
-        "Supply the FAQ required by the approved template.",
-      );
-  }
+  if (site.template) checkTemplate(article, site.template, issue);
   const tokenizer = new Intl.Segmenter(site.language, { granularity: "word" });
   const words = (s: string) =>
     [...tokenizer.segment(s.toLowerCase().replace(/\]\([^)]*\)/g, "]"))]
@@ -174,11 +193,7 @@ export function checkSubmission(
       "title-not-near-duplicate",
       "Choose a title distinct from existing pages and articles.",
     );
-  if (
-    faq.length &&
-    (site.disabledBlocks.includes("faq") ||
-      template?.prohibitedBlocks.includes("faq"))
-  )
+  if (faq.length && site.disabledBlocks.includes("faq"))
     issue(
       "faq-disabled",
       "Remove the FAQ to respect this site's content preferences.",

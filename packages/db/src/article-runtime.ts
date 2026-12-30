@@ -26,6 +26,7 @@ export type ArticleInput = {
   citationOriginal?: import("./owner-rewrite").EditText;
   priority?: BusinessPriority | null;
   format?: PageFormat;
+  writingLanguage?: string;
   template?: PinnedTemplate;
   business?: import("./context-selection").Selection;
   improvement?: import("@repo/contracts").Improvement;
@@ -74,6 +75,14 @@ export type ArticleInput = {
   cachedSheet: EvidenceSheet | null;
   submission?: ArticleSubmission;
 };
+export function writingLanguage(
+  input: Pick<ArticleInput, "market" | "writingLanguage" | "template">,
+) {
+  return (
+    input.writingLanguage ?? input.template?.language ?? input.market.language
+  );
+}
+
 export type ArticleRuntime = {
   settings?: WriterSettings;
   picture?(prompt: string): Promise<string | null>;

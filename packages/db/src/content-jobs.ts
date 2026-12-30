@@ -5,6 +5,7 @@ import { enqueueArticle } from "./article-input";
 import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import {
+  formatDisabled,
   candidateTask,
   type CitationDiagnosis,
   type CurrentUser,
@@ -550,8 +551,28 @@ export async function runContentJob(
         const selection = fresh.config.check?.page;
         const selected =
           selection?.ideaId === row.id ? selection.format : undefined;
-        const format = selected ?? row.verification?.format;
+        const format = selected ?? row.verification?.format ?? verdict?.format;
         const goal = fresh.research.site?.setup?.editorial?.priority;
+        const verification = {
+          ...(row.verification ?? {
+            owner: actor.id,
+            request,
+            authorization: config.authorization,
+          }),
+          ...(original &&
+            row.verification?.improvement && {
+              citationOriginal: original.text,
+              improvement: {
+                ...row.verification.improvement,
+                originalDigest: original.digest,
+              },
+            }),
+          ...(fresh.selectionReason && {
+            selectionReason: fresh.selectionReason,
+          }),
+          ...(format && { format }),
+          priority: relevantPriority(row, goal, selected),
+        };
         await enqueueArticle(
           tx,
           fresh,
@@ -559,35 +580,14 @@ export async function runContentJob(
             ...row,
             status: "scheduled",
             intent: verdict!.intent,
-            ...(original &&
-              row.verification?.improvement && {
-                verification: {
-                  ...row.verification,
-                  citationOriginal: original.text,
-                  improvement: {
-                    ...row.verification.improvement,
-                    originalDigest: original.digest,
-                  },
-                },
-              }),
+            verification,
           },
           row.verification?.improvement?.url ?? null,
         );
         await changeIdea(tx, fresh, row, {
           status: "scheduled",
           startedAt: now,
-          verification: {
-            ...(row.verification ?? {
-              owner: actor.id,
-              request,
-              authorization: config.authorization,
-            }),
-            ...(fresh.selectionReason && {
-              selectionReason: fresh.selectionReason,
-            }),
-            ...(format && { format }),
-            priority: relevantPriority(row, goal, selected),
-          },
+          verification,
           intent: verdict!.intent,
           reason: null,
         });
@@ -650,9 +650,13 @@ export async function runContentJob(
     });
   const profile = input.profile;
   const titles = nearTitles(row.keyword, profile.language, state.titles);
+  const selection = state.config.check?.page;
+  const assigned =
+    (selection?.ideaId === row.id ? selection.format : undefined) ??
+    row.verification?.format;
   const task = isOwner
     ? candidateTask(profile, [{ keyword: row.keyword, volume: null, kd: null }])
-    : pickTask(row.keyword, profile, titles);
+    : pickTask(row.keyword, profile, titles, assigned);
   const key = requestId(request, row.id);
   async function later() {
     const wake = new Date(Date.now() + 10000);
@@ -679,8 +683,15 @@ export async function runContentJob(
     if (result.status !== "completed" || !answers)
       return finishReview(null, null);
     if (!isOwner) {
-      const verdict = pickResult(answers, titles);
-      return finishReview(verdict.reason, {
+      const verdict = pickResult(answers, titles, assigned);
+      const { format } = verdict;
+      const reason =
+        verdict.reason ??
+        (formatDisabled(format, profile.disabledTypes)
+          ? "This page type is disabled in publishing preferences."
+          : null);
+      return finishReview(reason, {
+        format,
         intent: verdict.intent,
         fit: row.fit,
         volume: row.volume,
@@ -690,7 +701,7 @@ export async function runContentJob(
     const verdict = readJudgment(answers, 0);
     const reason =
       rejectionReason(verdict) ||
-      (verdict.format && profile.disabledTypes?.includes(verdict.format)
+      (verdict.format && formatDisabled(verdict.format, profile.disabledTypes)
         ? "This page type is disabled in publishing preferences."
         : null);
     if (reason)

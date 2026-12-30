@@ -443,6 +443,7 @@ test("A research trace resolves duplicate receipt IDs to the saved attempts and 
           answers: {
             fit_0: { noul: 0.3 },
             intent_0: { choice: "commercial" },
+            format_0: { choice: "guide" },
             evergreen_0: { noul: 0.9 },
             pitch_0: { noul: 0 },
           },
@@ -513,6 +514,7 @@ test("A research trace resolves duplicate receipt IDs to the saved attempts and 
         label: "evening classes",
         status: "rejected",
         value: "Audience fit 0.30 below 0.70",
+        detail: expect.stringContaining("Page format · guide"),
       },
     ]);
     expect(JSON.stringify(second)).not.toContain(route.connectionId);

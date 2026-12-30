@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import {
   object,
   evidencePassages,
@@ -173,7 +174,7 @@ export function citationPlan(input: ArticleInput): ArticlePlan {
       },
     ],
     faq: [],
-    targetWords: words(source.body, input.market.language).length,
+    targetWords: words(source.body, writingLanguage(input)).length,
     layout: { summary: false, table: false, faq: false },
     reviews: [],
   };

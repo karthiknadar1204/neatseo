@@ -2,6 +2,7 @@ import {
   candidateTask,
   domainDifficulty,
   object,
+  selectedFormat,
   type JudgmentAnswers,
   type KeywordCandidate,
   type ModelAttempt,
@@ -11,6 +12,7 @@ import {
 import {
   existingTopics,
   recentSearch,
+  searchTerms,
   type ResearchHistory,
   type ResearchProfile,
 } from "./research-choices-history";
@@ -58,7 +60,7 @@ export function proposedKeywords(text: string, limit: number) {
   for (const entry of proposalItems(text, "keywords")) {
     if (keywords.size >= limit) break;
     const keyword = phrase(object(entry) ? entry.keyword : entry).toLowerCase();
-    const length = keyword.split(" ").length;
+    const length = searchTerms(keyword).length;
     if (
       length < 2 ||
       length > 6 ||
@@ -91,10 +93,7 @@ export function proposedSeeds(text: string) {
     .slice(0, 20);
 }
 
-export function readJudgment(
-  answers: JudgmentAnswers,
-  index: number,
-): JudgedCandidate {
+function qualificationScores(answers: JudgmentAnswers, index: number) {
   const fit = answers["fit_" + index];
   const intent = answers["intent_" + index];
   const evergreen = answers["evergreen_" + index];
@@ -108,23 +107,33 @@ export function readJudgment(
   ) {
     throw new Error("Incomplete qualification result");
   }
-  const format =
-    intent.choice === "comparison" || intent.choice === "audience"
-      ? intent.choice
-      : undefined;
   return {
     fit: fit.noul,
-    intent:
-      format === "comparison"
-        ? "commercial"
-        : format === "audience"
-          ? "informational"
-          : intent.choice,
+    intent: intent.choice,
     evergreen: evergreen.noul,
     pitch: pitch.noul,
-    ...(format && { format }),
     ...(goal?.type === "noul" && { goalMatch: goal.noul >= 0.7 }),
   };
+}
+
+export function readJudgment(answers: JudgmentAnswers, index: number) {
+  const answer = answers["format_" + index];
+  const format = selectedFormat(answer);
+  if (!format) throw new Error("Incomplete page format judgment");
+  return { ...qualificationScores(answers, index), format };
+}
+
+export function readSavedJudgment(
+  answers: JudgmentAnswers,
+  index: number,
+): JudgedCandidate {
+  if (answers["format_" + index]) return readJudgment(answers, index);
+  const scores = qualificationScores(answers, index);
+  if (scores.intent === "comparison")
+    return { ...scores, intent: "commercial", format: "comparison" };
+  if (scores.intent === "audience")
+    return { ...scores, intent: "informational", format: "audience" };
+  return scores;
 }
 
 export async function judgeCandidates(
@@ -143,6 +152,12 @@ export async function judgeCandidates(
       about,
       details,
       categories,
+      ...(profile.capabilities?.length && {
+        capabilities: profile.capabilities,
+      }),
+      ...(profile.buyerQuestions?.length && {
+        buyerQuestions: profile.buyerQuestions,
+      }),
       market,
       language,
       ...(priority && { priority }),

@@ -1,3 +1,5 @@
+import { completedFormat } from "./format-selection";
+import { approvedPageTemplate } from "./page-templates";
 import { ownerContext, editEvidence } from "./owner-context";
 import { writingSkill } from "./writing-skill";
 import {
@@ -426,7 +428,8 @@ async function guardSelection(
 ) {
   if (
     template &&
-    setup?.pageTemplates?.[template.format]?.version !== template.version
+    approvedPageTemplate(setup, template.format, template.language)?.version !==
+      template.version
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
   if (!selection.facts.length) return;
@@ -436,6 +439,26 @@ async function guardSelection(
     !(await selectionCurrent(tx, scope, selection, new Date()))
   )
     throw new WorkspaceError(409, "CONTENT_CHANGED");
+}
+
+async function ownerTemplate(
+  context: Awaited<ReturnType<typeof ownerContext>>,
+  model: ReturnType<typeof modelExecution>,
+  guard: ReturnType<typeof ownerGuard>,
+  request: string,
+) {
+  if (!context.decision) return context.template;
+  const { task, options } = context.decision;
+  const run = await model.guardedRun(
+    "judge",
+    task,
+    requestId(request, "page-format" + JSON.stringify(task)),
+    async (tx) => {
+      await guard(tx);
+    },
+  );
+  const format = completedFormat(run);
+  return options[format];
 }
 
 export async function rewriteOwnerPage(
@@ -459,10 +482,12 @@ export async function rewriteOwnerPage(
     scope.workspaceId,
     scope.projectId,
   );
-  const { selection, template } = await access("spend.read", async (tx) => {
+  const context = await access("spend.read", async (tx) => {
     await guard(tx);
     return ownerContext(tx, scope, page, original, request.feedback);
   });
+  const { selection } = context;
+  const template = await ownerTemplate(context, model, guard, request.id);
   const check = async (tx: Tx) => {
     const site = await guard(tx);
     await guardSelection(tx, scope, selection, site.setup, template);
@@ -634,17 +659,12 @@ export function ownerReviewer(
   );
   let support: EditorialSupport | undefined;
   async function review(original: EditText, edit: EditText) {
-    const { selection, prior, evidence, ctx, template } = await access(
+    const { context, evidence, ctx } = await access(
       "spend.read",
       async (tx) => {
         const { url: site } = await guard(tx);
-        const { selection, prior, template } = await ownerContext(
-          tx,
-          scope,
-          page,
-          edit,
-          "",
-        );
+        const context = await ownerContext(tx, scope, page, edit, "");
+        const { selection, prior } = context;
         const evidence = editEvidence(
           edit,
           editorial?.ownerFacts ?? [],
@@ -663,11 +683,13 @@ export function ownerReviewer(
           evidence.facts,
           id,
         );
-        return { selection, prior, evidence, ctx, template };
+        return { context, evidence, ctx };
       },
     );
     const issue = ctx && pageIssues(ctx).at(0);
     if (issue) return issue.message;
+    const { selection, prior } = context;
+    const template = await ownerTemplate(context, model, guard, id);
     const pageTask = ctx && pageReviewTask(ctx);
     const { questions, changed } = editChecks(original, edit);
     const checks = {

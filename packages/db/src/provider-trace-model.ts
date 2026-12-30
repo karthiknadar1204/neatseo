@@ -10,7 +10,7 @@ import {
 import { repairBlocks, sectionBlocks } from "./editorial-judge-sections";
 import { literalFacts, passageJudgment } from "./article-evidence-facts";
 import {
-  readJudgment,
+  readSavedJudgment,
   proposedKeywords,
   proposedSeeds,
 } from "./research-choices-model";
@@ -97,7 +97,7 @@ function qualification(items: Fields[], answers: JudgmentAnswers | null) {
   return items.map((row, index): TraceItem => {
     const label = field(row.keyword) ?? "Keyword " + (index + 1);
     try {
-      const scores = readJudgment(answers ?? {}, index);
+      const scores = readSavedJudgment(answers ?? {}, index);
       const reason = rejectionReason(scores);
       return {
         label,
@@ -105,6 +105,7 @@ function qualification(items: Fields[], answers: JudgmentAnswers | null) {
         value: reason || "Passed qualification",
         detail: [
           scores.intent,
+          ...(scores.format ? ["Page format · " + scores.format] : []),
           "Audience fit " + scores.fit,
           "Evergreen " + scores.evergreen,
           "Competitive pitch " + scores.pitch,

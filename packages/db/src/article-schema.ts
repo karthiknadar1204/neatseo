@@ -41,6 +41,7 @@ export type ArticleStep = {
   retry?: number;
 };
 type Context = {
+  formatOptions?: import("./format-selection").TemplateChoices;
   recovery?: import("./article-recovery").ArticleRecovery;
   held?: boolean;
   native?: import("./native-plan").NativeJob;

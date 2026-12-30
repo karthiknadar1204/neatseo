@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { evidencePassages } from "@repo/contracts";
 import { words } from "./article-evidence-sources";
 import type { ArticleRuntime } from "./article-runtime";
@@ -88,7 +89,7 @@ export function sectionRepair(ctx: EditorialContext) {
     ].join("\n"),
     state: {
       title: plan.title,
-      language: input.market.language,
+      language: writingLanguage(input),
       country: input.market.country,
       keyword: input.keyword,
       excludedBlocks: input.disabledBlocks,
@@ -116,7 +117,7 @@ export function sectionRepair(ctx: EditorialContext) {
     for (const target of targets) {
       const body = result.find((b) => b.id === target.id)?.text ?? "";
       const prose = body.replace(inlineLink, "$1").replace(inlineCode, "");
-      if (words(prose, input.market.language).length < 25)
+      if (words(prose, writingLanguage(input)).length < 25)
         return { draft, fixes: [] };
     }
     return {

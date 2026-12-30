@@ -1,8 +1,14 @@
 import { z } from "zod/mini";
+import type { JudgmentAnswers } from "./model-judgments";
 import type { ArticleDetail } from "./articles";
 import type { CrawlPage } from "./crawl";
 import { safeUrl } from "./receipt-values";
-import { articleBlocks, setupMarkets, websiteIdentity } from "./setup";
+import {
+  articleBlocks,
+  articleTypes,
+  setupMarkets,
+  websiteIdentity,
+} from "./setup";
 import { item } from "./text";
 import { resourceId } from "./workspaces";
 
@@ -13,10 +19,49 @@ export const pageFormats = [
   "landing",
 ] as const;
 export type PageFormat = (typeof pageFormats)[number];
+export function selectedFormat(result: JudgmentAnswers[string] | undefined) {
+  return result?.type === "choice"
+    ? pageFormats.find((value) => value === result.choice)
+    : undefined;
+}
+
+export function availableArchetypes(
+  format: PageFormat | undefined,
+  disabled: readonly string[] | undefined,
+) {
+  return articleTypes.filter((type) => {
+    if (disabled?.includes(type)) return false;
+    if (format === "comparison" || format === "audience")
+      return type === format;
+    if (format === "landing")
+      return type === "reference" || type === "tutorial";
+    return type !== "audience" && (!format || type !== "comparison");
+  });
+}
+export function formatDisabled(
+  format: PageFormat | "auto",
+  disabled: readonly string[] | undefined,
+) {
+  return (
+    format !== "auto" &&
+    (!!disabled?.includes(format) ||
+      !availableArchetypes(format, disabled).length)
+  );
+}
+
+export const templateLanguages = [
+  ...new Set(setupMarkets.flatMap((market) => market.languages)),
+];
+
+export function templateLanguage(language: string) {
+  const code = language.split(/[-_]/)[0]?.toLowerCase();
+  return code && templateLanguages.includes(code) ? code : undefined;
+}
 export const templateBlocks = [...articleBlocks, "cta"] as const;
 export type TemplateBlock = (typeof templateBlocks)[number];
 
 export const templateLimits = {
+  topic: 300,
   purpose: 1000,
   voice: 2000,
   reader: 1000,
@@ -58,7 +103,7 @@ export const pageTemplate = z
     format: z.enum(pageFormats),
     language: item(3).check(
       z.toLowerCase(),
-      z.refine((code) => setupMarkets.some((m) => m.languages.includes(code))),
+      z.refine((code) => templateLanguages.includes(code)),
     ),
     purpose: item(templateLimits.purpose),
     reader: item(templateLimits.reader),
@@ -99,6 +144,7 @@ export type PageTemplateEntry = {
 };
 export type PageTemplates = {
   templates: PageTemplateEntry[];
+  variants: PageTemplateEntry[];
   language: string;
   disabledBlocks: string[];
   canEdit: boolean;
@@ -112,7 +158,12 @@ export type PageTemplates = {
 };
 
 export const pageTemplateCommand = z.discriminatedUnion("action", [
-  z.strictObject({ action: z.literal("approve"), template: pageTemplate }),
+  z.strictObject({
+    action: z.literal("approve"),
+    template: pageTemplate.check(
+      z.refine((template) => !templateLanguageIssue(template)),
+    ),
+  }),
   z.strictObject({
     action: z.literal("lock"),
     articleId: resourceId,
@@ -121,6 +172,13 @@ export const pageTemplateCommand = z.discriminatedUnion("action", [
   }),
 ]);
 export type PageTemplateCommand = z.infer<typeof pageTemplateCommand>;
+
+export const pageTemplatePreview = z.strictObject({
+  topic: item(templateLimits.topic),
+  language: pageTemplate.shape.language,
+  request: resourceId,
+});
+export type PageTemplatePreview = z.infer<typeof pageTemplatePreview>;
 
 const segments = new Intl.Segmenter("und", { granularity: "word" });
 
@@ -308,6 +366,31 @@ const starters = {
   >
 >;
 
+export function templateCopy(template: PageTemplate) {
+  const { language, sections, sample, cta } = template;
+  if (language === "en") return { sections, sample, cta };
+  const defaults = starters[template.format];
+  return {
+    sections: sections.filter(
+      (heading) => !defaults.sections.includes(heading.trim()),
+    ),
+    sample: pageFormats.some(
+      (format) => starters[format].sample === sample.trim(),
+    )
+      ? undefined
+      : sample,
+    cta: cta.trim() === defaults.cta ? undefined : cta,
+  };
+}
+
+export function templateLanguageIssue(template: PageTemplate) {
+  const { sections, cta } = templateCopy(template);
+  if (sections.length !== template.sections.length)
+    return "Replace the English starter headings in Structure before approval.";
+  if (template.requiredBlocks.includes("cta") && !cta)
+    return "Write the required call to action in the template language before approval.";
+}
+
 export function starterTemplate(
   format: PageFormat,
   language: string,
@@ -320,7 +403,7 @@ export function starterTemplate(
   return pageTemplate.parse({
     ...defaults,
     format,
-    language,
+    language: templateLanguage(language),
     version: 0,
     approvedAt: null,
     locked: false,

@@ -1,3 +1,4 @@
+import { formatDisabled } from "@repo/contracts";
 import { topicEvidence } from "./topic-evidence";
 import { readOverview, type OverviewServices } from "./content-overview";
 import { resumeReinspection } from "./publication-reinspection";
@@ -35,7 +36,6 @@ import {
   keywordEligibility,
   matchesBlockedTopic,
   normalizeKeyword,
-  pageFormatOf,
   pageTypeOf,
   pageTypeRoom,
   priorityMatch,
@@ -168,8 +168,7 @@ function submittedTopic(
   const { input, site, settings } = state.research;
   const prefs = site?.setup?.editorial;
   const priority = prefs?.priority;
-  const inferred = pageFormatOf(keyword, priority);
-  const format = inferred === "comparison" ? inferred : (chosen ?? inferred);
+  const format = chosen;
   const history = input?.history.pages ?? [];
   const target =
     format === "comparison" ||
@@ -199,7 +198,7 @@ function submittedTopic(
     const kind = pageTypeOf(keyword);
     if (kind === "self-promo")
       throw new WorkspaceError(409, "TOPIC_SELF_RANKING");
-    if ([format, inferred].some((f) => f && prefs?.disabledTypes.includes(f)))
+    if (format && formatDisabled(format, prefs?.disabledTypes))
       throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");
     if ((kind === "listicle" || kind === "glossary") && room.listLike === 0)
       throw new WorkspaceError(409, "TOPIC_FORMAT_LIMIT");
@@ -469,16 +468,13 @@ export function contentService(
             changed();
           if (state.next) {
             const selected = "format" in command ? command.format : undefined;
-            const keyword = state.next.keyword;
             const format = articleFormat({
-              keyword,
               selected,
-              verified:
-                state.next.verification?.format ??
-                pageFormatOf(keyword, site.setup?.editorial?.priority),
+              verified: state.next.verification?.format,
             });
             if (
-              site.setup?.editorial?.disabledTypes.includes(format) ||
+              (format &&
+                formatDisabled(format, site.setup?.editorial?.disabledTypes)) ||
               (selected && selected !== format)
             )
               throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");

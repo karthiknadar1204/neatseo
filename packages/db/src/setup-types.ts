@@ -8,7 +8,9 @@ import type {
   SetupRepository,
 } from "@repo/contracts";
 export type WebsiteSetup = {
-  pageTemplates?: Partial<Record<PageFormat, PageTemplate>>;
+  pageTemplates?: Partial<
+    Record<PageFormat | `${PageFormat}:${string}`, PageTemplate>
+  >;
   rankCadence?: Record<string, "weekly" | "daily">;
   qualification?: Qualification;
   repository?: SetupRepository;

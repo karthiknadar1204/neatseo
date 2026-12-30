@@ -1,4 +1,9 @@
-import { hasTable as table, templateIssues } from "./editorial-template";
+import { writingLanguage } from "./article-runtime";
+import {
+  hasTable as table,
+  templateIssues,
+  summaryPrefix,
+} from "./editorial-template";
 import { pageIssues } from "./editorial-page";
 import type { EditorialIssue } from "@repo/contracts";
 import type { EditorialContext } from "./editorial-context";
@@ -189,7 +194,7 @@ function proseChecks(ctx: EditorialContext, visible: string, report: Report) {
       line,
       phrases.size < 2,
     );
-  const language = input.market.language;
+  const language = writingLanguage(input);
   const tokens = words(content, language);
   for (const topic of input.profile.blockedTopics) {
     if (occurrences(tokens, words(topic, language)))
@@ -333,11 +338,11 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
       `The search phrase appears ${repeats} times. Reduce repetition.`,
       input.keyword,
     );
-  const summary = /^>\s*\*\*TL;DR/i.test(start!.text);
+  const summary = summaryPrefix(start!.text);
   if (plan.layout.summary && !input.disabledBlocks.includes("tldr") && !summary)
     report(
       "layout_summary",
-      "Open with a TL;DR blockquote that answers the question.",
+      "Open with a blockquote containing a bold summary label in the article language and a direct answer.",
       start!.text.slice(0, 300),
     );
   const layout = articleLayout(

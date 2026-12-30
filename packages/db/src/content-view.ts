@@ -18,7 +18,6 @@ import {
   nextPick,
 } from "./content-order";
 import { researchInput } from "./research-input";
-import { pageFormatOf } from "./research-choices-math";
 import { auditEvents } from "./workspace-schema";
 import type { ContentSettings } from "./content-schema";
 
@@ -292,7 +291,7 @@ export async function present(
     const goal = relevantPriority(row, priority);
     return {
       ...item,
-      format: row.verification?.format ?? pageFormatOf(row.keyword, goal),
+      format: row.verification?.format,
       priorityReason: goal
         ? "Matches your " +
           (goal.kind === "decision" ? "buyer decision" : goal.kind) +

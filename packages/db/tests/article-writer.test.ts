@@ -1,7 +1,15 @@
+import {
+  applyFormat,
+  articleFormatTask,
+  templateChoices,
+} from "../src/format-selection";
+import { summaryPrefix } from "../src/editorial-template";
 import { linkRevision } from "../src/citation-link";
 import { approved } from "../src/native-plan";
 import { expect, test } from "bun:test";
 import {
+  judgeAnswers,
+  formatDisabled,
   articleOutline,
   articleSubmission,
   modelTask,
@@ -579,6 +587,51 @@ test("writing uses a complete related article, respects language and excludes th
   ).toEqual([post.url, other.url]);
 });
 
+test("a page format decision reaches the Eve skill in the document language without changing the research market", () => {
+  const topic = {
+    ...input,
+    keyword: "Inscription au cours du soir",
+    writingLanguage: "fr",
+  };
+  const choices = templateChoices((format) => ({
+    ...starterTemplate(format, "fr"),
+    conflicts: [],
+  }));
+  const task = articleFormatTask(topic);
+  expect(task.state).toMatchObject({ language: "fr", market: "US" });
+  const verdict = judgeAnswers(task.questions, {
+    format: { choice: "landing" },
+  }).answers;
+  expect(() => applyFormat(topic, choices, null)).toThrow("valid page format");
+  expect(() =>
+    applyFormat(
+      { ...topic, disabledArchetypes: ["reference", "tutorial"] },
+      choices,
+      verdict,
+    ),
+  ).toThrow("disabled");
+  expect(formatDisabled("guide", ["reference", "tutorial"])).toBe(false);
+  const assigned = applyFormat(topic, choices, verdict);
+  expect(assigned.market).toEqual(input.market);
+  expect(assigned.disabledBlocks).toContain("tldr");
+  const draft = articleRequest(assigned, sheet, {
+    ...plan,
+    archetype: "reference",
+  });
+  expect(draft.state.language).toBe("fr");
+  expect(draft.state.writing.pageSkill?.content).toContain("Latin script");
+  expect(draft.state.writing.pageSkill?.metadata).toMatchObject({
+    format: "landing",
+    language: "fr",
+  });
+  expect(draft.instructions).toContain("landing page");
+  expect(draft.state.writing.pageSkill?.content).not.toContain(
+    starterTemplate("landing", "en").cta,
+  );
+  expect(summaryPrefix("> **संक्षेप में:** उदाहरण")).toBe("> **संक्षेप में:**");
+  expect(summaryPrefix("A sentence with **emphasis**")).toBeUndefined();
+});
+
 test("approved templates select matching examples and keep their structure and calls to action across runs", () => {
   const home = input.pages[0]!;
   const pages = ["guide", "comparison", "other", "fr"].map((name) => ({
@@ -889,13 +942,13 @@ test("whole-article preflight reports structure, source, FAQ and safety correcti
   };
   expect(checkSubmission(article, site)).toEqual([]);
   const format = articleFormat({
-    keyword: article.primary_keyword,
     selected: article.format,
   });
   expect(format).toBe("comparison");
-  expect(articleFormat({ keyword: "evening vs morning" })).toBe("comparison");
+  if (!format) throw new Error("Missing page format");
+  expect(articleFormat({})).toBeUndefined();
   expect(
-    articleFormat({ keyword: phrase, original: { purpose: "landing" } }),
+    articleFormat({ known: { format: "landing", archetype: "reference" } }),
   ).toBe("landing");
   const template: PinnedTemplate = {
     ...starterTemplate(format, "en"),

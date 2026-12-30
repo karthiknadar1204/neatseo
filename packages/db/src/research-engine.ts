@@ -1,8 +1,9 @@
+import { candidateBatchSize } from "@repo/contracts";
 import {
   filterCandidates,
+  keywordEligibility,
   matchesBlockedTopic,
   normalizeKeyword,
-  qualificationBatch,
   passesJudge,
   rejectionReason,
   seedKey,
@@ -139,7 +140,7 @@ function researchJudgments(
 
   async function qualify(pool: Candidate[], rung: Rung, cap: number) {
     const fresh = pool.filter((row) => !judgedKeys.has(row.keyword));
-    const batchSize = qualificationBatch(input.context.priority);
+    const batchSize = candidateBatchSize(input.context.priority);
     for (
       let offset = 0;
       offset < fresh.length && eligible() < needed && batches < cap;
@@ -557,7 +558,11 @@ export async function runResearchEngine(
   const skipExpansion = filled();
   const initial = await expandSeeds(session, skipExpansion);
   const exploration = await exploreWider(session, initial);
-  const requests = snapshotShortlist(passed, data.spent(), needed, v2);
+  const eligible = passed.filter(
+    ({ keyword, format }) =>
+      !keywordEligibility(keyword, { ...input.context, format }),
+  );
+  const requests = snapshotShortlist(eligible, data.spent(), needed, v2);
   const { scores, serp } = await data.competition(requests, now);
   const { measurements, deadSeeds, clusters } = data.summarize(
     protect(relaxed, [...judgedKeys]),

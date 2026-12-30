@@ -330,7 +330,7 @@ test("invalid generated JSON gets one bounded retry and never resubmits a succes
   expect(() => modelPayload(jev, generation, "low", false)).toThrow();
 });
 
-test("each candidate gets independent fit, intent, evergreen and pitch questions with unknown metrics retained", () => {
+test("each candidate gets independent format, intent, fit, evergreen and pitch judgments", () => {
   const site = {
     name: "Studio",
     url: "https://studio.example.org",
@@ -348,13 +348,24 @@ test("each candidate gets independent fit, intent, evergreen and pitch questions
   expect(Object.keys(batch.questions)).toEqual([
     "fit_0",
     "intent_0",
+    "format_0",
     "evergreen_0",
     "pitch_0",
     "fit_1",
     "intent_1",
+    "format_1",
     "evergreen_1",
     "pitch_1",
   ]);
+  expect(batch.questions.format_0).toMatchObject({
+    type: "choice",
+    criteria: {
+      guide: expect.any(String),
+      comparison: expect.any(String),
+      audience: expect.any(String),
+      landing: expect.any(String),
+    },
+  });
   expect(batch.state).toMatchObject({
     candidates: [
       { monthly_searches: null, difficulty: 0 },

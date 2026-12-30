@@ -1,7 +1,9 @@
+import { candidateBatchSize } from "@repo/contracts";
 import { day } from "./keyword-rules";
 import {
   topicPolicy,
   topicWords,
+  searchTerms,
   type ResearchHistory,
   type ResearchProfile,
   type SearchDay,
@@ -11,8 +13,6 @@ import {
   keywordScreen,
   normalizeKeyword,
   priorityMatch,
-  qualificationBatch,
-  researchFormat,
   rejectionReason,
   supportsGoal,
   visibilityMatch,
@@ -103,11 +103,11 @@ export function searchPlan(
   const exclusion = keywordScreen(policy);
   function skip(row: Observation) {
     if (days < 25) return "Fewer than 25 days of Search Console history";
-    const parts = row.keyword.split(" ");
+    const parts = searchTerms(row.keyword);
     if (
       parts.length < 2 ||
       parts.length > 8 ||
-      !/^[\p{N}\p{L}][\p{N}\p{L}\s’'-]*$/u.test(row.keyword)
+      !/^[\p{N}\p{L}][\p{N}\p{L}\p{M}\s’'-]*$/u.test(row.keyword)
     )
       return "Invalid search phrase";
     if (row.days < 5) return "Observed on fewer than five days";
@@ -134,7 +134,7 @@ export function searchPlan(
         : "Search Console share limit reached",
       verdict: null,
     };
-    if (batch.length < Math.min(qualificationBatch(profile.priority), room * 2))
+    if (batch.length < Math.min(candidateBatchSize(profile.priority), room * 2))
       batch.push(decision);
     return decision;
   });
@@ -168,10 +168,7 @@ export function applySearchJudgments(
       rejectionReason(verdict) ||
       keywordEligibility(row.keyword, {
         ...policy,
-        format: researchFormat(
-          { keyword: row.keyword, ...verdict },
-          policy.priority,
-        ),
+        format: verdict.format,
       });
     if (queued >= plan.room) {
       row.reason = "Search Console share limit reached";

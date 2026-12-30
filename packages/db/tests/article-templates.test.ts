@@ -38,7 +38,6 @@ test("published comparisons and audience pages retain their checks on updates", 
     expect(
       articleFormat({
         selected: "guide",
-        keyword: "practice between lessons",
         known: { format: null, archetype },
       }),
     ).toBe(archetype);
@@ -152,12 +151,14 @@ test("the queue preserves verified page formats, pinned template versions and re
           null,
         );
         const [run] = await tx
-          .select({ input: articleRuns.input })
+          .select({ input: articleRuns.input, context: articleRuns.context })
           .from(articleRuns)
           .where(eq(articleRuns.id, trial));
-        expect(run?.input).toMatchObject({
-          format: "guide",
-          template: { format: "guide", version: 0, language: "en" },
+        expect(run?.input.format).toBeUndefined();
+        expect(run?.input.template).toBeUndefined();
+        expect(run?.context.formatOptions).toMatchObject({
+          guide: { format: "guide", version: 0, language: "en" },
+          landing: { format: "landing", language: "en" },
         });
         throw rollback;
       }),

@@ -1,3 +1,4 @@
+import { formatDisabled } from "@repo/contracts";
 import { and, desc, eq, sql } from "drizzle-orm";
 import type { ArticleSubmission, CurrentUser } from "@repo/contracts";
 import type { Database } from "./index";
@@ -7,7 +8,6 @@ import { articleRuns as runs } from "./article-schema";
 import { articleFormat, enqueueArticle } from "./article-input";
 import { resolvePageTemplate } from "./page-templates";
 import { contentState } from "./content-view";
-import { relevantPriority } from "./content-order";
 import {
   changeIdea,
   note,
@@ -16,7 +16,7 @@ import {
   changed,
 } from "./content-service";
 import { researchSite } from "./research-site";
-import { normalizeKeyword, pageFormatOf } from "./research-choices-math";
+import { normalizeKeyword } from "./research-choices-math";
 import { urlSegment } from "./article-writer-plan";
 import { checkSubmission } from "./article-writer-intake";
 
@@ -92,21 +92,19 @@ export async function submitArticle(
       ...current.snapshot.pages.map((p) => p.url),
       ...(state.research.input?.history.pages ?? []).map((p) => p.url),
     ];
-    const verified =
-      idea.verification?.format ??
-      pageFormatOf(idea.keyword, relevantPriority(idea, prefs.priority));
     const format = articleFormat({
       selected: article.format,
-      verified,
-      keyword: idea.keyword,
+      verified: idea.verification?.format,
     });
-    const template = resolvePageTemplate(
-      site.setup,
-      format,
-      market.language,
-      prefs.disabledBlocks,
-      true,
-    );
+    const template =
+      format &&
+      resolvePageTemplate(
+        site.setup,
+        format,
+        market.language,
+        prefs.disabledBlocks,
+        true,
+      );
     const blocking = checkSubmission(article, {
       ...settings,
       template,
@@ -120,13 +118,14 @@ export async function submitArticle(
     });
     if (
       (article.format && article.format !== format) ||
-      prefs.disabledTypes.includes(format)
+      (format && formatDisabled(format, prefs.disabledTypes))
     )
       blocking.push({
         id: "format",
-        fix: prefs.disabledTypes.includes(format)
-          ? "This page type is disabled in publishing preferences."
-          : `This topic requires the ${format} format. Use that format or omit the format field.`,
+        fix:
+          format && formatDisabled(format, prefs.disabledTypes)
+            ? "This page type is disabled in publishing preferences."
+            : `This topic requires the ${format} format. Use that format or omit the format field.`,
       });
     if (idea.verification?.target || idea.verification?.improvement)
       blocking.push({

@@ -55,6 +55,20 @@ test("approval rejects duplicate, conflicting, unsafe or incomplete settings", (
   expect(conflicts[1]).toContain("how THE options");
 });
 
+test("a starter in another language cannot lock inherited English copy", () => {
+  const template = starterTemplate("landing", "es");
+  const approve = (fields: Partial<typeof template>) =>
+    pageTemplateCommand.safeParse({
+      action: "approve",
+      template: { ...template, ...fields },
+    }).success;
+  const sections = ["Qué incluye", "Cómo funciona", "Casos de uso"];
+  const cta = "Solicita una demostración.";
+  expect(approve({ sections })).toBe(false);
+  expect(approve({ cta })).toBe(false);
+  expect(approve({ sections, cta })).toBe(true);
+});
+
 test("approved heading order excludes code examples, nested headings and the separate FAQ block", () => {
   expect(
     templateHeadings(

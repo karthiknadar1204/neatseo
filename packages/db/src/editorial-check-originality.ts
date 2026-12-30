@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { createHash } from "node:crypto";
 import type {
   ArticleDraft,
@@ -85,7 +86,7 @@ export function audienceNeighbors({ input, draft, corpus }: EditorialContext) {
   ];
   const phrases = (text: string) =>
     rolling(
-      proseWords(text.replace(/^#{1,6}\s+.*$/gm, ""), input.market.language),
+      proseWords(text.replace(/^#{1,6}\s+.*$/gm, ""), writingLanguage(input)),
       5,
     );
   const current = phrases(draft.markdown);

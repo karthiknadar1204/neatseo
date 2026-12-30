@@ -3,6 +3,7 @@ import {
   articleCommand,
   contentCommand,
   pageTemplateCommand,
+  pageTemplatePreview,
   queueImprovement,
   resourceId,
   type CurrentUser,
@@ -155,6 +156,9 @@ export function contentRoutes(
     c.json(await contentOverview(c.var.content, control, githubConfigured)),
   );
   api.get("/templates", async (c) => c.json(await c.var.templates.list()));
+  api.post("/templates/preview", json(pageTemplatePreview), async (c) =>
+    c.json(await c.var.templates.preview(c.req.valid("json"), vault)),
+  );
   api.post("/templates", json(pageTemplateCommand), async (c) =>
     c.json(await c.var.templates.change(c.req.valid("json"))),
   );

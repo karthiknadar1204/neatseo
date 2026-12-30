@@ -1,4 +1,5 @@
 import {
+  formatDisabled,
   canLockTemplate,
   pageFormats,
   pageTemplate,
@@ -6,15 +7,22 @@ import {
   templateConflicts,
   templateExample,
   templateHeadings,
+  templateLanguage,
+  templateLanguageIssue,
+  templateLanguages,
   type CrawlPage,
   type CurrentUser,
   type PageFormat,
   type PageTemplateCommand,
+  type PageTemplatePreview,
   type PageTemplates,
   type PinnedTemplate,
   type SetupPreferences,
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
+import { formatTask, completedFormat } from "./format-selection";
+import { modelExecution } from "./model-execution";
+import { requestId } from "./research-provider";
 import { currentReview } from "./article-review-state";
 import { articleRuns as runs, latestManuscript } from "./article-schema";
 import { proofChanged } from "./context-dependencies";
@@ -28,6 +36,24 @@ import type { WebsiteSetup } from "./setup-types";
 import { siteProfiles } from "./site-schema";
 import { required, tenant, WorkspaceError, type Tx } from "./tenant";
 
+function variantKey(format: PageFormat, language: string) {
+  return `${format}:${language}` as const;
+}
+
+export function approvedPageTemplate(
+  setup: WebsiteSetup | null | undefined,
+  format: PageFormat,
+  language: string,
+) {
+  const code = templateLanguage(language);
+  if (!code) return;
+  const saved = setup?.pageTemplates;
+  const template = saved?.[variantKey(format, code)] ?? saved?.[format];
+  return template?.language === code && template.format === format
+    ? template
+    : undefined;
+}
+
 export function resolvePageTemplate(
   setup: WebsiteSetup | null | undefined,
   format: PageFormat,
@@ -35,20 +61,13 @@ export function resolvePageTemplate(
   disabledBlocks: string[],
   allowStarter: boolean,
 ): PinnedTemplate | undefined {
-  const saved = setup?.pageTemplates?.[format];
-  const code = language.split(/[-_]/)[0]!.toLowerCase();
+  const code = templateLanguage(language);
+  if (!code) return;
   const template =
-    saved?.language === code
-      ? saved
-      : allowStarter && code === "en"
-        ? starterTemplate(format, code)
-        : undefined;
+    approvedPageTemplate(setup, format, code) ??
+    (allowStarter ? starterTemplate(format, code) : undefined);
   if (!template) return;
   const conflicts = templateConflicts(template, disabledBlocks);
-  if (saved && saved !== template)
-    conflicts.push(
-      `The approved ${saved.language} template does not match the article language. Using a starter outline.`,
-    );
   const disabled = (block: string) => disabledBlocks.includes(block);
   return {
     ...template,
@@ -94,8 +113,9 @@ function forSite(scope: ProviderScope, url: string) {
 
 async function usage(tx: Tx, scope: ProviderScope, url: string) {
   const format = sql<PageFormat>`${runs.input}#>>'{template,format}'`;
+  const language = sql<string>`${runs.input}#>>'{template,language}'`;
   const rows = await tx
-    .select({ format, count: sql<number>`count(*)::int` })
+    .select({ format, language, count: sql<number>`count(*)::int` })
     .from(runs)
     .where(
       and(
@@ -105,8 +125,10 @@ async function usage(tx: Tx, scope: ProviderScope, url: string) {
         sql`${format} is not null and (${runs.editorial}->>'state') is distinct from 'discarded'`,
       ),
     )
-    .groupBy(format);
-  return new Map(rows.map((row) => [row.format, row.count]));
+    .groupBy(format, language);
+  return new Map(
+    rows.map((row) => [variantKey(row.format, row.language), row.count]),
+  );
 }
 
 async function lockOutline(
@@ -125,7 +147,7 @@ async function lockOutline(
       plan: runs.plan,
       template: sql<PinnedTemplate | null>`${runs.input}->'template'`,
       format: sql<PageFormat>`${runs.input}->>'format'`,
-      language: sql<string>`${runs.input}#>>'{market,language}'`,
+      language: sql<string>`coalesce(${runs.input}#>>'{template,language}',${runs.input}->>'writingLanguage',${runs.input}#>>'{market,language}')`,
     })
     .from(runs)
     .where(
@@ -154,7 +176,7 @@ async function lockOutline(
     throw new WorkspaceError(409, "TEMPLATE_OUTLINE");
   if ((template?.version ?? 0) !== command.version)
     throw new WorkspaceError(409, "TEMPLATE_CHANGED");
-  const previous = site.setup?.pageTemplates?.[format];
+  const previous = approvedPageTemplate(site.setup, format, language);
   const base = previous ?? starterTemplate(format, language);
   return {
     ...base,
@@ -186,6 +208,7 @@ export function pageTemplateService(
     if (!site || !prefs) throw new WorkspaceError(409, "SITE_UNVERIFIED");
     const { language, disabledBlocks } = prefs;
     const templates = { ...site.setup?.pageTemplates };
+    const registry = { pageTemplates: templates };
     const examples = (current?.snapshot?.pages ?? []).flatMap((page) => {
       const code = page.language?.split(/[-_]/)[0]?.toLowerCase();
       if (!code || !templateExample(page, site.url, code)) return [];
@@ -205,7 +228,7 @@ export function pageTemplateService(
           ? command.template
           : await lockOutline(tx, scope, site, prefs, command);
       const { format, version } = input;
-      const previous = templates[format];
+      const previous = approvedPageTemplate(registry, format, input.language);
       if ((previous?.version ?? 0) !== version)
         throw new WorkspaceError(409, "TEMPLATE_CHANGED");
       if (
@@ -216,6 +239,8 @@ export function pageTemplateService(
         throw new WorkspaceError(409, "TEMPLATE_OUTLINE");
       if (templateConflicts(input, disabledBlocks).length)
         throw new WorkspaceError(409, "TEMPLATE_CONFLICT");
+      if (templateLanguageIssue(input))
+        throw new WorkspaceError(409, "TEMPLATE_OUTLINE");
       if (
         input.examples.some(
           (url) =>
@@ -232,7 +257,9 @@ export function pageTemplateService(
         approvedAt: new Date().toISOString(),
       });
       if (!saved.success) throw new WorkspaceError(400, "INVALID_INPUT");
-      templates[format] = saved.data;
+      if (templates[format]?.language === input.language)
+        delete templates[format];
+      templates[variantKey(format, input.language)] = saved.data;
       await tx
         .update(siteProfiles)
         .set({
@@ -244,26 +271,98 @@ export function pageTemplateService(
         workspaceId,
         projectId,
         "content.update",
-        `Approved ${format} template version ${saved.data.version}`,
+        `Approved ${format} template version ${saved.data.version} (${input.language})`,
       );
     }
     const counts = await usage(tx, scope, site.url);
+    const entry = (format: PageFormat, code: string) => {
+      const template =
+        approvedPageTemplate(registry, format, code) ??
+        starterTemplate(format, code);
+      return {
+        template,
+        articles: counts.get(variantKey(format, code)) ?? 0,
+        conflicts: templateConflicts(template, disabledBlocks),
+      };
+    };
     return {
       language,
       disabledBlocks,
       canEdit: true,
       examples,
-      templates: pageFormats.map((format) => {
-        const template = templates[format] ?? starterTemplate(format, language);
-        return {
-          template,
-          articles: counts.get(format) ?? 0,
-          conflicts: templateConflicts(template, disabledBlocks),
-        };
-      }),
+      templates: pageFormats.map((format) => entry(format, language)),
+      variants: templateLanguages
+        .filter((code) => code !== language)
+        .flatMap((code) =>
+          pageFormats
+            .filter(
+              (format) =>
+                counts.has(variantKey(format, code)) ||
+                approvedPageTemplate(registry, format, code),
+            )
+            .map((format) => entry(format, code)),
+        ),
     };
   }
+  async function preview(
+    { topic, language, request }: PageTemplatePreview,
+    vault: string | undefined,
+  ) {
+    async function source(tx: Tx) {
+      const { site, prefs, profile, market } = await researchSite(tx, scope);
+      if (!site || !prefs || !profile)
+        throw new WorkspaceError(409, "SITE_UNVERIFIED");
+      return {
+        site,
+        prefs,
+        task: formatTask({
+          keyword: topic,
+          language,
+          market: market.country,
+          site: {
+            name: prefs.company,
+            about: prefs.description,
+            categories: profile.categories,
+            capabilities: profile.offerings,
+          },
+        }),
+      };
+    }
+    const { task } = await access("spend.read", source);
+    async function current(tx: Tx) {
+      const data = await source(tx);
+      if (JSON.stringify(data.task) !== JSON.stringify(task))
+        throw new WorkspaceError(409, "CONTENT_CHANGED");
+      return data;
+    }
+    const result = await modelExecution(
+      database,
+      actor,
+      scope,
+      vault,
+    ).guardedRun(
+      "judge",
+      task,
+      requestId(request, "template-preview"),
+      async (tx) => {
+        await current(tx);
+      },
+    );
+    const format = completedFormat(result);
+    const { site, prefs } = await access("spend.read", current);
+    if (formatDisabled(format, prefs.disabledTypes))
+      throw new WorkspaceError(409, "TOPIC_FORMAT_DISABLED");
+    const template = resolvePageTemplate(
+      site.setup,
+      format,
+      language,
+      prefs.disabledBlocks,
+      true,
+    );
+    return { format, language, version: required(template).version };
+  }
   return {
+    preview,
     list: () => access("spend.read", (tx) => open(tx, null)),
     change: (command: PageTemplateCommand) =>
       access("spend.write", (tx) => open(tx, command)),

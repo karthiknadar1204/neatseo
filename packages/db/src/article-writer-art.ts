@@ -1,3 +1,4 @@
+import { writingLanguage } from "./article-runtime";
 import { proseLines } from "./editorial-check-numbers";
 import { fitLabels, labelWidth } from "./article-labels";
 import {
@@ -709,7 +710,7 @@ export function visualContext(
     title: plan.title,
     keyword: input.keyword,
     angle: plan.angle,
-    language: input.market.language,
+    language: writingLanguage(input),
     style: input.template?.voice || input.style,
   };
 }

@@ -1,3 +1,4 @@
+import { approvedPageTemplate } from "./page-templates";
 import { proofChanged } from "./context-dependencies";
 import { articleRequestId, tracePreviews } from "./trace-previews";
 import { articleTrace } from "./provider-trace";
@@ -421,7 +422,7 @@ export function articleService(
           focus: sql<NonNullable<ArticleDetail["focus"]>>`jsonb_build_object(
             'intent',${runs.input}->>'intent','topic',${runs.input}#>>'{selection,suggestedTitle}',
             'rationale',${runs.input}#>>'{selection,rationale}', 'country',${runs.input}#>>'{market,country}',
-            'language',${runs.input}#>>'{market,language}') || jsonb_strip_nulls(jsonb_build_object('visibility',${runs.input}->'visibility'))`,
+            'language',coalesce(${runs.input}->>'writingLanguage',${runs.input}#>>'{market,language}')) || jsonb_strip_nulls(jsonb_build_object('visibility',${runs.input}->'visibility'))`,
           improvement: sql<
             ArticleDetail["improvement"]
           >`${runs.input}->'improvement'`,
@@ -528,7 +529,11 @@ export function articleService(
         ...(role === "owner" &&
           format && {
             currentTemplateVersion:
-              site?.setup?.pageTemplates?.[format]?.version ?? 0,
+              approvedPageTemplate(
+                site?.setup,
+                format,
+                rowData.template?.language ?? rowData.focus.language,
+              )?.version ?? 0,
           }),
         receipts: data.receipts.map(({ receipt }, i) => ({
           ...receipt,
