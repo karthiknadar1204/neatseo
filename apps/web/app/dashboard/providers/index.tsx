@@ -178,7 +178,7 @@ export function Providers({
   return (
     <>
       {!setup && (
-        <div className={styles.head}>
+        <div className="grid min-w-0 gap-1.5 text-sm [&>p]:text-muted-foreground">
           <h1>Connections</h1>
           {!manage ? (
             <p>Only owners and administrators can manage connections.</p>

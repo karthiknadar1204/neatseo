@@ -56,13 +56,15 @@ function Row({
   children: ReactNode;
 }) {
   return (
-    <div className="grid min-w-0 grid-cols-[auto_1fr] items-center gap-x-3 gap-y-2 px-4 py-4 sm:grid-cols-[auto_1fr_auto] sm:px-5">
-      <Icon className="mt-0.5 size-4 self-start text-muted-foreground" />
+    <div className="grid min-w-0 grid-cols-[auto_minmax(0,1fr)] items-center gap-x-3.5 gap-y-3 py-5 @2xl:grid-cols-[auto_minmax(0,1fr)_auto]">
+      <Icon className="size-9 self-start rounded-lg bg-muted p-2 text-muted-foreground" />
       <div className="grid min-w-0 gap-1 wrap-anywhere">
-        <h3 className="font-medium">{title}</h3>
-        <div className="text-sm text-muted-foreground">{children}</div>
+        <h3 className="text-sm font-semibold">{title}</h3>
+        <div className="text-[13px] leading-relaxed text-muted-foreground">
+          {children}
+        </div>
       </div>
-      {action && <div className="col-start-2 sm:col-start-3">{action}</div>}
+      {action && <div className="col-start-2 @2xl:col-start-3">{action}</div>}
     </div>
   );
 }
@@ -226,9 +228,15 @@ function Settings({ path, base, owner }: Props) {
   ).length;
 
   return (
-    <section className="grid min-w-0 grid-cols-1 gap-6">
+    <section className="@container grid min-w-0 grid-cols-1 gap-7">
       <header className="flex flex-wrap items-center justify-between gap-3">
-        <h1>Publishing</h1>
+        <div>
+          <h1>Publishing</h1>
+          <p className="mt-1.5 text-sm text-muted-foreground">
+            Choose when articles are written, who reviews them and how they go
+            live.
+          </p>
+        </div>
         <Link
           href={projectHref(base, "/queue", { section: "calendar" })}
           className={buttonVariants({ variant: "ghost", size: "sm" })}
@@ -241,14 +249,29 @@ function Settings({ path, base, owner }: Props) {
           Only the workspace owner can change publishing settings.
         </p>
       )}
-      <Card className="gap-0 divide-y py-0">
-        <div className="flex flex-wrap items-center justify-between gap-3 p-4 sm:px-5">
+      <div className="grid min-w-0 divide-y">
+        <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border-none bg-muted/70 p-4 @lg:px-5">
           <div className="grid gap-1.5">
             <div className="flex flex-wrap items-center gap-2">
               <h2 className="text-base font-medium">Automation</h2>
-              <Badge variant="secondary">{status.label}</Badge>
+              <Badge
+                variant="outline"
+                className={
+                  schedule.enabled &&
+                  !schedule.paused &&
+                  !schedule.blockers.length
+                    ? "border-transparent bg-chart-3/10 text-chart-3"
+                    : "bg-background"
+                }
+              >
+                <span
+                  aria-hidden
+                  className="size-1.5 rounded-full bg-current"
+                />
+                {status.label}
+              </Badge>
             </div>
-            <p className="max-w-md text-muted-foreground">
+            <p className="max-w-md text-[13px] text-muted-foreground">
               {status.description}
             </p>
           </div>
@@ -351,16 +374,18 @@ function Settings({ path, base, owner }: Props) {
             )}
           </Row>
         )}
-      </Card>
+      </div>
       {!panel && error && (
         <p role="alert" className="text-sm text-destructive">
           {error}
         </p>
       )}
       {edit && (
-        <div className="grid min-w-0 gap-3">
-          <h2 className="text-base font-medium">Article preferences</h2>
-          <Card className="gap-0 divide-y py-0">
+        <div className="grid min-w-0">
+          <h2 className="border-b pb-3 text-base font-semibold">
+            Article preferences
+          </h2>
+          <div className="grid min-w-0 divide-y">
             {preferences && (
               <Row
                 icon={BookOpenText}
@@ -441,7 +466,7 @@ function Settings({ path, base, owner }: Props) {
             >
               Choose which connected models handle each step.
             </Row>
-          </Card>
+          </div>
         </div>
       )}
       {manage && panel === "schedule" && (

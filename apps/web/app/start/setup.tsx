@@ -75,21 +75,13 @@ export function Setup({
   const next = steps.find(({ id }) => !status[id].ok);
   const overview = projectHref(setupPath(site), "/dashboard");
   return (
-    <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[17.5rem_minmax(0,1fr)] lg:gap-0">
+    <div className="grid min-w-0 items-start gap-7 lg:grid-cols-[16.25rem_minmax(0,1fr)] lg:gap-14 xl:gap-20">
       <Progress site={site} step={step} status={status} />
-      <section
-        aria-labelledby="setup-title"
-        className="min-w-0 lg:ml-12 lg:self-stretch lg:border-l lg:pl-12 xl:ml-16 xl:pl-16"
-      >
+      <section aria-labelledby="setup-title" className="min-w-0 lg:pt-1">
         <div className="grid min-w-0 gap-6 wrap-anywhere">
-          <div className="grid gap-2">
+          <div className="grid min-w-0 gap-2">
             <div className="flex flex-wrap items-center justify-between gap-3">
-              <h1
-                id="setup-title"
-                className="text-2xl font-semibold tracking-[-0.045em] sm:text-[2rem]"
-              >
-                {heading.title}
-              </h1>
+              <h1 id="setup-title">{heading.title}</h1>
               <div className="flex items-center gap-1">
                 <Preferences site={site} />
                 <Button
@@ -104,7 +96,7 @@ export function Setup({
                 </Button>
               </div>
             </div>
-            <p className="max-w-[62ch] leading-relaxed text-pretty text-muted-foreground">
+            <p className="max-w-prose leading-relaxed text-pretty text-muted-foreground">
               {heading.detail}
             </p>
           </div>

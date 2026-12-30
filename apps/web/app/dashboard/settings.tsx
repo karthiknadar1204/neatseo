@@ -76,7 +76,7 @@ function Removal({
   const [confirm, setConfirm] = useState<string | null>(null);
   const { run, error, pending, clearError } = useMutation();
   return (
-    <Card className="grid min-w-0 gap-4 p-5">
+    <Card className="grid min-w-0 gap-4 p-5 ring-destructive/25">
       <div className="grid gap-1.5">
         <h2 className="font-medium">{title}</h2>
         <div className="text-sm leading-relaxed text-muted-foreground wrap-anywhere">
@@ -166,22 +166,28 @@ export function AccountSettings({
   return (
     <div className="grid min-w-0 gap-6">
       <h1>Account</h1>
-      <Card className="flex min-w-0 flex-row items-center justify-between gap-4 p-5">
-        <div className="min-w-0 wrap-anywhere">
+      <div className="flex min-w-0 flex-wrap items-center gap-4 rounded-xl bg-muted/60 p-5">
+        <span
+          aria-hidden
+          className="grid size-11 place-items-center rounded-full bg-primary/10 text-lg font-semibold text-primary"
+        >
+          {(user.name || user.email).slice(0, 1).toUpperCase()}
+        </span>
+        <div className="min-w-0 flex-1 basis-40 wrap-anywhere">
           <h2 className="font-medium">{user.name}</h2>
           <p className="text-sm text-muted-foreground">{user.email}</p>
         </div>
         <SignOut />
-      </Card>
+      </div>
       <section className="grid gap-3">
         <h2 className="font-medium">Your workspaces</h2>
-        <Card className="gap-0 divide-y overflow-hidden py-0">
+        <div className="divide-y border-y">
           {distinguishNames(workspaces).map((item) => (
             <Link
               key={item.id}
               prefetch={false}
               href={websiteList(item.id)}
-              className="flex min-w-0 items-center gap-3 px-5 py-4 text-sm hover:bg-muted/50"
+              className="flex min-w-0 items-center gap-3 py-4 text-sm hover:text-primary"
             >
               <span className="flex-1 wrap-anywhere">{item.name}</span>
               <Badge variant="outline" className="capitalize">
@@ -190,7 +196,7 @@ export function AccountSettings({
               <ChevronRight className="size-4 text-muted-foreground" />
             </Link>
           ))}
-        </Card>
+        </div>
       </section>
       <Removal
         title="Delete account"

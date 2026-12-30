@@ -273,7 +273,7 @@ function Option({
 }) {
   const description = useId();
   return (
-    <Label className="cursor-pointer items-start gap-3 py-3 leading-5">
+    <Label className="cursor-pointer items-start gap-3 py-4 leading-5">
       <Checkbox
         className="mt-0.5"
         checked={checked}
@@ -494,7 +494,7 @@ export function Activation({
             <legend className="mb-4 text-base font-medium">
               Article schedule
             </legend>
-            <div className="grid min-w-0 gap-3 sm:grid-cols-2 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger][data-size=default]]:h-10">
+            <div className="grid min-w-0 gap-4 sm:grid-cols-2 [&_[data-slot=select-trigger]]:w-full [&_[data-slot=select-trigger][data-size=default]]:h-10">
               <div className="grid min-w-0 gap-1.5">
                 <span className="text-[13px] text-muted-foreground">
                   Articles per week
@@ -555,7 +555,7 @@ export function Activation({
               />
             </div>
             {visibility}
-            <div className="grid gap-3 rounded-xl border bg-card p-4">
+            <div className="grid gap-4 rounded-xl bg-muted/65 p-5">
               {repository && (
                 <div className="grid gap-1.5" aria-live="polite">
                   <div className="flex flex-wrap items-center gap-x-2 gap-y-1 font-medium">
@@ -605,10 +605,9 @@ export function Activation({
               <div className="grid min-w-0 flex-1 basis-72 gap-1">
                 <h2 className="font-medium">Research only</h2>
                 <p className="text-[13px] text-muted-foreground">
-                  This starts one research run when your profile is ready.
-                  Provider charges may apply. This does not enable recurring
-                  research. No articles will be written or published by this
-                  run.
+                  Run research once when your profile is ready. This won’t
+                  schedule, write or publish articles. Provider charges may
+                  apply.
                 </p>
               </div>
               <Button

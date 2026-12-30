@@ -19,7 +19,6 @@ import {
   KeyRound,
   ShieldCheck,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { notFound, redirect } from "next/navigation";
 import type { ReactNode } from "react";
@@ -109,7 +108,7 @@ function Frame({ back, children }: { back: string; children: ReactNode }) {
   return (
     <div className="min-h-svh">
       <header className="border-b">
-        <div className="mx-auto flex min-h-16 max-w-[1184px] items-center justify-between gap-2 px-5 sm:px-10">
+        <div className="mx-auto flex min-h-16 max-w-6xl items-center justify-between gap-2 px-5 sm:px-10">
           <div className="flex items-center gap-4">
             <Link href="/?home=1" prefetch={false}>
               <Brand />
@@ -132,7 +131,7 @@ function Frame({ back, children }: { back: string; children: ReactNode }) {
           </Link>
         </div>
       </header>
-      <main className="mx-auto max-w-[1184px] px-5 py-6 sm:px-10 sm:py-10 lg:py-14">
+      <main className="mx-auto max-w-6xl px-5 py-6 sm:px-10 sm:py-10 lg:py-14">
         {children}
       </main>
     </div>
@@ -140,38 +139,48 @@ function Frame({ back, children }: { back: string; children: ReactNode }) {
 }
 
 function GettingStarted() {
+  const requirements = [
+    {
+      icon: ShieldCheck,
+      title: "Access to your DNS or website files",
+      reason: "Verify that you control the site.",
+    },
+    {
+      icon: GitBranch,
+      title: "The GitHub repository for this website",
+      reason: "Build a private preview before publishing.",
+    },
+    {
+      icon: ChartNoAxesCombined,
+      title: "A Google Search Console property",
+      reason: "Find the searches that bring people to your site.",
+    },
+    {
+      icon: KeyRound,
+      title: "Your AI provider and DataForSEO credentials",
+      reason: "Research topics and write with your accounts.",
+    },
+  ];
   return (
-    <>
-      <Image
-        alt=""
-        src="/beacon.svg"
-        width={720}
-        height={336}
-        unoptimized
-        priority
-        className="w-full rounded-2xl"
-      />
-      <aside className="order-last grid gap-4 border-t pt-6 lg:order-none lg:col-start-1 lg:row-start-2 lg:border-0 lg:pt-0">
-        <h2 className="font-semibold">What you’ll need</h2>
-        <ul className="grid gap-3 text-sm leading-relaxed text-muted-foreground [&_svg]:mt-0.5 [&_svg]:size-[18px] [&_svg]:shrink-0 [&_svg]:text-chart-1">
-          <li className="flex gap-3">
-            <ShieldCheck />
-            Access to your DNS or website files
+    <aside className="grid min-w-0 gap-5 rounded-2xl bg-muted/60 p-5 sm:p-7">
+      <h2>What you’ll need</h2>
+      <ul className="grid gap-5">
+        {requirements.map(({ icon: Icon, title, reason }) => (
+          <li className="flex items-start gap-3" key={title}>
+            <Icon
+              aria-hidden
+              className="mt-0.5 size-[18px] shrink-0 text-muted-foreground"
+            />
+            <div className="grid gap-1">
+              <span className="font-medium">{title}</span>
+              <span className="text-[13px] leading-5 text-muted-foreground">
+                {reason}
+              </span>
+            </div>
           </li>
-          <li className="flex gap-3">
-            <GitBranch />
-            The GitHub repository for this website
-          </li>
-          <li className="flex gap-3">
-            <ChartNoAxesCombined />A Google Search Console property
-          </li>
-          <li className="flex gap-3">
-            <KeyRound />
-            Your AI provider and DataForSEO credentials
-          </li>
-        </ul>
-      </aside>
-    </>
+        ))}
+      </ul>
+    </aside>
   );
 }
 
@@ -279,9 +288,8 @@ export default async function Start({
         : undefined;
     return (
       <Frame back={workspace ? websiteList(workspace.id) : "/?home=1"}>
-        <div className="mx-auto grid max-w-lg items-start gap-7 lg:mt-[5vh] lg:max-w-[62rem] lg:grid-cols-[1fr_1.03fr] lg:grid-rows-[auto_1fr] lg:gap-x-16 xl:gap-x-24">
-          <GettingStarted />
-          <div className="grid min-w-0 gap-6 wrap-anywhere lg:col-start-2 lg:row-span-2 lg:row-start-1">
+        <div className="mx-auto grid max-w-lg items-start gap-9 lg:mt-[6vh] lg:max-w-[62rem] lg:grid-cols-[1.15fr_1fr] lg:gap-16 xl:gap-24">
+          <div className="grid min-w-0 gap-7 wrap-anywhere lg:pt-5">
             {handoff && (
               <div className="grid gap-2">
                 <h1>Connect GitHub to a website</h1>
@@ -344,7 +352,7 @@ export default async function Start({
                   <Link
                     key={site.projectId}
                     prefetch={false}
-                    className="flex min-w-0 items-center gap-3 rounded-lg px-2 py-2 hover:bg-muted"
+                    className="-mx-2 flex min-w-0 items-center gap-3 rounded-lg p-2 hover:bg-muted"
                     href={site.active ? dashboard(site) : setupPath(site)}
                   >
                     <span className="min-w-0 flex-1">
@@ -363,6 +371,7 @@ export default async function Start({
               </section>
             )}
           </div>
+          <GettingStarted />
         </div>
       </Frame>
     );

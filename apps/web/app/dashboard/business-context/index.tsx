@@ -290,7 +290,8 @@ export function BusinessContextPage({
         <div>
           <h1>Business context</h1>
           <p className="mt-1 text-muted-foreground">
-            Choose what Neatseo can use when writing about {project}.
+            Connect sources and review what Neatseo can use in articles for{" "}
+            {project}.
           </p>
         </div>
         {data?.canManage && (
@@ -411,8 +412,8 @@ export function BusinessContextPage({
                 <div>
                   <h2>Saved information</h2>
                   <p className="mt-1 max-w-prose text-muted-foreground">
-                    Search your sources and open an entry to see its evidence
-                    and review history.
+                    Search business facts and check where each came from, who
+                    reviewed it and how it can be used.
                   </p>
                 </div>
                 {data.canManage && <Statement actions={actions} />}

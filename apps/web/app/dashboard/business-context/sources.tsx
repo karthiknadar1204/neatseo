@@ -386,7 +386,7 @@ function Source({
     <article
       tabIndex={-1}
       id={"source-" + source.id}
-      className="grid min-w-0 gap-3 scroll-mt-24 px-4 py-4 target:bg-primary/5 focus:bg-primary/5"
+      className="grid min-w-0 gap-4 scroll-mt-24 p-5 target:bg-primary/5 focus:bg-primary/5"
     >
       <div className="flex flex-wrap items-center gap-3">
         <span className="text-muted-foreground">
@@ -553,7 +553,7 @@ function AccessCard({
   const resume = data.pending === provider;
   const useSaved = saved && !another && !resume;
   return (
-    <Card className="min-w-0 gap-3 p-4">
+    <Card className="min-w-0 gap-4 p-5">
       <div className="flex flex-wrap items-center justify-between gap-2">
         <h3 className="flex items-center gap-2">
           <span className="rounded-md bg-muted p-2 text-primary">
@@ -562,7 +562,7 @@ function AccessCard({
           {name}
         </h3>
         {saved && (
-          <Badge variant="secondary" className="text-primary">
+          <Badge variant="secondary" className="bg-chart-3/10 text-chart-3">
             Connected
           </Badge>
         )}
@@ -845,7 +845,7 @@ export function Sources({
               {auth.error}
             </p>
           )}
-          <div className="grid min-w-0 gap-3 @xl:grid-cols-2">
+          <div className="grid min-w-0 gap-4 @2xl:grid-cols-2">
             {providers.map((provider) => (
               <AccessCard
                 key={provider}

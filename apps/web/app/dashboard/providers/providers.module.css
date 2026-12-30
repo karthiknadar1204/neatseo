@@ -62,7 +62,7 @@
     border-color 120ms;
 }
 .choices label:has(input:enabled):hover {
-  border-color: #555;
+  border-color: var(--input);
   background: var(--muted);
 }
 

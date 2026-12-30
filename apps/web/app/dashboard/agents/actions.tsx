@@ -8,7 +8,7 @@ import { Button } from "@/components/ui/button";
 import { Tabs, TabsContent, TabsList, TabsTrigger } from "@/components/ui/tabs";
 import { projectHref } from "../../routes";
 import { portfolio } from "../paths";
-import { Card, CardContent } from "@/components/ui/card";
+import { Card } from "@/components/ui/card";
 import { DialogDescription } from "@/components/ui/dialog";
 import { Skeleton } from "@/components/ui/skeleton";
 import { Modal } from "../modal";
@@ -40,7 +40,7 @@ function Command({
 
   return (
     <div className="grid gap-1">
-      <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-background py-2 pr-2 pl-3">
+      <div className="flex min-w-0 items-center gap-2 rounded-lg border bg-muted/60 py-2 pr-2 pl-3">
         <Terminal
           size={15}
           className="shrink-0 text-muted-foreground"
@@ -132,86 +132,88 @@ export function Setup({
     },
   }[client];
   return (
-    <Card>
-      <CardContent className="grid min-w-0 grid-cols-1 gap-3 wrap-anywhere">
-        <Tabs defaultValue="cli" className="min-w-0 gap-4">
-          <TabsList aria-label="Connection method" className="max-w-full">
-            <TabsTrigger value="cli">Neatseo CLI</TabsTrigger>
-            <TabsTrigger value="rest">REST API</TabsTrigger>
-            <TabsTrigger value="mcp">MCP</TabsTrigger>
-          </TabsList>
-          <TabsContent value="cli" className="grid min-w-0 gap-3">
-            <p>Sign in from the Neatseo repository.</p>
-            {origin ? (
-              <Command command={"bun run neatseo login --url " + origin} />
-            ) : (
-              <Skeleton className="h-11" />
-            )}
-            <p className="text-[13px] text-muted-foreground">
-              Run <code>bun run neatseo get_overview</code> to check progress
-              and <code>bun run neatseo tools</code> to list available commands.
-              Add <code>--scopes writer</code> at login to delegate articles or{" "}
-              <code>--scopes editorial</code> to review drafts.
-            </p>
-          </TabsContent>
-          <TabsContent value="rest" className="grid min-w-0 gap-3">
-            <p>
-              List the operations available to your project with a GET request.
-            </p>
-            {origin ? (
-              <Command command={origin + "/api/v1/agent"} address />
-            ) : (
-              <Skeleton className="h-11" />
-            )}
-            <p className="text-[13px] text-muted-foreground">
-              Request the <code>read</code> scope for{" "}
-              <code>{origin}/api/v1</code> using OAuth with PKCE. Send the
-              bearer token in the Authorization header. Use{" "}
-              <code>GET /api/v1/agent/get_overview</code> to check progress.
-            </p>
-          </TabsContent>
-          <TabsContent value="mcp" className="grid min-w-0 gap-3">
-            <div
-              role="group"
-              aria-label="Choose an MCP client"
-              className="flex flex-wrap items-center gap-1"
-            >
-              {clients.map((name) => (
-                <Button
-                  key={name}
-                  aria-pressed={name === client}
-                  onClick={() => select(name)}
-                  size="sm"
-                  variant={client === name ? "secondary" : "ghost"}
-                  className={client === name ? "" : "text-muted-foreground"}
-                >
-                  {name}
-                </Button>
-              ))}
-            </div>
-            <p>{setup.instructions}</p>
-            {origin ? (
-              <Command
-                key={client}
-                command={setup.command}
-                address={client === "Other client"}
-              />
-            ) : (
-              <Skeleton className="h-11" />
-            )}
-            <p className="text-[13px] text-muted-foreground">
-              Ask your agent to run <code>get_overview</code> and explain the
-              next step for {website}.
-            </p>
-          </TabsContent>
-        </Tabs>
-        <p className="border-t pt-3 text-[13px] text-muted-foreground">
-          Choose {website} in the browser. Access starts as read-only. Optional
-          permissions can use provider credits, change automation or publish to
-          GitHub.
-        </p>
-      </CardContent>
-    </Card>
+    <section className="grid min-w-0 grid-cols-1 gap-3 text-sm wrap-anywhere">
+      <Tabs defaultValue="cli" className="min-w-0 gap-4">
+        <TabsList
+          variant="line"
+          aria-label="Connection method"
+          className="w-full justify-start gap-2 border-b pb-1"
+        >
+          <TabsTrigger value="cli">Neatseo CLI</TabsTrigger>
+          <TabsTrigger value="rest">REST API</TabsTrigger>
+          <TabsTrigger value="mcp">MCP</TabsTrigger>
+        </TabsList>
+        <TabsContent value="cli" className="grid min-w-0 gap-3">
+          <p>Sign in from the Neatseo repository.</p>
+          {origin ? (
+            <Command command={"bun run neatseo login --url " + origin} />
+          ) : (
+            <Skeleton className="h-11" />
+          )}
+          <p className="text-[13px] text-muted-foreground">
+            Run <code>bun run neatseo get_overview</code> to check progress and{" "}
+            <code>bun run neatseo tools</code> to list available commands. Add{" "}
+            <code>--scopes writer</code> at login to delegate articles or{" "}
+            <code>--scopes editorial</code> to review drafts.
+          </p>
+        </TabsContent>
+        <TabsContent value="rest" className="grid min-w-0 gap-3">
+          <p>
+            List the operations available to your project with a GET request.
+          </p>
+          {origin ? (
+            <Command command={origin + "/api/v1/agent"} address />
+          ) : (
+            <Skeleton className="h-11" />
+          )}
+          <p className="text-[13px] text-muted-foreground">
+            Request the <code>read</code> scope for <code>{origin}/api/v1</code>{" "}
+            using OAuth with PKCE. Send the bearer token in the Authorization
+            header. Use <code>GET /api/v1/agent/get_overview</code> to check
+            progress.
+          </p>
+        </TabsContent>
+        <TabsContent value="mcp" className="grid min-w-0 gap-3">
+          <div
+            role="group"
+            aria-label="Choose an MCP client"
+            className="flex flex-wrap items-center gap-1"
+          >
+            {clients.map((name) => (
+              <Button
+                key={name}
+                aria-pressed={name === client}
+                onClick={() => select(name)}
+                size="sm"
+                variant={client === name ? "secondary" : "ghost"}
+                className={client === name ? "" : "text-muted-foreground"}
+              >
+                {name}
+              </Button>
+            ))}
+          </div>
+          <p>{setup.instructions}</p>
+          {origin ? (
+            <Command
+              key={client}
+              command={setup.command}
+              address={client === "Other client"}
+            />
+          ) : (
+            <Skeleton className="h-11" />
+          )}
+          <p className="text-[13px] text-muted-foreground">
+            Ask your agent to run <code>get_overview</code> and explain the next
+            step for {website}.
+          </p>
+        </TabsContent>
+      </Tabs>
+      <p className="border-t pt-3 text-[13px] text-muted-foreground">
+        Choose {website} in the browser. Access starts as read-only. Optional
+        permissions can use provider credits, change automation or publish to
+        GitHub.
+      </p>
+    </section>
   );
 }
 

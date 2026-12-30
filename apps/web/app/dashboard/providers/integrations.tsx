@@ -334,7 +334,7 @@ export function Integrations(props: IntegrationsProps) {
     6000,
   );
   return (
-    <div className="grid min-w-0 gap-4 text-sm">
+    <div className="grid min-w-0 gap-8 text-sm">
       {!state.vaultReady && (
         <p role="alert" className="text-destructive">
           Encrypted key storage is unavailable. Check the server configuration.
@@ -355,19 +355,25 @@ export function Integrations(props: IntegrationsProps) {
           </Link>
         </p>
       ) : null}
-      <ConnectionList>
-        <ProviderRows {...props} supplier="openai" />
-        <ProviderRows {...props} supplier="dataforseo" />
-      </ConnectionList>
-      <p className="flex items-start gap-2 text-[13px] leading-relaxed text-muted-foreground">
-        <LockKeyhole className="mt-1 size-3.5 shrink-0" aria-hidden />
-        Keys are encrypted for this website. Each provider bills your account
-        directly.
-      </p>
-      <ConnectionList>
-        <GitHubRow site={site} base={base} spend={props.spend} />
-        <GoogleRows site={site} google={google} base={base} />
-      </ConnectionList>
+      <section className="grid min-w-0 gap-3">
+        <h2>Research and writing</h2>
+        <ConnectionList>
+          <ProviderRows {...props} supplier="openai" />
+          <ProviderRows {...props} supplier="dataforseo" />
+        </ConnectionList>
+        <p className="flex items-start gap-2 text-[13px] leading-relaxed text-muted-foreground">
+          <LockKeyhole className="mt-1 size-3.5 shrink-0" aria-hidden />
+          Keys are encrypted for this website. Each provider bills your account
+          directly.
+        </p>
+      </section>
+      <section className="grid min-w-0 gap-3">
+        <h2>Publishing and analytics</h2>
+        <ConnectionList>
+          <GitHubRow site={site} base={base} spend={props.spend} />
+          <GoogleRows site={site} google={google} base={base} />
+        </ConnectionList>
+      </section>
     </div>
   );
 }

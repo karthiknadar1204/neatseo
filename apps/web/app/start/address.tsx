@@ -185,9 +185,7 @@ export function Address({
     <div className="grid min-w-0 gap-5">
       {!handoff && (
         <div className="grid gap-2">
-          <h1 className="text-[clamp(1.875rem,3vw,2.25rem)] font-semibold tracking-[-0.045em]">
-            {checked ? "Confirm your website" : "Add your website"}
-          </h1>
+          <h1>{checked ? "Confirm your website" : "Add your website"}</h1>
           <p className="text-[15px] leading-relaxed text-pretty text-muted-foreground">
             {checked
               ? signedIn
@@ -197,7 +195,7 @@ export function Address({
                 ? "Enter the website you want to connect to " +
                   projectName +
                   "."
-                : "Enter the site where you want Neatseo to research topics and publish articles."}
+                : "Start with your public URL. Neatseo will check the site and guide you through setup."}
           </p>
         </div>
       )}
@@ -239,7 +237,7 @@ export function Address({
             ref={inputRef}
             readOnly={!!checked}
             className="h-11 pl-10 text-base read-only:text-muted-foreground sm:text-sm"
-            placeholder="example.com"
+            placeholder="https://example.com"
             disabled={pending}
             onChange={(e) => {
               form.input.onChange(e);
@@ -276,12 +274,11 @@ export function Address({
             variant={result ? "outline" : "default"}
             disabled={pending || !form.input.value.trim()}
           >
-            {pending ? (
-              <LoaderCircle className="animate-spin" />
-            ) : (
-              <ArrowRight />
+            {pending && (
+              <LoaderCircle aria-hidden className="motion-safe:animate-spin" />
             )}
             {form.pending ? "Checking website…" : "Check website"}
+            {!pending && <ArrowRight data-icon="inline-end" />}
           </Button>
         )}
       </form>
@@ -325,7 +322,7 @@ export function Address({
             onClick={() => enter(result.url)}
             disabled={pending}
           >
-            {pending && <LoaderCircle className="animate-spin" />}
+            {pending && <LoaderCircle className="motion-safe:animate-spin" />}
             {handoff
               ? "Continue to GitHub"
               : matches[0]?.active

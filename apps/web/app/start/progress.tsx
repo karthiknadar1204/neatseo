@@ -4,14 +4,12 @@ import {
   ChartNoAxesCombined,
   Check,
   ChevronDown,
-  CircleDashed,
   CircleAlert,
   GitBranch,
   Globe2,
   KeyRound,
   CalendarClock,
 } from "lucide-react";
-import Image from "next/image";
 import Link from "next/link";
 import { useState } from "react";
 import { Button } from "@/components/ui/button";
@@ -86,19 +84,14 @@ export function Progress({
     activate: site.launch?.status === "failed",
   };
   return (
-    <aside aria-label="Project setup" className="grid min-w-0 gap-4 lg:gap-6">
-      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 lg:grid-cols-1 lg:gap-4">
-        <Image
-          alt=""
-          src="/beacon.svg"
-          unoptimized
-          width={720}
-          height={336}
-          className="hidden w-full rounded-xl lg:block"
-        />
+    <aside
+      aria-label="Project setup"
+      className="grid min-w-0 gap-4 border-b pb-5 lg:sticky lg:top-8 lg:gap-6 lg:rounded-2xl lg:border-0 lg:bg-muted/55 lg:p-5 [@media(max-height:580px)]:static"
+    >
+      <div className="grid min-w-0 grid-cols-[minmax(0,1fr)_auto] items-center gap-3 lg:grid-cols-1">
         <div className="min-w-0">
           <p
-            className="truncate text-lg font-semibold tracking-tight"
+            className="truncate text-base font-semibold tracking-tight"
             title={name}
           >
             {name}
@@ -126,7 +119,7 @@ export function Progress({
         </Button>
       </div>
       <div className="grid gap-2.5">
-        <div className="flex items-center justify-between gap-3 text-[13px] text-muted-foreground lg:border-t lg:pt-5">
+        <div className="flex items-center justify-between gap-3 text-[13px] text-muted-foreground ">
           <span className="hidden font-medium text-foreground lg:block">
             Setup steps
           </span>
@@ -140,13 +133,13 @@ export function Progress({
             {heading}
           </span>
         </div>
-        <div aria-hidden className="flex gap-1 lg:hidden">
+        <div aria-hidden className="flex gap-1">
           {steps.map(({ id }) => (
             <span
               key={id}
               className={cn(
-                "h-1 flex-1 rounded-full bg-muted",
-                status[id].ok ? "bg-chart-3" : step === id && "bg-chart-1",
+                "h-1 flex-1 rounded-full bg-border",
+                status[id].ok ? "bg-chart-3" : step === id && "bg-primary",
               )}
             />
           ))}
@@ -156,16 +149,11 @@ export function Progress({
           aria-label="Setup steps"
           className={cn(!expanded && "hidden lg:block")}
         >
-          <ol className="grid gap-1">
+          <ol className="grid gap-0.5 lg:-mx-2 lg:mt-2">
             {navigation.map(({ id, label }) => {
               const active = step === id;
               const done = status[id].ok;
-              const Icon = icons[id];
-              const Indicator = done
-                ? Check
-                : warning[id]
-                  ? CircleAlert
-                  : CircleDashed;
+              const Icon = done ? Check : warning[id] ? CircleAlert : icons[id];
               return (
                 <li key={id} className="min-w-0">
                   <Link
@@ -176,17 +164,22 @@ export function Progress({
                     aria-describedby={"setup-" + id}
                     onClick={() => setExpanded(false)}
                     className={cn(
-                      "flex items-center gap-3 rounded-lg px-3 py-2.5 transition-colors hover:bg-muted",
-                      active && "bg-secondary hover:bg-secondary",
+                      "group flex min-w-0 items-center gap-3 rounded-lg px-2 py-3 hover:bg-muted lg:hover:bg-background",
+                      active &&
+                        "bg-primary/5 text-primary hover:bg-primary/10 lg:bg-background lg:shadow-xs",
                     )}
                   >
-                    <Icon
+                    <span
                       aria-hidden
                       className={cn(
-                        "size-[18px] shrink-0 text-muted-foreground",
-                        active && "text-chart-1",
+                        "grid size-8 shrink-0 place-items-center rounded-full bg-background text-muted-foreground ring-1 ring-border",
+                        warning[id] && "bg-chart-4/10 text-chart-4 ring-0",
+                        done && "bg-chart-3/10 text-chart-3 ring-0",
+                        active && "bg-primary text-primary-foreground ring-0",
                       )}
-                    />
+                    >
+                      <Icon className="size-4" />
+                    </span>
                     <div className="grid min-w-0 flex-1 gap-0.5">
                       <span className="text-sm font-medium">{label}</span>
                       <span
@@ -196,13 +189,6 @@ export function Progress({
                         {guidance(site, id)}
                       </span>
                     </div>
-                    <Indicator
-                      aria-hidden
-                      className={cn(
-                        "size-4 shrink-0 text-muted-foreground",
-                        done ? "text-chart-3" : warning[id] && "text-chart-4",
-                      )}
-                    />
                   </Link>
                 </li>
               );

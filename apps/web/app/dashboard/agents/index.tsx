@@ -46,9 +46,9 @@ export async function Agents({
     <div className="grid min-w-0 grid-cols-1 gap-6">
       <header className="grid gap-1">
         <h1>Developer access</h1>
-        <p className="text-[13px] text-muted-foreground">
-          Use the same SEO research, content queue and publishing workflow for{" "}
-          {name} from your terminal, app or coding agent.
+        <p className="text-sm text-muted-foreground">
+          Manage research, articles and publishing for {name} from your
+          terminal, app or coding agent.
         </p>
       </header>
       <Setup projectId={project.id} website={name} />
@@ -84,7 +84,7 @@ export async function Agents({
                       variant="secondary"
                       className={
                         status === "Active"
-                          ? "text-chart-3"
+                          ? "bg-chart-3/10 text-chart-3"
                           : "text-muted-foreground"
                       }
                     >
