@@ -25,6 +25,7 @@ import {
 } from "./editorial-judge";
 import {
   applyRepair,
+  removeInterruptedClaim,
   rebuildDisputedSections,
   rewriteTask,
 } from "./editorial-judge-repair";
@@ -354,7 +355,27 @@ export async function reviewPass(
     blocking.length &&
     !blocking.some((i) => i.code === "unjudged") &&
     progress.passes < passLimit;
-  if (focused) {
+  const [interrupted] = judged?.interrupted ?? [];
+  const trimmed =
+    interrupted &&
+    !progress.manual &&
+    progress.passes < passLimit &&
+    history.revisions.every(
+      (r) => r.origin === "writer" || r.origin === "repair",
+    ) &&
+    blocking.filter((issue) => issue.code === "unjudged").length === 1
+      ? removeInterruptedClaim(reviewed, interrupted)
+      : undefined;
+  if (trimmed) {
+    next = {
+      ...reviewed,
+      draft: synchronizeArticle({ ...reviewed, draft: trimmed }),
+    };
+    report.fixes.push(
+      "Removed one unverified sentence after an interrupted claim check. Rechecking the revised article.",
+    );
+    retry = true;
+  } else if (focused) {
     if (
       canRepair &&
       !invalidScope &&

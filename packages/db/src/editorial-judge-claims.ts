@@ -611,7 +611,7 @@ async function review(
       message: reason,
       passage: unit.raw,
     };
-    return { claim, issues: [issue], best: undefined };
+    return { claim, issues: [issue], best: undefined, missing };
   }
   return resolveClaim(unit, evidence, answers);
 }
@@ -726,6 +726,7 @@ export async function reviewClaims(
       .map((s) => s.url),
   );
   const results: Awaited<ReturnType<typeof review>>[] = [];
+  const interrupted: string[] = [];
   const remaining = units.entries();
   async function worker() {
     for (const [index, unit] of remaining)
@@ -736,6 +737,7 @@ export async function reviewClaims(
   );
   for (const [index, unit] of units.entries()) {
     const result = results[index]!;
+    if ("missing" in result && result.missing) interrupted.push(unit.raw);
     claims.push(result.claim);
     issues.push(...result.issues);
     if (result.issues.some((i) => i.severity === "block")) continue;
@@ -763,5 +765,11 @@ export async function reviewClaims(
     );
   for (const { start, end, text } of edits.sort((a, b) => b.start - a.start))
     markdown = markdown.slice(0, start) + text + markdown.slice(end);
-  return { issues, claims, fixes, draft: { ...ctx.draft, markdown } };
+  return {
+    issues,
+    claims,
+    fixes,
+    interrupted,
+    draft: { ...ctx.draft, markdown },
+  };
 }

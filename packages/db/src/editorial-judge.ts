@@ -423,6 +423,7 @@ export async function editorialJudge(
   }
   return {
     issues: [...issues, ...quality.issues],
+    interrupted: checked.value.interrupted,
     claims,
     scores: quality.scores,
     fixes,

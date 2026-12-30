@@ -44,6 +44,7 @@ import {
 } from "../src/editorial-check-links";
 import {
   applyRepair,
+  removeInterruptedClaim,
   removeUnresolved,
   repairTargets,
   rewriteTask,
@@ -1432,6 +1433,62 @@ test("section repairs keep the approved call to action in a single section", () 
   expect(codes(ctx)).toContain("template_cta");
   ctx.draft.markdown = original;
   expect(codes(ctx)).toEqual([]);
+});
+
+test("a starter's single call to action stays in one section across independent repairs", () => {
+  const ctx = context();
+  const template = { ...starterTemplate("landing", "en"), conflicts: [] };
+  ctx.input.template = template;
+  const { cta } = template;
+  const { targets, task } = rewriteTask(ctx, "Use shorter sentences.");
+  const last = targets.at(-1)!;
+  expect(task.state).toMatchObject({ actionSection: last.id });
+  const opening = "Compare the available courses.";
+  const closing = "Check the schedule before registering.";
+  const { draft } = applyRepair(
+    ctx,
+    targets,
+    "@@section_0\n" +
+      opening +
+      "\n\n" +
+      cta +
+      "\n@@" +
+      last.id +
+      "\n" +
+      closing +
+      "\n\n" +
+      cta +
+      "\n\n" +
+      cta,
+  );
+  expect(draft.markdown.split(cta)).toHaveLength(2);
+  expect(draft.markdown).toContain(opening);
+  expect(draft.markdown.endsWith(closing + "\n\n" + cta)).toBe(true);
+  expect(
+    applyRepair(ctx, targets, "@@" + last.id + "\n" + cta).draft.markdown,
+  ).toBe(ctx.draft.markdown);
+  const code = "\n\n~~~\n\n" + cta + "\n\n~~~";
+  expect(
+    applyRepair(ctx, targets, "@@section_0\n" + opening + code).draft.markdown,
+  ).toContain(code);
+});
+
+test("a lost judgment can only remove an isolated closing sentence from new prose", () => {
+  const ctx = context();
+  const passage =
+    "Another option is available ([source](https://example.org/)).";
+  const text = "Read the schedule.";
+  const draft = "# Classes\n\n" + text;
+  ctx.draft.markdown = draft + " " + passage;
+  expect(removeInterruptedClaim(ctx, passage)?.markdown).toBe(draft);
+  expect(removeInterruptedClaim(ctx, text)).toBeUndefined();
+  ctx.draft.markdown += "\n\n" + text + " " + passage;
+  expect(removeInterruptedClaim(ctx, passage)).toBeUndefined();
+  ctx.draft.markdown = draft + "\n\n" + passage;
+  expect(removeInterruptedClaim(ctx, passage)).toBeUndefined();
+  ctx.draft.markdown = draft + " " + passage;
+  ctx.input.target = "https://example.org/classes";
+  expect(removeInterruptedClaim(ctx, passage)).toBeUndefined();
 });
 
 test("the pinned Eve skill reaches a separate review and every style decision must pass", () => {

@@ -1,5 +1,5 @@
 import { writingLanguage } from "./article-runtime";
-import { evidencePassages } from "@repo/contracts";
+import { evidencePassages, templateCopy } from "@repo/contracts";
 import {
   safeUrl,
   type ArticleDraft,
@@ -133,6 +133,38 @@ const listMarker = /^(?:[-*+]|\d{1,9}[.)])[ \t]+/;
 function hasFigure(passage: string) {
   const body = passage.replace(listMarker, "").replace(inlineLink, "$1");
   return /\p{Nd}/u.test(body);
+}
+
+export function removeInterruptedClaim(ctx: EditorialContext, passage: string) {
+  const { input, draft } = ctx;
+  if (
+    input.target ||
+    input.submission ||
+    input.citationOriginal ||
+    input.improvement
+  )
+    return;
+  const { markdown } = draft;
+  const matches = editorialUnits(markdown, writingLanguage(input)).filter(
+    (u) => u.raw === passage,
+  );
+  const unit = matches[0];
+  if (
+    !unit ||
+    matches.length !== 1 ||
+    unit.cell ||
+    unit.row ||
+    hasFigure(passage) ||
+    unit.section === draft.faqHeading ||
+    /[|`]|^[:>#*]|[:：]$/u.test(passage) ||
+    listMarker.test(passage)
+  )
+    return;
+  const before = markdown.slice(0, unit.start);
+  const after = markdown.slice(unit.start + passage.length);
+  if (!before.split("\n").at(-1)?.trim() || after.split("\n")[0]?.trim())
+    return;
+  return { ...draft, markdown: before.trimEnd() + after };
 }
 
 export function removeUnresolved(
@@ -351,7 +383,9 @@ function patchTask(
         )
       : [];
   const actionSection =
-    template?.version && !template.prohibitedBlocks.includes("cta")
+    template &&
+    (template.version || templateCopy(template).cta) &&
+    !template.prohibitedBlocks.includes("cta")
       ? actionPlacement(template, draft).section
       : undefined;
   return {
@@ -521,7 +555,7 @@ function replacements(text: string, targets: Target[]) {
 }
 
 type RepairContext = Pick<EditorialContext, "draft" | "plan"> & {
-  input: Pick<EditorialContext["input"], "latinSlugs">;
+  input: Pick<EditorialContext["input"], "latinSlugs" | "template">;
 };
 
 export function applyRepair(
@@ -554,9 +588,37 @@ function applyParts(
       : plan.slug;
   let markdown = draft.markdown;
   const fixes: string[] = [];
+  const template = input.template;
+  const action = template && templateCopy(template).cta?.trim();
+  const destination =
+    template && action && !template.prohibitedBlocks.includes("cta")
+      ? actionPlacement(template, draft).section
+      : undefined;
   for (const b of sectionBlocks(markdown).reverse()) {
     let text = parts.get(b.id);
     if (!text || text === b.text) continue;
+    if (action && text.includes(action)) {
+      const visible = proseLines(text).lines;
+      const lines = text.split("\n");
+      let keep = b.id === destination;
+      for (let i = lines.length - 1; i >= 0; i--) {
+        if (
+          visible[i]?.trim() !== action ||
+          lines[i - 1]?.trim() ||
+          lines[i + 1]?.trim()
+        )
+          continue;
+        if (keep) keep = false;
+        else lines.splice(i, lines[i + 1] === "" ? 2 : 1);
+      }
+      text = lines.join("\n").trim();
+      if (
+        !text ||
+        text === b.text ||
+        (text === action && b.text && b.text !== action)
+      )
+        continue;
+    }
     const prefix = summaryPrefix(b.text);
     if (
       b.id === "section_0" &&

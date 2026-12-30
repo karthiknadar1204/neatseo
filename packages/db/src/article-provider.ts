@@ -396,6 +396,10 @@ export function articleProvider(
             status: "uncertain",
           });
         await checkpoint(key, { ...saved, receipts: records });
+        if (task.kind === "judge" && !attempts.length)
+          throw new MissingJudgment(
+            "The reviewer did not save a result for this claim. The original request was not repeated.",
+          );
         if (role === "planner" && !answer?.responseId)
           throw new MissingOutline(
             "The outline request was interrupted before its response ID was saved.",
