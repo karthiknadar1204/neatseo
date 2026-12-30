@@ -60,7 +60,10 @@ export type ReadPage = (
   url: string,
   language: string,
 ) => ReturnType<ArticleRuntime["read"]>;
-export function leaseFor(scope: ProviderScope, run: ArticleRun) {
+export function leaseFor(
+  scope: ProviderScope,
+  run: Pick<ArticleRun, "id" | "nextAt">,
+) {
   return and(
     matches(scope, runs),
     eq(runs.id, run.id),

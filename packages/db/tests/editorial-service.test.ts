@@ -21,6 +21,7 @@ import { unconfirmed } from "../src/model-provider";
 import { requestId } from "../src/research-provider";
 import {
   applyEditorialDecision,
+  claimArticle,
   runArticleJob,
   dueArticleProjects,
 } from "../src/article-jobs";
@@ -2921,6 +2922,34 @@ const advance = (scope: ProviderScope) =>
     readEvidencePage,
     contentSource(api, vault, {}),
   );
+
+test("an Inngest retry continues its claimed article, then ignores a stale lease", async () => {
+  const { scope } = await project("Interrupted article step");
+  const row = await interrupted(scope, "Summer workshops");
+  const lease = await claimArticle(api, scope.projectId);
+  expect(lease?.articleId).toBe(row.id);
+  expect(await claimArticle(api, scope.projectId)).toBeNull();
+  const resume = (reservation: typeof lease) =>
+    runArticleJob(
+      api,
+      vault,
+      scope.projectId,
+      keywords,
+      readEvidencePage,
+      contentSource(api, vault, {}),
+      undefined,
+      reservation,
+    );
+  expect(await resume(null)).toMatchObject({ status: "idle" });
+  expect(await resume({ ...lease!, articleId: randomUUID() })).toMatchObject({
+    status: "idle",
+  });
+  expect(
+    await resume({ ...lease!, expiresAt: new Date().toISOString() }),
+  ).toMatchObject({ status: "idle" });
+  expect(await resume(lease)).toMatchObject({ id: row.id, status: "parked" });
+  expect(await resume(lease)).toMatchObject({ status: "idle" });
+});
 
 test("44C · Missing search receipts are rechecked once before the automatic queue moves on without a new purchase", async () => {
   for (const manual of [false, true]) {

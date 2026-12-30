@@ -140,6 +140,57 @@ export async function dueArticleProjects(database: Database) {
   );
   return rows.map((r) => r.projectId);
 }
+type ArticleLease = ProviderScope & {
+  actorId: string;
+  articleId: string;
+  expiresAt: string;
+};
+
+export async function claimArticle(
+  database: Database,
+  projectId: string,
+): Promise<ArticleLease | null> {
+  const { rows } = await database.db.execute<
+    ProviderScope & { actorId: string }
+  >(sql`select * from neatseo.article_due(${projectId})`);
+  const entry = rows[0];
+  if (!entry) return null;
+  const { workspaceId, actorId } = entry;
+  const actor = await setupActor(database, actorId);
+  if (!actor) return null;
+  const scope = { workspaceId, projectId };
+  const access = spendingAccess(database, actor, workspaceId, projectId);
+  return access("spend.write", async (tx) => {
+    if (await inspecting(tx, scope)) {
+      await tx
+        .update(runs)
+        .set({
+          nextAt: new Date(Date.now() + 5 * 60000),
+          reason: "Waiting for repository inspection.",
+        })
+        .where(and(matches(scope, runs), lte(runs.nextAt, new Date())));
+      return null;
+    }
+    const [leased] = await tx
+      .update(runs)
+      .set({
+        status: "running",
+        reason: null,
+        updatedAt: new Date(),
+        nextAt: new Date(Date.now() + 300000),
+      })
+      .where(and(matches(scope, runs), lte(runs.nextAt, new Date())))
+      .returning({ id: runs.id, nextAt: runs.nextAt });
+    if (!leased?.nextAt) return null;
+    return {
+      ...scope,
+      actorId,
+      articleId: leased.id,
+      expiresAt: leased.nextAt.toISOString(),
+    };
+  });
+}
+
 export async function runArticleJob(
   database: Database,
   vault: string,
@@ -152,43 +203,32 @@ export async function runArticleJob(
     projectId: string,
     taskId: string,
   ) => Promise<void>,
+  reservation?: ArticleLease | null,
 ) {
   const idle = { status: "idle", more: false } as const;
-  const { rows } = await database.db.execute<
-    ProviderScope & { actorId: string }
-  >(sql`select * from neatseo.article_due(${projectId})`);
-  const entry = rows[0];
-  if (!entry) return idle;
-  const { workspaceId, actorId } = entry;
+  const lease =
+    reservation === undefined
+      ? await claimArticle(database, projectId)
+      : reservation;
+  if (
+    !lease ||
+    lease.projectId !== projectId ||
+    Date.parse(lease.expiresAt) <= Date.now()
+  )
+    return idle;
+  const { workspaceId, actorId } = lease;
   const actor = await setupActor(database, actorId);
   if (!actor) return idle;
   const scope = { workspaceId, projectId };
   const access = spendingAccess(database, actor, workspaceId, projectId);
-  const run = await access("spend.write", async (tx) => {
-    if (await inspecting(tx, scope)) {
-      await tx
-        .update(runs)
-        .set({
-          nextAt: new Date(Date.now() + 5 * 60000),
-          reason: "Waiting for repository inspection.",
-        })
-        .where(and(matches(scope, runs), lte(runs.nextAt, new Date())));
-      return;
-    }
-    const [leased] = await tx
-      .update(runs)
-      .set({
-        status: "running",
-        reason: null,
-        updatedAt: new Date(),
-        nextAt: new Date(Date.now() + 300000),
-      })
-      .where(and(matches(scope, runs), lte(runs.nextAt, new Date())))
-      .returning();
-    return leased;
+  const where = leaseFor(scope, {
+    id: lease.articleId,
+    nextAt: new Date(lease.expiresAt),
   });
+  const [run] = await access("spend.read", (tx) =>
+    tx.select().from(runs).where(where),
+  );
   if (!run) return idle;
-  const where = leaseFor(scope, run);
   async function checkpoint(tx: Tx, patch: Partial<ArticleRun>) {
     const [row] = await tx
       .update(runs)

@@ -9,6 +9,7 @@ import { buildNative, readNativeCapture } from "./native/build";
 import { readGoogleConfig } from "@repo/config";
 import { resourceId } from "@repo/contracts";
 import {
+  claimArticle,
   dueArticleProjects,
   dueNativeProjects,
   duePublicationProjects,
@@ -220,6 +221,9 @@ export function contentWorkflows(
     async ({ step, event: request }) => {
       if (!vault) return;
       const projectId = resourceId.parse(request.data.projectId);
+      const lease = await step.run("claim-article", () =>
+        claimArticle(database, projectId),
+      );
       const result = await step.run("advance", () =>
         runArticleJob(
           database,
@@ -229,6 +233,7 @@ export function contentWorkflows(
           (url, language) => readEvidencePage(url, language, renderEvidence),
           source,
           (repo, projectId, taskId) => wakeWriter(env, repo, projectId, taskId),
+          lease,
         ),
       );
       if (result.more)

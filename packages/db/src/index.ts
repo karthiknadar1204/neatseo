@@ -209,7 +209,7 @@ export {
   type ContentSource,
 } from "./content-jobs";
 export { articleService } from "./article-service";
-export { dueArticleProjects, runArticleJob } from "./article-jobs";
+export { claimArticle, dueArticleProjects, runArticleJob } from "./article-jobs";
 export { submitArticle } from "./article-submission";
 export {
   runNativeJob,
