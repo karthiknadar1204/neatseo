@@ -598,11 +598,26 @@ test("An assigned viewer cannot read private context or submit changes", async (
         await expect(
           guest.getByRole("button", { name: /^Connect (Notion|Google Docs)$/ }),
         ).toHaveCount(0);
-        await tab(guest, "Knowledge").click();
         await expect(
-          guest.getByRole("heading", { name: "No knowledge yet" }),
+          guest.getByRole("heading", { name: "Sources are private" }),
         ).toBeVisible();
-        await tab(guest, "Review").click();
+        for (const [section, heading] of [
+          ["Overview", "Business context is private"],
+          ["Knowledge", "Saved information is private"],
+          ["Activity", "Context history is private"],
+          ["Review", "Review decisions are private"],
+        ] as const) {
+          await tab(guest, section).click();
+          await expect(
+            guest.getByRole("heading", { name: heading, exact: true }),
+          ).toBeVisible();
+          await expect(
+            guest.getByText(
+              /Manage linked pages|All caught up|No knowledge yet|No activity yet/,
+            ),
+          ).toHaveCount(0);
+          await fitsPhone(guest);
+        }
         await expect(
           guest.getByRole("button", { name: "Approve", exact: true }),
         ).toHaveCount(0);

@@ -31,6 +31,14 @@ const sections = [
   ["activity", "Activity", History],
 ] as const;
 
+const privateSections = {
+  overview: "Business context is private",
+  sources: "Sources are private",
+  review: "Review decisions are private",
+  knowledge: "Saved information is private",
+  activity: "Context history is private",
+};
+
 const notices = {
   statement: "Statement submitted for review.",
   processing: "AI permission updated.",
@@ -290,8 +298,17 @@ export function BusinessContextPage({
         <div>
           <h1>Business context</h1>
           <p className="mt-1 text-muted-foreground">
-            Connect sources and review what Neatseo can use in articles for{" "}
-            {project}.
+            {data && !data.canManage ? (
+              <>
+                The workspace owner manages the information used in articles for{" "}
+                {project}.
+              </>
+            ) : (
+              <>
+                Connect sources and review what Neatseo can use in articles for{" "}
+                {project}.
+              </>
+            )}
           </p>
         </div>
         {data?.canManage && (
@@ -352,13 +369,6 @@ export function BusinessContextPage({
       {!data && !failure && <Loading />}
       {data && (
         <>
-          {!data.canManage && (
-            <div className="flex items-start gap-2 text-muted-foreground">
-              <LockKeyhole className="mt-0.5 size-4 shrink-0" />
-              You can view project information. Only the owner can see private
-              sources or make review decisions.
-            </div>
-          )}
           <Tabs
             value={tab}
             onValueChange={(value) => {
@@ -396,38 +406,58 @@ export function BusinessContextPage({
                 ))}
               </TabsList>
             </div>
-            <TabsContent value="overview">
-              <Overview data={data} base={base} />
-            </TabsContent>
-            <TabsContent value="sources">
-              <Sources
-                data={data}
-                project={project}
-                account={account}
-                actions={actions}
-              />
-            </TabsContent>
-            <TabsContent value="knowledge">
-              <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
-                <div>
-                  <h2>Saved information</h2>
-                  <p className="mt-1 max-w-prose text-muted-foreground">
-                    Search business facts and check where each came from, who
-                    reviewed it and how it can be used.
-                  </p>
-                </div>
-                {data.canManage && <Statement actions={actions} />}
-              </div>
-              <Knowledge data={data} path={path} accessLost={accessLost} />
-            </TabsContent>
-            <TabsContent value="review">
-              <Review data={data} base={base} actions={actions} />
-            </TabsContent>
-            <TabsContent value="activity">
-              <Activity data={data} />
-            </TabsContent>
+            {!data.canManage ? (
+              <TabsContent
+                key={tab}
+                value={tab}
+                className="grid justify-items-center gap-2 rounded-xl bg-muted/50 px-5 py-10 text-center"
+              >
+                <LockKeyhole
+                  aria-hidden
+                  className="mb-1 size-5 text-muted-foreground"
+                />
+                <h2>{privateSections[tab]}</h2>
+                <p className="max-w-sm text-sm leading-relaxed text-muted-foreground">
+                  Only the owner can see private sources, review suggestions and
+                  open the context history.
+                </p>
+              </TabsContent>
+            ) : (
+              <>
+                <TabsContent value="overview">
+                  <Overview data={data} base={base} />
+                </TabsContent>
+                <TabsContent value="sources">
+                  <Sources
+                    data={data}
+                    project={project}
+                    account={account}
+                    actions={actions}
+                  />
+                </TabsContent>
+                <TabsContent value="knowledge">
+                  <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <h2>Saved information</h2>
+                      <p className="mt-1 max-w-prose text-muted-foreground">
+                        Search business facts and check where each came from,
+                        who reviewed it and how it can be used.
+                      </p>
+                    </div>
+                    <Statement actions={actions} />
+                  </div>
+                  <Knowledge data={data} path={path} accessLost={accessLost} />
+                </TabsContent>
+                <TabsContent value="review">
+                  <Review data={data} base={base} actions={actions} />
+                </TabsContent>
+                <TabsContent value="activity">
+                  <Activity data={data} />
+                </TabsContent>
+              </>
+            )}
           </Tabs>
-          {params.has("trace") && !params.has("fact") && (
+          {data.canManage && params.has("trace") && !params.has("fact") && (
             <Trace
               data={data}
               base={base}
@@ -435,7 +465,7 @@ export function BusinessContextPage({
               actions={actions}
             />
           )}
-          {params.has("fact") && (
+          {data.canManage && params.has("fact") && (
             <EvidenceDrawer
               data={data}
               base={base}
