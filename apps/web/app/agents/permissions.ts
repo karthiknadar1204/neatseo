@@ -16,13 +16,13 @@ export const optionalAccess: Permission[] = [
     scope: "setup",
     title: "Manage website setup",
     detail:
-      "Rename this project, inspect and verify its website, edit the business profile and inspect connected accounts. Website verification may replace a pending challenge.",
+      "Rename this project, inspect and verify its website, edit the business profile and import sanitized server logs. Manage Google reporting properties and revoke Google access used only by this project. Website verification may replace a pending challenge.",
   },
   {
     scope: "credentials",
-    title: "Manage provider credentials",
+    title: "Manage provider and traffic collection credentials",
     detail:
-      "Add, verify, rotate and revoke provider keys and configure model routing for this project. This can change which account pays for future work. Existing secrets cannot be read back.",
+      "Manage provider keys, model routing and traffic collection keys for this project. This can change which account pays for future work. Existing secrets cannot be read back.",
   },
   {
     scope: "context",

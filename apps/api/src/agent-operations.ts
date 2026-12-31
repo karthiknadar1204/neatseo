@@ -48,6 +48,7 @@ import {
   type AgentContext,
 } from "./agent-definition";
 import { reportOperations } from "./agent-reports";
+import { trafficOperations } from "./agent-traffic";
 import { contentOperations } from "./agent-content";
 import { contextOperations } from "./agent-context";
 import { searchOperations } from "./agent-search";
@@ -433,6 +434,7 @@ export const operations = [
       agentStore(c.database).history(c.actor, c, { ...filters, limit }),
   ),
   ...reportOperations,
+  ...trafficOperations,
   ...contentOperations,
   operation(
     "get_rankings",

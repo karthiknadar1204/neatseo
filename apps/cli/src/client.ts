@@ -1,3 +1,4 @@
+import { permissionHint } from "./args";
 import { accessToken, login, logout } from "./oauth";
 import {
   CliError,
@@ -247,8 +248,7 @@ export function connect(
       const parts = [
         `HTTP ${status} ${code}`,
         status === 401 && "Sign in again with neatseo login.",
-        code === "INSUFFICIENT_SCOPE" &&
-          "Use neatseo login --scopes to request the required permission.",
+        code === "INSUFFICIENT_SCOPE" && permissionHint(data, false),
         status === 429 && retry && `Retry after ${retry} seconds.`,
         explanation,
       ];

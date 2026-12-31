@@ -262,19 +262,19 @@ export function googleService(
       if (!grant.services.includes(property.service))
         throw new WorkspaceError(409, "GOOGLE_RECONNECT");
       if (replace) {
-        if (property.service !== "search")
+        const automatic = typeof replace === "string";
+        if (automatic && property.service !== "search")
           throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
         const [prior] = await tx
           .update(links)
           .set({ unlinkedAt: sql`now()` })
           .where(
             and(
-              projectLink(
-                typeof replace === "string" ? replace : replace.confirmedLinkId,
-              ),
-              eq(links.grantId, grantId),
-              eq(links.service, "search"),
-              typeof replace === "string" ? isNull(links.syncedAt) : undefined,
+              projectLink(automatic ? replace : replace.confirmedLinkId),
+              isNull(links.unlinkedAt),
+              eq(links.service, property.service),
+              automatic ? eq(links.grantId, grantId) : undefined,
+              automatic ? isNull(links.syncedAt) : undefined,
             ),
           )
           .returning({ id: links.id });
@@ -295,16 +295,20 @@ export function googleService(
       eq(links.workspaceId, workspaceId),
       eq(links.projectId, projectId),
       eq(links.id, id),
-      isNull(links.unlinkedAt),
     );
   function unlink(linkId: string) {
     return manage("write", async (tx) => {
       const [updated] = await tx
         .update(links)
         .set({ unlinkedAt: sql`now()` })
-        .where(projectLink(linkId))
+        .where(and(projectLink(linkId), isNull(links.unlinkedAt)))
         .returning({ id: links.id });
-      required(updated);
+      if (updated) return;
+      const [previous] = await tx
+        .select({ id: links.id })
+        .from(links)
+        .where(and(projectLink(linkId), isNotNull(links.unlinkedAt)));
+      required(previous);
     });
   }
   function requestSync(linkId: string) {
@@ -317,7 +321,7 @@ export function googleService(
         })
         .from(links)
         .innerJoin(cursors, eq(links.id, cursors.linkId))
-        .where(projectLink(linkId))
+        .where(and(projectLink(linkId), isNull(links.unlinkedAt)))
         .for("update");
       const row = required(link);
       if (row.error) throw new WorkspaceError(409, "GOOGLE_RECONNECT");

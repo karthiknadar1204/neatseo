@@ -33,6 +33,7 @@ define("articles outline", "edit approve", "change_outline");
 define("articles outline", "diff", "get_review");
 define("publish", "status checks", "get_publication");
 define("publish", "capture", "get_article_capture");
+define("publish", "screenshot", "get_article_live_screenshot");
 define(
   "publish",
   "preview build request pr merge verify rollback refresh retry close stop-auto-merge",

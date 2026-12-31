@@ -1,6 +1,6 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { setTimeout as delay } from "node:timers/promises";
-import { temporaryDatabaseError } from "./checkpoint";
+import { saveReceipt, temporaryDatabaseError } from "./checkpoint";
 import { and, desc, eq, gt, isNull, lt, or, sql } from "drizzle-orm";
 import { agentConsentLifetimeMs, type CurrentUser } from "@repo/contracts";
 import type { Database } from "./index";
@@ -216,11 +216,22 @@ export function agentStore(database: Database) {
       );
   }
   async function record(grantId: string, operation: string, status: number) {
-    const result = await db.execute<{
-      id: string;
-    }>(sql`with touched as (update agent_grants set last_used_at=now() where id=${grantId} returning id)
-  insert into agent_activity(grant_id,operation,status) select id,${operation},${status} from touched returning id`);
-    return result.rows[0]?.id;
+    const receipt = randomUUID();
+    return saveReceipt(async () => {
+      const result = await db.execute<{ id: string }>(sql`
+        with touched as (
+          update agent_grants set last_used_at=now() where id=${grantId} returning id
+        ), logged as (
+          insert into agent_activity(id,grant_id,operation,status)
+          select ${receipt},id,${operation},${status} from touched
+          on conflict (id) do nothing returning id
+        )
+        select id from logged
+        union all
+        select id from agent_activity where id=${receipt} and grant_id=${grantId}
+      `);
+      return result.rows[0]?.id;
+    });
   }
   const joinClient = eq(grants.clientId, clients.id);
   type HistoryQuery = {

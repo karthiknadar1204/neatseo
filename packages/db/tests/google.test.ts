@@ -626,6 +626,39 @@ test("44M · changing a synced property requires explicit confirmation of its cu
   expect((await main.status()).links.map((l) => l.id)).toEqual([chosen]);
 });
 
+test("60E · confirmed Google switches are atomic across properties and accounts", async () => {
+  const { main, other, reader } = await setup();
+  const original = await main.connect(tokens(), ["search", "analytics"]);
+  const next = await main.connect(tokens(), ["search", "analytics"]);
+  const searchId = await main.link(original, search);
+  const streamId = await main.link(original, analytics);
+  await db`update property_links set synced_at=now() where grant_id=${original}`;
+  const replacement = { ...analytics, streamId: randomUUID() };
+  const confirmation = { confirmedLinkId: streamId };
+  for (const attempt of [
+    () => other.link(next, replacement, confirmation),
+    () => main.link(next, search, confirmation),
+    () => main.link(next, replacement, streamId),
+  ])
+    await expect(attempt()).rejects.toMatchObject({
+      code: "GOOGLE_LINKS_CHANGED",
+    });
+  await expect(
+    reader.link(next, replacement, confirmation),
+  ).rejects.toMatchObject({ status: 403 });
+  const chosen = await main.link(next, replacement, confirmation);
+  await expect(
+    main.link(original, analytics, confirmation),
+  ).rejects.toMatchObject({ code: "GOOGLE_LINKS_CHANGED" });
+  const switched = await main.link(next, search, { confirmedLinkId: searchId });
+  expect((await main.status()).links).toMatchObject([
+    { id: chosen, grantId: next, property: replacement, status: "queued" },
+    { id: switched, grantId: next, property: search, status: "queued" },
+  ]);
+  expect(await runner.claim(streamId)).toBeNull();
+  expect(await runner.claim(searchId)).toBeNull();
+});
+
 test("Search Console preserves known-position impressions when dates and canonical URL variants merge", async () => {
   const { main, p, w } = await setup();
   const grant = await main.connect(tokens(), ["search"]);

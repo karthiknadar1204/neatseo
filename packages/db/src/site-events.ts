@@ -111,11 +111,27 @@ export function siteEventService(
     }));
   }
 
-  function issue(hostname: string, collection: SiteSource, rotate: boolean) {
+  async function collector(
+    tx: Tx,
+    hostname: string,
+    issuedAt: string | undefined,
+  ) {
+    const current = required(
+      (await list(tx)).find((row) => row.hostname === hostname),
+    );
+    if (issuedAt !== undefined && current.issuedAt !== issuedAt)
+      throw new WorkspaceError(409, "SITE_KEY_CHANGED");
+    return current;
+  }
+
+  function issue(
+    hostname: string,
+    collection: SiteSource,
+    rotate: boolean,
+    issuedAt?: string,
+  ) {
     return access("write", async (tx) => {
-      const current = required(
-        (await list(tx)).find((row) => row.hostname === hostname),
-      );
+      const current = await collector(tx, hostname, issuedAt);
       if (!current.verified) throw new WorkspaceError(409, "SITE_UNVERIFIED");
       if (current.collection && !rotate)
         throw new WorkspaceError(409, "SITE_KEY_ACTIVE");
@@ -125,7 +141,8 @@ export function siteEventService(
         insert into site_collectors(workspace_id,project_id,hostname,collection,key_digest,issued_at)
         values(${workspaceId},${projectId},${hostname},${collection},${keyDigest},now())
         on conflict(workspace_id,project_id,hostname) do update set
-          collection=${collection}, key_digest=${keyDigest}, issued_at=now()`);
+          collection=${collection}, key_digest=${keyDigest},
+          issued_at=greatest(clock_timestamp(), site_collectors.issued_at + interval '1 millisecond')`);
       await audit(
         tx,
         workspaceId,
@@ -137,8 +154,9 @@ export function siteEventService(
     });
   }
 
-  function revoke(hostname: string) {
+  function revoke(hostname: string, issuedAt?: string) {
     return access("write", async (tx) => {
+      if (issuedAt !== undefined) await collector(tx, hostname, issuedAt);
       const [updated] = await tx
         .update(siteCollectors)
         .set({ collection: null, keyDigest: null, issuedAt: null })

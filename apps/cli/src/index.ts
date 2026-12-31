@@ -1,5 +1,6 @@
 #!/usr/bin/env bun
 import { existsSync } from "node:fs";
+import { resolve } from "node:path";
 import { AuthorizationResponseError, ResponseBodyError } from "oauth4webapi";
 import { args, help, loginScopes } from "./args";
 import { CliError } from "./session";
@@ -28,6 +29,7 @@ import { automation, automationCommands } from "./automation";
 import { jobs, jobsCommands } from "./jobs";
 import { queue, queueCommands } from "./queue";
 import { visibility, visibilityCommands } from "./visibility";
+import { traffic, trafficCommands } from "./traffic";
 import { analytics, analyticsCommands } from "./analytics";
 import { version } from "../package.json";
 
@@ -58,6 +60,7 @@ const basic: Record<string, string> = {
 const routes: Record<string, string> = {
   ...basic,
   ...analyticsCommands,
+  ...trafficCommands,
   ...visibilityCommands,
   ...queueCommands,
   ...jobsCommands,
@@ -115,6 +118,9 @@ async function run() {
     throw new CliError("Use neatseo help.");
   if (values.project !== undefined && !values.project.trim())
     throw new CliError("Supply the project name or ID after --project.");
+  const keyPath = flags.get("key-out");
+  if (values.out && keyPath && resolve(values.out) === resolve(keyPath))
+    throw new CliError("Choose different files for --out and --key-out.");
   if (values.out && existsSync(values.out))
     throw new CliError("The export path already exists. Choose another file.");
   const legacy = ["tools", "list", "describe"].includes(command);
@@ -132,7 +138,11 @@ async function run() {
         (command === "describe" ? " <operation>" : "") +
         ".",
     );
-  if (values.file && ["templates", "articles", "pages"].includes(command)) {
+  if (
+    values.file &&
+    (["templates", "articles", "pages"].includes(command) ||
+      (command === "traffic" && extra[0] === "import"))
+  ) {
     flags.set("file", values.file);
     delete values.file;
   }
@@ -284,15 +294,26 @@ async function run() {
   }
   if (raw && extra.length && !(command === "describe" && extra.length === 1))
     throw new CliError("Unknown command. Use neatseo help.");
+  async function readInput() {
+    const source = values.file ?? values.json;
+    return body(
+      source === "-"
+        ? await Bun.stdin.text()
+        : values.file
+          ? await Bun.file(values.file).text()
+          : (values.json ?? "{}"),
+    );
+  }
   if (command === "doctor") {
-    if (values.file || values.json || values.watch)
+    if (values.watch) throw new CliError("Doctor does not support --watch.");
+    if (extra[0] !== "skills" && (values.file || values.json !== undefined))
       throw new CliError("Doctor does not accept a body.");
     if (extra[0] === "skills")
       return emit(
         await investigation(
           ["skills", "doctor", ...extra.slice(1)],
           flags,
-          {},
+          await readInput(),
           async () => {
             throw new CliError("Offline only.");
           },
@@ -311,20 +332,16 @@ async function run() {
   const canOffline = command === "skills" || command === "mcp";
   const conn = canOffline
     ? null
-    : connect({ ...values, legacy: values.legacy || !!grouped });
+    : connect({
+        ...values,
+        legacy: values.legacy || (!!grouped && command !== "permissions"),
+      });
   if (command === "logout" && conn) {
     if (extra.length) throw new CliError("Use neatseo logout.");
     if (values.project) await conn.call("get_project", "{}");
     return emit(await signOut(conn), "json");
   }
-  const source = values.file ?? values.json;
-  const input = body(
-    source === "-"
-      ? await Bun.stdin.text()
-      : values.file
-        ? await Bun.file(values.file).text()
-        : (values.json ?? "{}"),
-  );
+  const input = await readInput();
   if (values.watch) flags.set("watch", undefined);
   if (command === "mcp") {
     if (flags.size || values.project)
@@ -414,6 +431,8 @@ async function run() {
       return queue(path, flags, input, call, conn!.base);
     if (grouped && Object.hasOwn(visibilityCommands, grouped))
       return visibility(path, flags, input, call, conn!.base);
+    if (grouped && Object.hasOwn(trafficCommands, grouped))
+      return traffic(path, flags, input, call, conn!.base);
     if (grouped && Object.hasOwn(analyticsCommands, grouped))
       return analytics(path, flags, input, call, conn!.base);
     if (grouped && Object.hasOwn(contextCommands, grouped))
@@ -426,6 +445,10 @@ async function run() {
       return editorial(path, flags, input, call);
     if (grouped && extra.length) throw new CliError("Unexpected arguments.");
     const operation = grouped ? routes[grouped]! : command!;
+    if (operation === "issue_site_collector")
+      throw new CliError(
+        "Use traffic issue or traffic rotate with --key-out to save the key privately.",
+      );
     if (["add_provider_key", "rotate_provider_key"].includes(operation))
       throw new CliError("Use providers connect or rotate with --key-stdin.");
     if (!flags.size) return call(operation, JSON.stringify(input));

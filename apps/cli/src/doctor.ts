@@ -1,4 +1,5 @@
 import { type Call, type Fields, type Flags, object } from "./client";
+import { researchSources } from "./investigation-sources";
 import { CliError } from "./session";
 import { version } from "../package.json";
 
@@ -42,7 +43,7 @@ const permissions: Record<string, string[]> = {
 };
 export const doctorCommands: Record<string, string> = {
   doctor:
-    "Inspect setup and readiness. Use --live or --for research|writing|publishing|tracking",
+    "Inspect setup and readiness. Use --live or --for research|writing|publishing|tracking. For research, select --saved-only, --sources <list> or --native.",
   ...Object.fromEntries(
     topics.map((n) => [
       "doctor " + n,
@@ -57,6 +58,26 @@ function rows(v: unknown): Fields[] {
   return Array.isArray(v) ? v.map(row) : [];
 }
 
+function researchOptions(flags: Flags) {
+  const native = flags.has("native");
+  const savedOnly = flags.has("saved-only");
+  if (
+    flags.get("native") !== undefined ||
+    flags.get("saved-only") !== undefined ||
+    (native && (savedOnly || flags.has("sources"))) ||
+    (flags.has("sources") && !flags.get("sources"))
+  )
+    throw new CliError(
+      "Use doctor --for research [--saved-only] [--sources <list>] or doctor --for research --native.",
+    );
+  if (native) return;
+  return {
+    savedOnly,
+    sources: researchSources(flags.get("sources")),
+    includeNative: !savedOnly && (flags.get("sources") ?? "auto") === "auto",
+  };
+}
+
 export async function doctor(
   path: string[],
   flags: Flags,
@@ -66,18 +87,24 @@ export async function doctor(
   const topic = path[1],
     task = flags.get("for") ?? topic,
     live = flags.has("live");
+  const allowed = ["live", "for"];
+  if (task === "research") allowed.push("saved-only", "sources", "native");
   if (
     path.length > 2 ||
     (topic && !topics.includes(topic)) ||
     (task && !Object.hasOwn(needs, task)) ||
     (flags.has("for") && !flags.get("for")) ||
-    [...flags.keys()].some((k) => !["live", "for"].includes(k)) ||
+    [...flags.keys()].some((k) => !allowed.includes(k)) ||
     flags.get("live") !== undefined ||
     (topic && flags.has("for"))
   )
     throw new CliError(
       "Use doctor [area] [--live] or doctor --for research|writing|publishing|tracking.",
     );
+  const saved = task === "research" ? researchOptions(flags) : undefined;
+  const requirements = saved
+    ? ["website", "saved research"]
+    : task ? needs[task]! : [];
   const findings: Finding[] = [];
   const add = (
     component: string,
@@ -91,13 +118,20 @@ export async function doctor(
       component,
       status,
       detail,
-      required: required ?? (task ? needs[task]!.includes(component) : false),
+      required: required ?? requirements.includes(component),
       observedAt:
         typeof observedAt === "string" ? observedAt : new Date().toISOString(),
       ...(next && status !== "pass" ? { next: "neatseo " + next } : {}),
     });
   };
   add("cli", "pass", "Version " + version + " · Bun " + Bun.version);
+  if (saved?.sources.includes("openseo"))
+    add(
+      "OpenSEO",
+      "unknown",
+      "A permitted saved export works without a connector. Use neatseo research import, then attach the saved ID with --reports. Only the MCP host can report OpenSEO access.",
+      "skills doctor --json -",
+    );
   const probes = await Promise.all(
     ["live", "ready"].map(async (path) => {
       try {
@@ -174,6 +208,10 @@ export async function doctor(
       !!needed.length,
     );
     const scope = new Set(task ? needs[task] : Object.values(needs).flat());
+    if (saved && !saved.includeNative) {
+      scope.delete("workers");
+      scope.delete("model");
+    }
     const include = (...keys: string[]) => keys.some((k) => scope.has(k));
     const [
       state,
@@ -186,20 +224,20 @@ export async function doctor(
       health,
       articles,
     ] = await Promise.all([
-      check("get_setup", "website", "setup status"),
+      check(saved ? "get_site" : "get_setup", "website", "setup status"),
       include("automation", "publishing", "workers") &&
         check("get_automation", "automation", "automation status"),
       include("workers") && check("get_jobs", "workers", "jobs list"),
       include("research") &&
-        check("get_research", "research", "research status"),
+        check("get_research", saved ? "saved research" : "research", "research status"),
       include("google") &&
         check("get_google_status", "google", "google status"),
       include("visibility") &&
         check("get_visibility_schedules", "visibility", "visibility status"),
-      include("research", "model", "visibility", "publishing") &&
+      include("model", "visibility", "publishing") &&
         check("get_provider_connections", "providers", "providers list", {diagnostics:true}),
       live &&
-        include("model", "research", "visibility", "publishing") &&
+        include("model", "visibility", "publishing") &&
         check(
           "get_provider_health",
           "provider access",
@@ -212,17 +250,18 @@ export async function doctor(
     const setup = row(state),
       providers = row(setup.providers);
     if (state && include("website")) {
-      const ok = !!setup.verified && setup.inventory === "ready";
+      const verified = saved ? setup.monitoringAllowed : setup.verified;
+      const ok = !!verified && (!!saved || setup.inventory === "ready");
       add(
         "website",
         ok ? "pass" : "blocked",
         [
           setup.url ?? "No website",
-          setup.verified ? "verified" : "ownership missing",
-          setup.inventory ?? "no inventory",
+          verified ? "verified" : "ownership missing",
+          ...(saved ? [] : [setup.inventory ?? "no inventory"]),
         ].join(" · "),
         setup.url
-          ? setup.verified
+          ? verified
             ? "site audit"
             : "site verify --check"
           : "site add <url>",
@@ -240,12 +279,12 @@ export async function doctor(
     const requiredRoles =
       task === "writing"
         ? ["writer", "planner", "extractor", "judge"]
-        : task === "research"
+        : task === "research" && include("model")
           ? ["researcher","judge"]
           : task === "publishing"
             ? ["patcher"]
             : [];
-    const requiredSearch = task === "visibility" || task === "research";
+    const requiredSearch = task === "visibility" || (task === "research" && !saved);
     const search = list.find((item) => item.supplier === "dataforseo" && item.status === "verified");
     const results = list.map((item) => {
       const supplier = String(item.supplier);
@@ -274,7 +313,7 @@ export async function doctor(
       });
       add("model",!connections?"unknown":missing.length?"blocked":"pass",
         missing.length?"No confirmed route for " + missing.join(", ") + ".":"Required model routes are available.",
-        "models roles",undefined,true);
+        "models roles",undefined,!saved);
     } else if (state && include("model"))
       add(
         "model",
@@ -282,14 +321,14 @@ export async function doctor(
         providers.model ? "Saved model routes are configured." : "Some model roles need configuration.",
         "models roles",
       );
-    if (requiredSearch && !search)
+    if ((requiredSearch || saved?.includeNative) && !search)
       add(
         "provider dataforseo",
         connections?"blocked":"unknown",
         "No verified DataForSEO connection.",
         "providers connect dataforseo --key-stdin",
         undefined,
-        true,
+        requiredSearch,
       );
     for (const article of rows(row(articles).rows).filter(
       (a) => !a.superseded,
@@ -316,7 +355,25 @@ export async function doctor(
         );
       }
     }
-    if (research) {
+    if (research && saved) {
+      const readiness = row(row(research).readiness);
+      const evidence = [];
+      if (saved.sources.includes("search-console"))
+        evidence.push(String(readiness.searchDays ?? 0) + " Search Console days");
+      if (saved.sources.includes("inventory"))
+        evidence.push(String(readiness.pages ?? 0) + " inventory pages");
+      if (saved.sources.includes("dataforseo"))
+        evidence.push(String(readiness.tracked ?? 0) + " tracked keywords");
+      add(
+        "saved research",
+        "pass",
+        [
+          "Plans can use saved evidence and permitted imports without fresh provider calls.",
+          ...evidence,
+        ].join(" · "),
+      );
+    }
+    if (research && (!saved || saved.includeNative)) {
       const r = row(research),
         blocks = row(r.readiness).blockers;
       const recent = rows(r.runs)[0];
@@ -324,8 +381,8 @@ export async function doctor(
         "research",
         Array.isArray(blocks) && blocks.length ? "blocked" : "pass",
         Array.isArray(blocks) && blocks.length
-          ? blocks.join(", ")
-          : "Latest research · " + String(recent?.status ?? "not started"),
+          ? "Native research · " + blocks.join(", ")
+          : "Latest native research · " + String(recent?.status ?? "not started"),
         "research status",
         recent?.createdAt,
       );
@@ -413,7 +470,7 @@ export async function doctor(
     }
   }
   if (task && project)
-    for (const requirement of needs[task]!)
+    for (const requirement of requirements)
       if (!findings.some((f) => f.component === requirement))
         add(
           requirement,
@@ -427,6 +484,7 @@ export async function doctor(
   return {
     ready,
     task: task ?? "overview",
+    ...(saved && { sources: saved.sources, savedOnly: saved.savedOnly }),
     server: base,
     project: row(project).id,
     live,

@@ -21,6 +21,11 @@ import {
 } from "./editorial-common";
 import { CliError } from "./session";
 import { preferenceCommands, preferencesCommand } from "./setup-preferences";
+import {
+  revokeGoogleGrant,
+  selectGoogleProperty,
+  unlinkGoogle,
+} from "./setup-google";
 
 export const setupCommands: Record<string, string> = {
   "workspace create":
@@ -65,6 +70,8 @@ export const setupCommands: Record<string, string> = {
   "google search-console setup": "setup_google_property",
   "google analytics select": "select_google_property",
   "google sync": "sync_google_property",
+  "google unlink": "unlink_google_property",
+  "google revoke": "revoke_google_grant",
   "sitemap inspect": "get_sitemap",
   "sitemap submit": "submit_sitemap",
   ...preferenceCommands,
@@ -661,24 +668,12 @@ async function reporting(api: Client, command: string, v: Fields) {
       v.timeout,
     );
   }
-  select(v, ["confirm", "grantId", "id", "streamId", "dryRun"]);
-  const service =
-    command === "google analytics select" ? "analytics" : "search";
-  if (service === "search" && v.streamId !== undefined)
-    throw new CliError("A stream ID applies only to Google Analytics.");
-  return api.mutate(
-    "select_google_property",
-    {
-      service,
-      grantId: requireValue(v.grantId, "--grant-id from google status"),
-      id: requireValue(v.id, "--id from google properties"),
-      streamId:
-        service === "analytics"
-          ? requireValue(v.streamId, "--stream-id from google properties")
-          : undefined,
-      confirm: true,
-    },
-    "Connect the matching property and start its import.",
+  if (command === "google unlink") return unlinkGoogle(api, v);
+  if (command === "google revoke") return revokeGoogleGrant(api, v);
+  return selectGoogleProperty(
+    api,
+    command === "google analytics select" ? "analytics" : "search",
+    v,
   );
 }
 

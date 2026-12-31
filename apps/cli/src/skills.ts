@@ -19,6 +19,7 @@ import {
   skillVersion,
 } from "../skills/launch-app-seo";
 import { CliError } from "./session";
+import { openSeoDiagnostic } from "./skills-openseo";
 
 const clients = { codex: ".agents", "claude-code": ".claude" } as const;
 const manifest = {
@@ -260,63 +261,11 @@ export function skills(
   const installations = (
     client ? ([client] as const) : (["codex", "claude-code"] as const)
   ).map((c) => inspectAt(base, c));
-  const tools = Array.isArray(input.tools)
-    ? input.tools.flatMap((item) => {
-        const name = typeof item === "string" ? item : item?.name;
-        if (typeof name !== "string") return [];
-        const short = name.split("__");
-        const tool = short.at(-1)!;
-        if (tool.startsWith("openseo_")) return [tool.slice("openseo_".length)];
-        return short.length === 1 || short.at(-2)?.toLowerCase() === "openseo"
-          ? [tool]
-          : [];
-      })
-    : [];
-  const required = [
-    "list_projects",
-    "get_project_context",
-    "list_reports",
-    "get_report",
-    "research_keywords",
-    "get_keyword_metrics",
-    "get_serp_results",
-  ];
-  const missing = required.filter((tool) => !tools.includes(tool));
-  const access = input.authorized === true;
-  const projects = Array.isArray(input.matchingProjects)
-    ? input.matchingProjects.length
-    : undefined;
-  const openSeo = {
-    optional: true,
-    status: !Array.isArray(input.tools)
-      ? "unknown"
-      : !tools.length
-        ? "absent"
-        : !access
-          ? "check permissions"
-          : missing.length
-            ? "limited"
-            : projects === undefined
-              ? "check project"
-              : projects > 1
-                ? "choose project"
-                : projects === 1
-                  ? "reported available"
-                  : "no matching project",
-    missing,
-    reportsAvailable:
-      access &&
-      projects === 1 &&
-      ["list_reports", "get_report"].every((tool) => tools.includes(tool)),
-    freshLookupsAvailable: access && projects === 1 && !missing.length,
-    source: "Host-reported capabilities only. No network or billing probe.",
-    next: "Use saved evidence or provide the host's tools, authorized flag and matchingProjects array via --json -.",
-  };
   return {
     ...header,
     installations,
     ...(action === "doctor" && {
-      openSeo,
+      openSeo: openSeoDiagnostic(input),
       packagedModules: manifest.modules.length,
     }),
   };

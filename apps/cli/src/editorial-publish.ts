@@ -52,6 +52,14 @@ export async function publish(
   arg: string | undefined,
   v: Fields,
 ) {
+  if (action === "screenshot") {
+    select(v, ["id", "refresh"]);
+    if (arg && v.id) throw new CliError("Supply the article ID only once.");
+    return api.get("get_article_live_screenshot", {
+      id: requireValue(arg ?? v.id, "an article ID"),
+      refresh: v.refresh,
+    });
+  }
   select(v, [
     "id",
     "watch",

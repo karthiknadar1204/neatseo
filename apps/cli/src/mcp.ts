@@ -1,3 +1,4 @@
+import { permissionHint } from "./args";
 import { accessToken, login, logout } from "./oauth";
 import { credentials, directory, CliError } from "./session";
 import { object, type Fields } from "./client";
@@ -51,7 +52,7 @@ export async function mcp(
     throw new CliError("Unexpected MCP arguments.");
   if (verb === "setup") {
     if (scope.split(" ").includes("credentials"))
-      throw new CliError("Provider keys can only be managed over REST.");
+      throw new CliError("Provider and traffic collection keys can only be managed over REST.");
     if (mcpStore.exists())
       throw new CliError(
         "Disconnect the current MCP session before linking another.",
@@ -93,6 +94,8 @@ export async function mcp(
     if (typeof data.text !== "string")
       throw new CliError("No MCP text result.");
     const body = JSON.parse(data.text);
+    if (result.isError && body?.code === "INSUFFICIENT_SCOPE")
+      throw new CliError(permissionHint(body, true), 4, body.code);
     if (result.isError)
       throw new CliError(
         "MCP operation failed. " + String(body.code ?? "Check permissions."),

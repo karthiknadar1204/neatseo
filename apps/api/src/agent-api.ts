@@ -18,6 +18,8 @@ import { bodyLimit } from "hono/body-limit";
 import { z } from "zod";
 import type { WorkflowControl } from "./workflows";
 import { operations } from "./agent-operations";
+import { readWithRetry } from "./database-read";
+import { batchBytes } from "./site-event-routes";
 import type { AgentContext } from "./agent-definition";
 
 const catalog = operations.map((operation) => {
@@ -56,10 +58,18 @@ function connection(
     const selected = catalog.find((v) => v.info.name === name);
     if (!selected) return errorResult(404, "NOT_FOUND");
     if (!grant.scopes.includes(selected.info.scope))
-      return errorResult(403, "INSUFFICIENT_SCOPE");
+      return {
+        status: 403 as const,
+        data: {
+          code: "INSUFFICIENT_SCOPE",
+          requiredScope: selected.info.scope,
+        },
+      };
     if (method !== "POST" && selected.info.write)
       return errorResult(405, "METHOD_NOT_ALLOWED");
-    return { status: 200 as const, data: await selected.run(context, input) };
+    const run = () => selected.run(context, input);
+    const data = selected.info.write ? await run() : await readWithRetry(run);
+    return { status: 200 as const, data };
   }
   async function record(name: string, status: number) {
     try {
@@ -233,8 +243,17 @@ export function agentAPI(
         const research =
           grant.scopes.includes("research") &&
           (mcp || c.req.param("name") === "save_research_notes");
+        const importing =
+          grant.scopes.includes("setup") &&
+          (mcp || c.req.param("name") === "import_site_events");
         return bodyLimit({
-          maxSize: writing ? 1024 * 1024 : research ? 384 * 1024 : 64 * 1024,
+          maxSize: writing
+            ? 1024 * 1024
+            : research
+              ? 384 * 1024
+              : importing
+                ? batchBytes + 1024
+                : 64 * 1024,
           onError: (c) => c.json({ code: "PAYLOAD_TOO_LARGE" }, 413),
         })(c, next);
       },

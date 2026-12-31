@@ -32,6 +32,7 @@ import {
 } from "./investigation-evidence";
 import { nativeResearch, nativeResearchCommands } from "./investigation-native";
 import { strategy } from "./investigation-report";
+import { requiresReport, researchSources } from "./investigation-sources";
 import { researchShortlist as shortlist, updateChecks, usableFinding as usable } from "@repo/contracts";
 import { skills } from "./skills";
 import { CliError } from "./session";
@@ -41,14 +42,14 @@ export const investigationCommands: Record<string, string> = {
   "skills list": "List local skill installations",
   "skills inspect": "Inspect launch-app-seo tasks and sources",
   "skills doctor":
-    "Check installed modules and the host's OpenSEO capabilities",
+    "Check installed modules and OpenSEO host data via --json - or --file",
   "skills install": "Install launch-app-seo for --client codex or claude-code",
   "skills update": "Update a local install, inspect changes with --dry-run",
   "skills remove": "Remove a Neatseo-managed installation",
   "research plan":
     "Save a scoped research plan with --topic, --sources and --stop-after",
   "research inspect": "get_research_notes",
-  "research run": "Run saved evidence with --plan, or preview a native run",
+  "research run": "Use --plan and optional --reports <ids> for saved evidence, or preview a native run",
   "research compare": "Compare two saved runs with --left and --right",
   "research import": "Preview a structured report, --confirm to save",
   "research export":
@@ -207,10 +208,7 @@ export function planOptions(
     seeds: list(seed ?? rest.seeds),
     competitors: list(competitor ?? rest.competitors),
     questions: list(question ?? rest.questions),
-    sources:
-      sources === undefined || sources === "auto"
-        ? ["search-console", "inventory", "dataforseo", "visibility"]
-        : list(sources),
+    sources: researchSources(sources),
   });
   if (plan.seeds.length > plan.queryLimit)
     throw new CliError("Too many seeds for this plan's query limit.");
@@ -229,7 +227,7 @@ async function makePlan(get: Client["get"], v: Fields) {
       inventoryPages: summary.readiness.pages,
       tracked: summary.readiness.tracked,
       searchDays: summary.readiness.searchDays,
-      blockers: summary.readiness.blockers,
+      nativeBlockers: summary.readiness.blockers,
       recentRuns: summary.runs.map((r) => ({
         id: r.id,
         createdAt: r.createdAt,
@@ -247,15 +245,24 @@ async function makePlan(get: Client["get"], v: Fields) {
     unresolved: ["audience", "goal", "template", "target"].filter(
       (k) => !plan[k as keyof InvestigationPlan],
     ),
-    notes:
-      "A run inspects saved data only. Fresh DataForSEO lookups need an explicit quote. OpenSEO requires a compatible import.",
+    notes: [
+      "A run uses saved evidence.",
+      plan.savedOnly
+        ? "Fresh lookups are disabled."
+        : plan.sources.includes("dataforseo")
+          ? "Fresh DataForSEO lookups require an explicit quote."
+          : "",
+      plan.sources.includes("openseo")
+        ? "Use research import for OpenSEO reports and attach the saved IDs with --reports."
+        : "",
+    ].filter(Boolean).join(" "),
   };
   if (v.dryRun) return preview;
   const saved = await save(get, plan);
   return {
     ...saved,
     ...preview,
-    next: "neatseo research run --plan " + saved.id,
+    next: planNext(plan, saved.id),
   };
 }
 
@@ -479,6 +486,12 @@ async function run(get: Client["get"], v: Fields) {
   );
   if (reportIds.length > 10 || receipts.length > 5)
     throw new CliError("Use at most ten reports and five receipts per run.");
+  if (!reportIds.length && requiresReport(plan.sources))
+    throw new CliError(
+      planNext(plan, record.id),
+      6,
+      "RESEARCH_REPORT_REQUIRED",
+    );
   const reports = await Promise.all(
     reportIds.map(async (r) => asReport((await read(get, r)).notes)),
   );
@@ -806,6 +819,16 @@ async function findNote(get: Client["get"], runId: string) {
   return note?.found ? note : undefined;
 }
 
+function planNext(plan: InvestigationPlan, id: string) {
+  if (plan.stopAfter === "plan")
+    return "This plan stops here. Save a new plan to continue.";
+  const run = "neatseo research run --plan " + id;
+  if (!requiresReport(plan.sources)) return run;
+  const sources = plan.sources.map((s) => s === "openseo" ? "OpenSEO" : s);
+  return "Import a matching " + sources.join(" or ") +
+    " report with neatseo research import, then run " + run + " --reports <report-id>.";
+}
+
 function resumeSaved(note: Note, v: Fields) {
   select(v, ["id", "run", "plan", "dryRun"]);
   const value = note.notes;
@@ -816,20 +839,13 @@ function resumeSaved(note: Note, v: Fields) {
       const ids = note.usage?.receipts.map((r) => r.id) ?? [];
       const pending =
         note.usage?.receipts.filter((r) => r.status !== "complete") ?? [];
-      const prefix = "neatseo research run --plan " + note.id;
+      const next = planNext(plan, note.id);
       return {
         ...base,
         pending,
-        next:
-          plan.stopAfter === "plan"
-            ? "This plan stops here. Save a new plan to continue."
-            : ids.length
-              ? prefix + " --receipts " + ids.join(",") + " --dry-run"
-              : plan.sources.length === 1 && plan.sources.includes("openseo")
-                ? "Import a matching OpenSEO report, then run " +
-                  prefix +
-                  " --reports <report-id>."
-                : prefix + " --dry-run",
+        next: plan.stopAfter === "plan" || requiresReport(plan.sources)
+          ? next
+          : next + (ids.length ? " --receipts " + ids.join(",") : "") + " --dry-run",
       };
     }
     case "neatseo.run.v1": {

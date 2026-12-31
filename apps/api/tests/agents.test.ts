@@ -11,6 +11,7 @@ import {
 } from "@repo/contracts";
 import {
   agentStore,
+  googleService,
   businessContext,
   warmContextEncoder,
   claimContext,
@@ -459,6 +460,12 @@ test("PKCE, single-use consent, project isolation, REST and MCP parity, token ro
     expect(names(listed.operations)).toEqual(tools);
     const archived = await cli(server.url, apiToken, "list", ["--legacy"]);
     expect(names(archived.operations)).toEqual(all);
+    expect(await cli(server.url, apiToken, "permissions", [])).toMatchObject({
+      operations: tools.length,
+    });
+    expect(
+      await cli(server.url, apiToken, "permissions", ["--legacy"]),
+    ).toMatchObject({ operations: all.length });
     expect(
       await cli(server.url, apiToken, "describe", ["get_content_activity"]),
     ).toMatchObject({
@@ -1565,6 +1572,10 @@ test("56 · read-only REST, CLI and MCP match the project overview, activity, pr
     const { connect, tools, post, run, headers } = session;
     const read = await connect(rest, "prompts");
     const { call } = await tools("prompts");
+    const denied = { code: "INSUFFICIENT_SCOPE", requiredScope: "publication" };
+    expect(await post(read, "get_publication", {}, 403)).toEqual(denied);
+    expect((await call("get_publication", {}, 403)).result).toEqual(denied);
+    await run(read, "publish", ["status", article.id], "login --scopes publication");
     const dashboard = async (path: string) => {
       const response = await app.request(
         `${rest}/workspaces/${workspaceId}/projects/${projectId}${path}`,
@@ -2697,6 +2708,42 @@ test("60I and 60L · direct research is bounded and hands an authorized public f
     const research = (...args: string[]) => invoke(grant, "research", ...args);
     const query = "monthly bank reconciliation";
     const fixture = session.fixtures[0];
+    const diagnosis = await invoke(grant, "doctor", "--for", "research");
+    expect(diagnosis.ready).toBe(true);
+    expect(diagnosis.findings).toContainEqual(
+      expect.objectContaining({
+        component: "saved research",
+        required: true,
+        status: "pass",
+      }),
+    );
+    expect(diagnosis.findings).toContainEqual(
+      expect.objectContaining({
+        component: "provider dataforseo",
+        required: false,
+        status: "blocked",
+      }),
+    );
+    const savedOnly = await invoke(
+      grant,
+      "doctor",
+      "--for",
+      "research",
+      "--saved-only",
+      "--sources",
+      "openseo",
+    );
+    expect(savedOnly).toMatchObject({
+      ready: true,
+      sources: ["openseo"],
+      savedOnly: true,
+    });
+    expect(savedOnly.findings).toContainEqual(
+      expect.objectContaining({ component: "OpenSEO", required: false }),
+    );
+    expect(savedOnly.findings).not.toContainEqual(
+      expect.objectContaining({ component: "provider dataforseo" }),
+    );
     const plan = await research(
       "plan",
       "--topic",
@@ -2719,6 +2766,13 @@ test("60I and 60L · direct research is bounded and hands an authorized public f
       costMicros: 0,
     });
     const { country, language } = plan.plan;
+    await session.run(
+      grant,
+      "research",
+      ["run", "--plan", plan.id],
+      "matching OpenSEO report",
+    );
+    expect((await research("notes")).notes).toHaveLength(1);
     const observedAt = new Date().toISOString();
     const report = {
       kind: "neatseo.import.v1",
@@ -2754,6 +2808,42 @@ test("60I and 60L · direct research is bounded and hands an authorized public f
       research("import", "--json", JSON.stringify(report), "--confirm");
     const imported = await save();
     expect(await save()).toMatchObject({ id: imported.id, reused: true });
+    const hybrid = await research(
+      "plan",
+      "--topic",
+      query,
+      "--sources",
+      "auto",
+      "--saved-only",
+    );
+    const combined = await research(
+      "run",
+      "--plan",
+      hybrid.id,
+      "--reports",
+      imported.id,
+    );
+    expect(combined.reportIds).toEqual([imported.id]);
+    expect(combined.findings).toContainEqual(report.findings[0]);
+    expect(combined.coverage.native).toMatchObject({ matching: 0 });
+    expect(combined.coverage.importedUsage).toMatchObject({ reports: 1 });
+    expect((await research("inspect", combined.id)).notes.findings).toEqual(
+      combined.findings,
+    );
+    const restrictedPlan = await research(
+      "plan",
+      "--topic",
+      query,
+      "--sources",
+      "inventory",
+      "--saved-only",
+    );
+    await session.run(
+      grant,
+      "research",
+      ["run", "--plan", restrictedPlan.id, "--reports", imported.id],
+      "Report scope or dates differ from the plan",
+    );
     const run = await research(
       "run",
       "--plan",
@@ -3431,6 +3521,259 @@ test("60D · CLI scan cancellation, retry and business profile receipts survive 
   }
 }, 60000);
 
+async function googleSession() {
+  const work = workspaceService(database, owner);
+  const { id: workspaceId } = await work.createWorkspace("Google reporting");
+  const { id: projectId } = await work.createProject(workspaceId, "Studio");
+  await siteService(database, owner, workspaceId, projectId).add({
+    url: studio,
+  });
+  const session = await agentSession(app, workspaceId, projectId);
+  const google = googleService(database, owner, workspaceId, projectId, vault);
+  const secret = randomUUID();
+  const grantId = await google.connect(
+    {
+      subject: randomUUID(),
+      email: owner.email,
+      accessToken: randomUUID(),
+      refreshToken: secret,
+      expiresAt: new Date(Date.now() + 60_000),
+      services: ["search", "analytics"],
+      scopes: ["webmasters.readonly", "analytics.readonly"],
+    },
+    ["search", "analytics"],
+  );
+  const property = {
+    id: studio,
+    name: "Studio",
+    siteUrl: studio,
+    timeZone: "America/Los_Angeles",
+    streamId: null,
+    service: "search" as const,
+  };
+  const linkId = await google.link(grantId, property);
+  return { ...session, work, google, grantId, secret, property, linkId };
+}
+
+test("60R · live Search Console reads share dashboard validation, access and private receipts", async () => {
+  const s = await googleSession();
+  try {
+    const read = await s.connect(rest, "prompts");
+    const { call, client } = await s.tools("prompts");
+    const name = "get_live_search_performance";
+    const tools = (await client.listTools()).tools;
+    expect(tools.find((tool) => tool.name === name)?.annotations).toMatchObject(
+      {
+        readOnlyHint: true,
+      },
+    );
+    const base =
+      rest + "/workspaces/" + s.workspaceId + "/projects/" + s.projectId;
+    for (const page of [
+      undefined,
+      studio + "guide",
+      "https://other.invalid/guide",
+    ]) {
+      const filters = {
+        country: "usa",
+        device: "MOBILE",
+        ...(page && { page, from: "2026-01-01" }),
+      };
+      const query = "?" + new URLSearchParams(filters);
+      const dashboard = await app.request(
+        base + "/google/search/live" + query,
+        { headers: s.headers },
+      );
+      const response = await app.request(rest + "/agent/" + name + query, {
+        headers: bearer(read),
+      });
+      const status = page && !page.startsWith(studio) ? 400 : 409;
+      expect(response.status).toBe(status);
+      expect(dashboard.status).toBe(status);
+      expect(response.headers.get("Cache-Control")).toBe("private, no-store");
+      expect(response.headers.get("X-Neatseo-Receipt")).toBeString();
+      const result = await dashboard.json();
+      expect(await response.json()).toEqual(result);
+      expect((await call(name, filters, status)).result).toEqual(result);
+    }
+    await s.post(read, name, { from: "2026-01-01" }, 400);
+    await s.post(read, name, { country: "US" }, 400);
+    await s.post(read, name, { range: "30" }, 400);
+    await s.run(
+      read,
+      "analytics",
+      ["live", "--device", "MOBILE"],
+      "GOOGLE_RECONNECT",
+    );
+    await s.run(
+      read,
+      "analytics",
+      ["search", "--live", "--page", "https://other.invalid/guide"],
+      "INVALID_INPUT",
+    );
+  } finally {
+    await s.close();
+  }
+}, 30000);
+
+test("60E · Google consent pins replacements and revocation to reviewed project links", async () => {
+  const s = await googleSession();
+  try {
+    const { google, grantId, linkId } = s;
+    const setup = await s.connect(rest, "setup");
+    const reader = await s.connect(rest, "search");
+    const { call, client } = await s.tools("setup");
+    const tools = (await client.listTools()).tools;
+    for (const name of [
+      "select_google_property",
+      "unlink_google_property",
+      "revoke_google_grant",
+    ]) {
+      expect(
+        tools.find((tool) => tool.name === name)?.annotations,
+      ).toMatchObject({
+        readOnlyHint: false,
+        destructiveHint: true,
+      });
+      await s.post(reader, name, {}, 403);
+      await call(name, {}, 400);
+    }
+    const analytics = {
+      ...s.property,
+      service: "analytics" as const,
+      id: "42",
+      streamId: "54",
+    };
+    const stream = await google.link(grantId, analytics);
+    const select = [
+      "analytics",
+      "select",
+      "--grant-id",
+      grantId,
+      "--id",
+      analytics.id,
+      "--stream-id",
+      "98",
+    ];
+    const preview = await s.run(setup, "google", select);
+    expect(preview).toMatchObject({
+      dryRun: true,
+      current: { id: stream },
+      input: { confirmedLinkId: stream, grantId, service: "analytics" },
+    });
+    await s.run(
+      setup,
+      "google",
+      [...select, "--confirm"],
+      "--confirmed-link-id",
+    );
+    const changed = await call(
+      "select_google_property",
+      { ...preview.input, confirmedLinkId: linkId },
+      409,
+    );
+    expect(changed.result.code).toBe("GOOGLE_LINKS_CHANGED");
+    expect(
+      (await s.post(setup, "select_google_property", preview.input, 409)).code,
+    ).toBe("GOOGLE_RECONNECT");
+
+    const revoke = ["revoke", "--grant-id", grantId];
+    const review = await s.run(setup, "google", revoke);
+    expect(review.dryRun).toBeTrue();
+    expect(review.input.confirmedLinkIds.sort()).toEqual(
+      [linkId, stream].sort(),
+    );
+    expect(JSON.stringify(review)).not.toContain(s.secret);
+    await s.run(
+      setup,
+      "google",
+      [...revoke, "--confirm"],
+      "--confirmed-link-ids",
+    );
+    await s.run(
+      setup,
+      "google",
+      [...revoke, "--confirmed-link-ids", linkId, "--confirm"],
+      "links have changed",
+    );
+    await s.post(
+      setup,
+      "revoke_google_grant",
+      { grantId, confirmedLinkIds: [stream], confirm: true },
+      409,
+    );
+    await call(
+      "revoke_google_grant",
+      { grantId, confirmedLinkIds: [stream, stream], confirm: true },
+      400,
+    );
+
+    const other = await s.work.createProject(s.workspaceId, "Private project");
+    const outside = googleService(
+      database,
+      owner,
+      s.workspaceId,
+      other.id,
+      vault,
+    );
+    const hidden = await outside.link(grantId, s.property);
+    const status = await s.run(setup, "google", ["status"]);
+    expect(status.grants).toMatchObject([{ id: grantId, canRevoke: false }]);
+    for (const value of [s.secret, hidden, other.name])
+      expect(JSON.stringify(status)).not.toContain(value);
+    await s.run(setup, "google", revoke, "exclusively by this project");
+    const shared = await call(
+      "revoke_google_grant",
+      {
+        ...review.input,
+        confirmedLinkIds: [linkId, stream, hidden],
+      },
+      409,
+    );
+    expect(shared.result.code).toBe("GOOGLE_GRANT_SHARED");
+    await s.post(
+      setup,
+      "unlink_google_property",
+      { linkId: hidden, confirm: true },
+      404,
+    );
+    const unlink = ["unlink", "--link-id", stream];
+    expect(await s.run(setup, "google", unlink)).toMatchObject({
+      dryRun: true,
+      current: { id: stream },
+    });
+    expect((await google.status()).links).toHaveLength(2);
+    expect(await s.run(setup, "google", [...unlink, "--confirm"])).toEqual({
+      unlinked: true,
+      linkId: stream,
+    });
+    const replacement = await google.link(grantId, analytics);
+    const replay = await call(
+      "unlink_google_property",
+      { linkId: stream, confirm: true },
+      200,
+    );
+    expect(replay.result).toEqual({ unlinked: true, linkId: stream });
+    expect((await google.status()).links).toMatchObject([
+      { id: replacement },
+      { id: linkId },
+    ]);
+    expect((await outside.status()).links).toMatchObject([{ id: hidden }]);
+    const history = await s.post(
+      setup,
+      "get_operation_history",
+      { id: shared.id },
+      200,
+    );
+    expect(history.activity).toMatchObject([
+      { operation: "revoke_google_grant", status: 409, transport: "MCP" },
+    ]);
+    expect(JSON.stringify(history)).not.toContain(hidden);
+  } finally {
+    await s.close();
+  }
+}, 30000);
+
 test("60E · CLI checks missing installations, Google access and duplicate reporting requests", async () => {
   const stop = await withAgentWorkflows();
   const s = await agentProject("live");
@@ -3440,7 +3783,6 @@ test("60E · CLI checks missing installations, Google access and duplicate repor
     const token = await s.connect(rest, "setup publication automation");
     const run = (command: string, ...args: string[]) =>
       s.run(token, command, [...args, "--format", "json"]);
-    const { googleService } = await import("@repo/db");
     const google = googleService(
       database,
       owner,
@@ -4826,6 +5168,53 @@ test("60I and 60L · native history IDs load all pages for inspection, export an
     expect(saved.findings).toMatchObject([
       { query: topic, volume: candidates.at(-1)!.volume, reference: runId },
     ]);
+    const observedAt = new Date().toISOString();
+    const reportId = randomUUID();
+    const report = await research(
+      "import",
+      "--json",
+      JSON.stringify({
+        kind: "neatseo.import.v1",
+        projectId: session.projectId,
+        site: studio,
+        ...input.market,
+        device: "all",
+        source: "openseo",
+        reportId,
+        usage: "public",
+        credits: 2,
+        observedAt,
+        requested: [topic],
+        findings: [
+          {
+            query: topic,
+            source: "openseo",
+            reference: reportId,
+            observedAt,
+            status: "observed",
+            url: "https://public.example.org/method",
+            position: 1,
+          },
+        ],
+      }),
+      "--confirm",
+    );
+    const combined = await research("run", "--plan", plan.id, "--reports", report.id);
+    expect(combined.coverage.native).toMatchObject({ id: runId });
+    expect(combined.coverage.importedUsage).toMatchObject({
+      recordedOpenSeoCredits: 2,
+      unreportedCosts: 1,
+    });
+    expect(combined.candidates).toMatchObject([
+      {
+        query: topic,
+        volume: candidates.at(-1)!.volume,
+        external: ["https://public.example.org/method"],
+        action: "create",
+      },
+    ]);
+    expect(combined.findings).toHaveLength(2);
+    expect(combined.receipts).toEqual([]);
   } finally {
     await session.close();
     await sql.close();
@@ -5575,7 +5964,6 @@ test("60 confirmed · template choice, article proposal and alert refresh surviv
       keyword,
       status: "pending",
     });
-    const { googleService } = await import("@repo/db");
     const google = googleService(
       database,
       owner,

@@ -3,8 +3,8 @@ import { CliError } from "./session";
 
 const scopes = {
   read: "project, website, queue, research history, rankings and reports",
-  setup: "website setup and verification",
-  credentials: "manage project provider keys over the CLI or REST",
+  setup: "website setup, verification, sanitized traffic imports and changing, unlinking or revoking Google connections",
+  credentials: "manage project provider keys and traffic collection keys over the CLI or REST",
   context: "private sources, facts, excerpts, versions and activity",
   sources:
     "select links with context and setup permission, sync, pause, resume and disconnect sources",
@@ -24,6 +24,24 @@ const scopes = {
 };
 const supportedScopes = new Set(Object.keys(scopes));
 
+export function permissionHint(data: unknown, mcp: boolean) {
+  const scope =
+    data && typeof data === "object" && "requiredScope" in data
+      ? data.requiredScope
+      : undefined;
+  if (typeof scope !== "string" || !supportedScopes.has(scope))
+    return "Check project permissions and request the required scope.";
+  if (mcp && scope === "credentials")
+    return "Manage credentials through the CLI or REST API.";
+  const command = mcp ? "mcp setup" : "login";
+  return (
+    "This operation requires " + scope + " access. " +
+    (mcp ? "Disconnect the current MCP grant first. " : "") +
+    "Use neatseo " + command + " --scopes " + scope +
+    " and include any other scopes you want to keep."
+  );
+}
+
 export const help = `Neatseo CLI · SEO automation
 
 From the repository, use bun run neatseo in place of neatseo.
@@ -32,6 +50,13 @@ Start here
   neatseo init --no-open
   neatseo whoami
   neatseo doctor --live
+  neatseo doctor --for research --saved-only --sources openseo
+  neatseo doctor skills --json -
+  neatseo google status
+  neatseo google unlink --link-id <id> --dry-run
+  neatseo google revoke --grant-id <id> --dry-run
+  neatseo analytics live [--page <url> --from <date>]
+  neatseo analytics realtime
   neatseo setup resume
   neatseo commands --search research
   neatseo describe visibility plan
@@ -45,7 +70,14 @@ Start here
   neatseo templates preview --topic "<topic>"
   neatseo articles create --topic "<topic>" --outline-only --dry-run
   neatseo publish status <article-id>
+  neatseo publish screenshot <article-id> [--refresh]
   neatseo performance article <article-id>
+  neatseo traffic collectors
+  neatseo traffic report --days 7
+  neatseo traffic issue --hostname <domain> --collection worker|logs --key-out <new-file>
+  neatseo traffic rotate --hostname <domain> --issued-at <timestamp> --key-out <new-file>
+  neatseo traffic revoke --hostname <domain> --issued-at <timestamp>
+  neatseo traffic import --file <sanitized-batch.json>
 
 Connect one project
   neatseo login [--url http://localhost:3100] [--no-open]

@@ -14,6 +14,7 @@ import { CliError } from "./session";
 export const analyticsCommands: Record<string, string> = {
   "analytics overview": "get_search_performance",
   "analytics search": "get_search_performance",
+  "analytics live": "get_live_search_performance",
   "analytics queries": "get_search_performance",
   "analytics pages": "get_search_performance",
   "analytics traffic": "get_project_traffic",
@@ -147,6 +148,19 @@ export async function analytics(
   };
   switch (group) {
     case "analytics": {
+      if (verb === "live" || (verb === "search" && args.live === true)) {
+        if (verb === "search") delete args.live;
+        select(args, ["country", "device", "page", "from"]);
+        if (args.from && !args.page)
+          throw new CliError("Use --from with --page for a page report.");
+        return decorate(
+          "get_live_search_performance",
+          args,
+          args.page
+            ? "Final Search Console clicks, impressions and queries for this page. The dashboard can reuse a recent report. Check checkedAt and the returned date range."
+            : "The latest rolling 24 hours compared with the preceding 24 hours. Recent Search Console hours can be incomplete. Check asOf and the number of reported hours.",
+        );
+      }
       if (verb === "realtime") {
         select(args, []);
         return decorate(

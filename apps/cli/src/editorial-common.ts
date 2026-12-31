@@ -56,7 +56,7 @@ export function render(value: unknown) {
 }
 export type Fields = Record<string, unknown>;
 const booleanFields = new Set([
-  "savedOnly", "shadow", "ignoreDead", "watch", "dryRun", "confirm",
+  "savedOnly", "shadow", "ignoreDead", "watch", "dryRun", "confirm", "refresh",
   "outlineOnly", "outlineMarkdown", "history", "draftOnly", "writeNow", "locked",
 ]);
 export function validateControls(input: Fields) {

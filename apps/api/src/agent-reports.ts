@@ -57,14 +57,14 @@ function preferences(state: NotificationDashboard) {
   };
 }
 
-const periodInput = {
+export const periodInput = {
   from: searchFilters.shape.from,
   to: searchFilters.shape.to,
   days: z.coerce.number().int().min(1).max(800).optional(),
   timeZone: reportQuery.shape.timeZone,
 };
 const dates = z.strictObject(periodInput);
-async function period(c: AgentContext, v: z.output<typeof dates>) {
+export async function period(c: AgentContext, v: z.output<typeof dates>) {
   if (!!v.from !== !!v.to || (v.from && v.days !== undefined))
     throw new WorkspaceError(400, "INVALID_INPUT");
   const timeZone =

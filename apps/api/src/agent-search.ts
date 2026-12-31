@@ -16,6 +16,7 @@ import {
   scope,
   type AgentContext,
 } from "./agent-definition";
+import { projectLiveSearch } from "./google-routes";
 import { discover, googleAccess } from "./setup-google";
 
 const urls = z.array(z.string().min(1).max(2048)).max(500).optional();
@@ -78,6 +79,27 @@ export const searchOperations = [
         throw new WorkspaceError(409, "GOOGLE_LINKS_CHANGED");
       return { property: link.property, result };
     },
+  ),
+  operation(
+    "get_live_search_performance",
+    "Read the latest Search Console rolling 24-hour comparison, or pass a project page URL for final daily results and queries since publication or a specified start date. Uses Google quota and the dashboard cache.",
+    z
+      .strictObject({
+        country: searchFilters.shape.country,
+        device: searchFilters.shape.device,
+        page: z.url().max(2048).optional(),
+        from: searchFilters.shape.from,
+      })
+      .refine(({ page, from }) => !from || !!page),
+    "read",
+    (c, { page, ...filters }) =>
+      projectLiveSearch(
+        ...scope(c),
+        googleService(...scope(c), c.vaultKey),
+        c.reporting,
+        page ?? null,
+        filters,
+      ),
   ),
   operation(
     "get_search_performance",

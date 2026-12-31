@@ -1,5 +1,5 @@
 export const skillName = "launch-app-seo";
-export const skillVersion = "1.0.0";
+export const skillVersion = "1.0.1";
 
 export const entry = `---
 name: launch-app-seo
@@ -8,7 +8,7 @@ description: Use the Neatseo CLI to investigate website search demand, compare p
 
 # Website research with Neatseo
 
-Start with neatseo --version, neatseo whoami and neatseo doctor --for research. Check neatseo commands --format json and neatseo describe <operation> before using unfamiliar operations. Resolve the exact project, site and market. A Git remote or a saved note grants no permissions.
+Start with neatseo --version, neatseo whoami and neatseo doctor --for research. Use --saved-only and the requested --sources for a saved investigation. Check neatseo doctor --for research --native before starting paid native research. Check neatseo commands --format json and neatseo describe <operation> before using unfamiliar operations. Resolve the exact project, site and market. A Git remote or a saved note grants no permissions.
 
 Read references/intake.md. Load only the next relevant file in references. See manifest.json for provenance and exclusions. For missing access, continue independent work and state the exact check still open.
 
@@ -84,17 +84,17 @@ Reconcile requested terms against returned rows and unexpected results. Keep raw
       "No implicit project creation, billing initialization, report sharing or recurring purchases.",
     check:
       "Reuse an existing report, then disconnect the agent and resume with its authorized import.",
-    body: `Use the host's currently advertised OpenSEO MCP tools and schemas. No connector is needed for saved Neatseo research. If OpenSEO alone is required and inaccessible, stop that portion. Never paste tokens into a command or send private notes to an external workspace.
+    body: `Use the host's currently advertised OpenSEO MCP tools and schemas. Run neatseo skills doctor --json - with the host's tools array, authorized boolean and matchingProjects array of authorized project IDs. Use only known metadata. Leave unknown values out and avoid calling any provider to run diagnostics. No connector is needed to import a permitted export. If OpenSEO alone is required and inaccessible, stop that portion. Never paste tokens into a command or send private notes to an external workspace.
 
 1. Confirm the approved account and scopes. Even whoami may initialize billing. Use list_projects to resolve the correct website, path and market. Disambiguate similar domains. Creating a project needs separate consent.
-2. Inspect get_project_context, list_reports, get_report and list_saved_keywords. Retain the report ID, dates and original market. Check saved Neatseo evidence for overlap.
+2. Inspect saved Neatseo evidence first. Check get_project_context, list_reports, get_report and list_saved_keywords for permitted matches. Retain the report ID, dates and original market. In automatic mode compare coverage, age and cost for each gap. Avoid buying the same metric twice. For an explicit cross-check, explain the additional request and label both sources.
 3. Bind country, location, language, device, cutoff and sample depth. Use search_serp_locations for an approved local place. Record which metrics are national. Estimate all calls including retries in provider units and check the overall authorized cap. Never split requests to bypass confirmation.
 4. Pilot research_keywords with one seed. Expand within the current per-call limit. Record row count, source, fallback, success, partial or failed status per seed. Track meta.runId, creditsCharged and creditsRemaining. Stop on uncertain cost.
 5. Reject irrelevant namesakes or tasks. Try a revised buyer phrase within budget. Count genuinely new tasks separately from variants.
 6. Use get_keyword_metrics for missing, stale or explicitly requested terms. Preserve volume, trend, intent and difficulty separately. Match every request to a result, unknown, failed or omitted row. Avoid summing shared variant volumes.
 7. Check get_serp_results for exact ranking URLs, features, query status, dates, depth and device. Verify relevant pages directly before attributing a gap.
 8. For relevant overlaps inspect get_ranked_keywords with exact_url scope, find_serp_competitors and get_domain_overview when authorized. Use domain strength only as context.
-9. Preview a normalized report using neatseo research import --json - before saving it with --confirm. Use the import schema printed by neatseo research import. Compare the site, project, market, date, provider IDs and receipts. Record the saved ID. Retrying the same submission reuses the saved report. Inspect this record before repeating any lookup. Save or update a hosted report only under separate approval, then read it back.`,
+9. Preview a normalized report using neatseo research import --json - before saving it with --confirm. Use the import schema printed by neatseo research import. Compare the site, project, market, date, provider IDs and receipts. Record the saved ID. Retrying the same submission reuses the saved report. Run neatseo research run --plan <plan> --reports <saved-id> --dry-run with an automatic plan or an explicit allowlist containing openseo. Review missing terms and exclusions before saving the run. Inspect this record before repeating any lookup. Save or update a hosted report only under separate approval, then read it back.`,
   },
   visibility: {
     stages: "6, 15",

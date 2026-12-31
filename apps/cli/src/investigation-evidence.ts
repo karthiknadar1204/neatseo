@@ -345,8 +345,7 @@ export async function collectEvidence(
     mixedSources(plan) &&
     !plan.from &&
     !plan.to &&
-    !receipts.length &&
-    !reports.length
+    !receipts.length
   )
     await attempt("dataforseo", async () => {
       const { runs } = await get<{ runs: SavedRun[] }>("get_research", {
@@ -577,14 +576,11 @@ export async function collectEvidence(
       scope: "Review comparable samples before acting.",
     };
   });
-  for (const source of ["openseo", "public", "import"] as const) {
-    if (usable.has(source) && !reports.some((r) => r.source === source))
-      warnings.push(
-        "Supply a compatible " +
-          source +
-          " report with research import. No substitute was purchased.",
-      );
-  }
+  if (usable.has("openseo") && !reports.some((r) => r.source === "openseo"))
+    coverage.openseo = {
+      reports: 0,
+      next: "Attach a matching saved OpenSEO report with --reports. No live lookup was requested.",
+    };
   if (!evidence.length)
     warnings.push(
       "No matching evidence. Inspect the coverage, revise your terms or supply a compatible report.",

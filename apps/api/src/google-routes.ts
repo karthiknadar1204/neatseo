@@ -19,6 +19,7 @@ import {
   googleWindow,
   resourceId,
   type CurrentUser,
+  type SearchFilters,
 } from "@repo/contracts";
 import {
   googleService,
@@ -389,46 +390,16 @@ export function googleRoutes(
     if (!query.success || (page !== undefined && (!page || page.length > 2048)))
       return c.json({ code: "INVALID_INPUT" }, 400);
     const { actor, workspaceId, projectId, google } = c.var;
-    const service = searchService(database, actor, { workspaceId, projectId });
-    const { link, published } = await service.active(page ?? null);
-    const scope = [workspaceId, projectId, link.grantId, link.id].join(":");
-    const result = await googleAccess(
+    const result = await projectLiveSearch(
+      database,
+      actor,
+      workspaceId,
+      projectId,
       google,
       config,
-      link.grantId,
-      "search",
-      false,
-      async (token) => {
-        if (!page) return freshSearch(token, link.property, scope, query.data);
-        const now = new Date().toISOString();
-        const requested =
-          query.data.from ?? (published ? searchDate(published) : null);
-        const from = requested
-          ? [requested, articleSince(null, now)].sort()[1]!
-          : articleSince(null, now);
-        if (from > now.slice(0, 10))
-          throw new WorkspaceError(400, "INVALID_INPUT");
-        const stats = await articleStats(
-          token,
-          link.property,
-          scope,
-          page,
-          from,
-          query.data,
-        );
-        return {
-          ...stats,
-          days: articleSeries(
-            [],
-            stats.days,
-            requested ?? published,
-            stats.checkedAt,
-          ),
-        };
-      },
+      page ?? null,
+      query.data,
     );
-    if ((await service.active(page ?? null)).link.id !== link.id)
-      throw new WorkspaceError(409, "GOOGLE_RECONNECT");
     c.header("Cache-Control", "private, no-store");
     return c.json(result);
   });
@@ -502,6 +473,59 @@ export function googleRoutes(
     );
   });
   return api;
+}
+
+export async function projectLiveSearch(
+  database: Database,
+  actor: CurrentUser,
+  workspaceId: string,
+  projectId: string,
+  google: Store,
+  config: Reporting,
+  page: string | null,
+  filters: SearchFilters,
+) {
+  const service = searchService(database, actor, { workspaceId, projectId });
+  const { link, published } = await service.active(page);
+  const scope = [workspaceId, projectId, link.grantId, link.id].join(":");
+  const result = await googleAccess(
+    google,
+    config,
+    link.grantId,
+    "search",
+    false,
+    async (token) => {
+      if (!page) return freshSearch(token, link.property, scope, filters);
+      const now = new Date().toISOString();
+      const requested =
+        filters.from ?? (published ? searchDate(published) : null);
+      const from = requested
+        ? [requested, articleSince(null, now)].sort()[1]!
+        : articleSince(null, now);
+      if (from > now.slice(0, 10))
+        throw new WorkspaceError(400, "INVALID_INPUT");
+      const stats = await articleStats(
+        token,
+        link.property,
+        scope,
+        page,
+        from,
+        filters,
+      );
+      return {
+        ...stats,
+        days: articleSeries(
+          [],
+          stats.days,
+          requested ?? published,
+          stats.checkedAt,
+        ),
+      };
+    },
+  );
+  if ((await service.active(page)).link.id !== link.id)
+    throw new WorkspaceError(409, "GOOGLE_RECONNECT");
+  return result;
 }
 
 export async function projectRealtime(

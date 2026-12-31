@@ -1,9 +1,9 @@
-import { readWithRetry } from "./database-read";
 import { ranks } from "./agent-keywords";
 import { noteOperations } from "./agent-notes";
 import { jobOperations } from "./agent-jobs";
 import { editorialOperations } from "./agent-editorial";
 import { ownerOperations } from "./agent-owner";
+import { liveScreenshot } from "./live-screenshot";
 import {
   defaultOverviewPeriod,
   overviewPeriods,
@@ -170,11 +170,8 @@ async function requestInventory(
 async function readOverview(c: AgentContext) {
   const { workflows, githubConfigured } = c;
   const workflowsReady =
-    !!workflows?.setup &&
-    (await readWithRetry(() => workflows.health())) === "ready";
-  return readWithRetry(() =>
-    content(c).overview({ githubConfigured, workflowsReady }),
-  );
+    !!workflows?.setup && (await workflows.health()) === "ready";
+  return content(c).overview({ githubConfigured, workflowsReady });
 }
 
 export const contentOperations = [
@@ -186,16 +183,16 @@ export const contentOperations = [
     async (c, { range }) => {
       const [overview, data] = await Promise.all([
         readOverview(c),
-        readWithRetry(() => content(c).dashboard()),
+        content(c).dashboard(),
       ]);
       const { schedule, counts, nextId } = data;
       const [writing, rankings] = await Promise.all([
         schedule.cycle.articleId &&
         !schedule.cycle.verified &&
         !overview.seo?.releases.length
-          ? readWithRetry(() => articles(c).dashboard())
+          ? articles(c).dashboard()
           : null,
-        overview.site ? readWithRetry(() => ranks(c, {})) : null,
+        overview.site ? ranks(c, {}) : null,
       ]);
       const period =
         overviewPeriods.find((days) => String(days) === range) ??
@@ -561,6 +558,24 @@ export const contentOperations = [
       id
         ? publication(c, id)
         : { publishing: (await articles(c).dashboard()).publishing },
+  ),
+  operation(
+    "get_article_live_screenshot",
+    "Read the verified live article as a base64 JPEG with its capture time. Set refresh to request a new screenshot. Repeated refreshes share the capture for 30 seconds. A null shot means the page could not be captured.",
+    z.strictObject({
+      id: z.uuid(),
+      refresh: z.union([z.boolean(), z.enum(["true", "false", "1", "0"])]).optional(),
+    }),
+    "read",
+    async (c, { id, refresh }) => {
+      const target = await articles(c).livePreview(id);
+      const shot = await liveScreenshot(
+        c.projectId,
+        target,
+        refresh === true || refresh === "true" || refresh === "1",
+      );
+      return { shot };
+    },
   ),
   operation(
     "get_article_capture",

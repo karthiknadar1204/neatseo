@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { spawn, spawnSync } from "node:child_process";
 import { once } from "node:events";
-import { existsSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { mkdtemp, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,6 +16,16 @@ test.use({ trace: "off" });
 
 for (const permission of [
   null,
+  {
+    scope: "setup",
+    access: "Manage website setup",
+    operation: "rename_project",
+  },
+  {
+    scope: "credentials",
+    access: "Manage provider and traffic collection credentials",
+    operation: "remove_provider_key",
+  },
   {
     scope: "context",
     access: "Read private business context",
@@ -33,13 +43,15 @@ for (const permission of [
   },
   {
     scope: "prompts",
-    access: "Create draft buyer questions",
-    operation: "create_prompt",
+    access: "Manage AI visibility questions",
+    operation: "import_visibility_questions",
+    archived: "create_prompt",
   },
   {
     scope: "checks",
-    access: "Run AI monitoring checks",
-    operation: "start_check",
+    access: "Run and schedule AI visibility checks",
+    operation: "run_visibility",
+    archived: "start_check",
   },
   {
     scope: "suggestions",
@@ -90,14 +102,18 @@ for (const permission of [
 ]) {
   const scopes = permission ? ["read", permission.scope] : ["read"];
   const access = permission?.access ?? "Read project";
-  const legacy =
-    permission?.scope === "checks" || permission?.scope === "prompts";
+  const requested = permission?.archived
+    ? ["read", "prompts", "checks"]
+    : scopes;
+  const missingScopes = requested.filter((scope) => !scopes.includes(scope));
   test(`56 · grant CLI access to ${access}, inspect activity and revoke it`, async ({
     page,
   }) => {
     test.setTimeout(60_000);
     const stop = await startApi("e2e-agents");
     const directory = await mkdtemp(join(tmpdir(), "neatseo-cli-"));
+    const savedGrants = () =>
+      readdirSync(directory).filter((file) => file.startsWith("grant-"));
     const args = ["--no-env-file", "src/index.ts"];
     const options = {
       cwd: new URL("../../apps/cli/", import.meta.url),
@@ -179,9 +195,7 @@ for (const permission of [
             "--no-open",
             "--url",
             baseURL,
-            ...(permission
-              ? ["--scopes", legacy ? "read,prompts,checks" : scopes.join(",")]
-              : []),
+            ...(permission ? ["--scopes", requested.join(",")] : []),
           ],
           options,
         );
@@ -207,10 +221,8 @@ for (const permission of [
             page.getByText(/Revoke access anytime in Settings/),
           ).toBeVisible();
           await expect(page.getByRole("checkbox")).toHaveCount(
-            legacy ? 2 : permission ? 1 : 0,
+            requested.length - 1,
           );
-          if (!legacy)
-            await expect(page.getByText(/buyer questions/i)).toHaveCount(0);
           if (!permission) await fitsPhone(page);
           await choose(website);
           if (permission) {
@@ -222,7 +234,7 @@ for (const permission of [
             await expect(grant).not.toBeChecked();
             await grant.click();
             await expect(grant).toBeChecked();
-            if (legacy)
+            if (missingScopes.length)
               await expect(
                 page.getByRole("checkbox", { checked: true }),
               ).toHaveCount(1);
@@ -243,7 +255,9 @@ for (const permission of [
           expect(JSON.parse(await output)).toMatchObject({
             connected: true,
             scopes,
+            missingScopes,
           });
+          expect(savedGrants()).toHaveLength(1);
         } finally {
           if (login.exitCode === null) login.kill();
         }
@@ -282,45 +296,44 @@ for (const permission of [
           "get_prospects",
         ])
           expect(names).not.toContain(hidden);
-        if (legacy) {
-          const archive = JSON.parse(cli("list", "--legacy").stdout);
-          expect(archive.operations).toContainEqual(
-            expect.objectContaining({
-              name: permission.operation,
-              write: permission.scope !== "context",
-            }),
-          );
-          expect(archive.operations).not.toContainEqual(
-            expect.objectContaining({
-              scope: permission.scope === "prompts" ? "checks" : "prompts",
-            }),
-          );
-        } else if (permission)
+        if (permission)
           expect(operations).toContainEqual(
             expect.objectContaining({
               name: permission.operation,
+              scope: permission.scope,
               write: permission.scope !== "context",
             }),
           );
         else expect(operations.every((op) => !op.write)).toBe(true);
-        expect(
-          JSON.parse(
-            cli(
-              "get_operation_history",
-              "--json",
-              JSON.stringify({ id: receipt }),
-            ).stdout,
-          ),
-        ).toMatchObject({
-          activity: [
-            {
-              id: receipt,
-              operation: "get_project",
-              status: 200,
-              transport: "REST",
-            },
-          ],
-        });
+        if (permission?.archived) {
+          const archive = JSON.parse(cli("list", "--legacy").stdout);
+          expect(archive.operations).toContainEqual(
+            expect.objectContaining({
+              name: permission.archived,
+              scope: permission.scope,
+              write: true,
+            }),
+          );
+          expect(archive.operations).not.toContainEqual(
+            expect.objectContaining({ scope: missingScopes[0] }),
+          );
+        }
+        const { activity } = JSON.parse(
+          cli(
+            "get_operation_history",
+            "--json",
+            JSON.stringify({ id: receipt }),
+          ).stdout,
+        );
+        expect(activity).toMatchObject([
+          {
+            id: receipt,
+            operation: "get_project",
+            status: 200,
+            transport: "REST",
+            createdAt: expect.any(String),
+          },
+        ]);
         if (permission?.scope === "context") {
           const visible = await page.request.get(api + "/business-context");
           await expect(visible).toBeOK();
@@ -368,7 +381,9 @@ for (const permission of [
         await expect(clients.getByText(access, { exact: true })).toBeVisible();
         if (permission?.scope !== "prompts")
           await expect(
-            clients.getByText("Create draft buyer questions"),
+            clients.getByText("Manage AI visibility questions", {
+              exact: true,
+            }),
           ).toHaveCount(0);
         if (!permission) await fitsPhone(page);
         await expect(
@@ -383,21 +398,26 @@ for (const permission of [
           ).toHaveCount(0);
           await button("Load older operations").click();
         }
-        const projectOp = history.getByText("get_project", { exact: true });
-        await expect(projectOp).toBeVisible();
-        await projectOp
+        const projectOp = history
+          .getByText("get_project", { exact: true })
           .locator("..")
+          .filter({
+            has: page.locator(`time[datetime="${activity[0].createdAt}"]`),
+          });
+        await projectOp
           .getByRole("button", { name: "Receipt", exact: true })
           .click();
-        await expect(history.getByText(receipt, { exact: true })).toBeVisible();
+        await expect(
+          projectOp.getByText(receipt, { exact: true }),
+        ).toBeVisible();
         await button("Revoke").click();
         await button("Revoke access").click();
         await expect(page.getByText("Revoked", { exact: true })).toBeVisible();
         const denied = cli("get_project");
-        expect(denied.status).toBe(1);
+        expect(denied.status).toBe(3);
         expect(denied.stderr).toContain("HTTP 401 UNAUTHORIZED");
         expect(JSON.parse(cli("logout").stdout)).toEqual({ connected: false });
-        expect(existsSync(join(directory, "session.json"))).toBe(false);
+        expect(savedGrants()).toHaveLength(0);
       });
     } finally {
       await stop();

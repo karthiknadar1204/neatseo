@@ -21,7 +21,7 @@ import { id, json } from "./validation";
 
 export const batchBytes = 96 * 1024;
 
-function validBatch(batch: SiteBatch) {
+export function validBatch(batch: SiteBatch) {
   return batch.events.every(({ kind, confidence, path, source }) => {
     if (!sourcesByKind[kind].includes(source)) return false;
     try {
