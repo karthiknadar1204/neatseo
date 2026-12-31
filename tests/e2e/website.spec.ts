@@ -226,6 +226,26 @@ test("a second project requires confirmation and its own proof for the same host
   });
 });
 
+test("a disconnected website profile read recovers without reloading General settings", async ({
+  owner,
+}) => {
+  const user = await owner.request.get("/api/v1/me");
+  await expect(user).toBeOK();
+  const { workspaceId, projectId, api } = project((await user.json()).id);
+  const path = api + "/site-profile";
+  let reads = 0;
+  await owner.route("**" + path, async (route) => {
+    if (route.request().method() === "GET" && ++reads === 1)
+      return route.abort("connectionreset");
+    await route.continue();
+  });
+  await owner.goto(`/settings?workspace=${workspaceId}&project=${projectId}`);
+  const site = owner.getByRole("region", { name: "Website", exact: true });
+  await expect(button(site, "Edit profile")).toBeVisible();
+  await expect(button(site, "Retry")).toHaveCount(0);
+  expect(reads).toBe(2);
+});
+
 test("a profile editor can keep a linked product and save the new name separately", async ({
   owner,
 }) => {

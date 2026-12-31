@@ -7,7 +7,8 @@ import {
 } from "@repo/contracts";
 import { and, eq, sql } from "drizzle-orm";
 import type { Database } from "./index";
-import { temporaryDatabaseError } from "./checkpoint";
+import { connectionFailure, temporaryDatabaseError } from "./checkpoint";
+import { setTimeout as delay } from "node:timers/promises";
 import { auditEvents, projects, workspaces } from "./workspace-schema";
 
 export type Tx = Parameters<Parameters<Database["db"]["transaction"]>[0]>[0];
@@ -61,28 +62,37 @@ export function tenant(database: Database, actor: CurrentUser) {
   function scoped<T>(
     workspaceId: string,
     projectId: string | null,
-    mode: "read" | "write",
+    mode: "read" | "write" | "read only",
     action: (tx: Tx, role: WorkspaceRole) => Promise<T>,
   ) {
+    const readOnly = mode === "read only";
     let started = false;
+    const run = async (tx: Tx) => {
+      await setScope(tx, actor.id, workspaceId, projectId ?? "portfolio", "");
+      if (mode === "write") {
+        await tx.execute(
+          sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId},0))`,
+        );
+      }
+      const [entry] = await tx
+        .select({ role: workspaceFields.role })
+        .from(workspaces)
+        .where(eq(workspaces.id, workspaceId));
+      const role = required(entry).role;
+      started = true;
+      return action(tx, role);
+    };
     const attempt = () =>
-      database.db.transaction(async (tx) => {
-        await setScope(tx, actor.id, workspaceId, projectId ?? "portfolio", "");
-        if (mode === "write") {
-          await tx.execute(
-            sql`select pg_advisory_xact_lock(hashtextextended(${workspaceId},0))`,
-          );
-        }
-        const [entry] = await tx
-          .select({ role: workspaceFields.role })
-          .from(workspaces)
-          .where(eq(workspaces.id, workspaceId));
-        const role = required(entry).role;
-        started = true;
-        return action(tx, role);
-      });
-    return attempt().catch((error) => {
-      if (started || !temporaryDatabaseError(error)) throw error;
+      database.db.transaction(
+        run,
+        readOnly ? { accessMode: "read only" } : undefined,
+      );
+    return attempt().catch(async (error) => {
+      const retry = started
+        ? readOnly && connectionFailure(error)
+        : temporaryDatabaseError(error);
+      if (!retry) throw error;
+      if (readOnly) await delay(250);
       return attempt();
     });
   }

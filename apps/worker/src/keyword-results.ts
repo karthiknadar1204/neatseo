@@ -51,11 +51,15 @@ export function keywordMetrics(
     const volume = count(info.search_volume) ? info.search_volume : null;
     if (expansion && !volume) continue;
     const previous = terms.get(keyword);
-    if (previous && (previous.volume ?? -1) >= (volume ?? -1)) continue;
     const difficulty =
       operation === "difficulty"
         ? row.keyword_difficulty
         : properties.keyword_difficulty;
+    const score = count(difficulty) && difficulty <= 100 ? difficulty : null;
+    if (previous && (previous.volume ?? -1) >= (volume ?? -1)) {
+      previous.difficulty ??= score;
+      continue;
+    }
     const intent = nested(
       data.search_intent_info ? data : row,
       "search_intent_info",
@@ -63,7 +67,7 @@ export function keywordMetrics(
     terms.set(keyword, {
       keyword,
       volume,
-      difficulty: count(difficulty) && difficulty <= 100 ? difficulty : null,
+      difficulty: score ?? previous?.difficulty ?? null,
       cpc: number(info.cpc),
       competition: number(info.competition),
       intent: text(intent.main_intent),

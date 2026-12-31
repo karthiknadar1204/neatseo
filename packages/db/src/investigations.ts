@@ -78,7 +78,7 @@ export function investigationService(
   const { scoped } = tenant(database, actor);
 
   async function load(tx: Tx, snapshotId: string) {
-    const report = await sourceData(tx, scope, snapshotId);
+    const report = await sourceData(tx, scope, snapshotId, "all");
     return { report, ...(await pageInventory(tx, scope, report)) };
   }
 

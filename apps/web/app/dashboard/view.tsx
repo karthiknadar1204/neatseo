@@ -25,7 +25,7 @@ import { Placeholder } from "./placeholders";
 import { AppShell } from "../app-shell";
 import { account, read } from "./api";
 import { History } from "./activity";
-import { Agents } from "./agents";
+import { Agents, agentSettings } from "./agents";
 import { OperatorDashboard } from "./operations";
 import { Checks, Details } from "./checks";
 import { SearchView } from "./search";
@@ -105,9 +105,23 @@ export async function WorkspacePage({
   const view = resolveView(route, query);
   if (article !== undefined && !resourceId.safeParse(article).success)
     notFound();
-  const [user, available] = await Promise.all([
+  if (
+    query.workspace !== undefined &&
+    !resourceId.safeParse(query.workspace).success
+  )
+    notFound();
+  const [user, available, projectList, connections] = await Promise.all([
     account(),
     read(workspacesPath, workspaces),
+    query.workspace
+      ? read(workspacePath(query.workspace) + "/projects", projects)
+      : null,
+    view === "agents" &&
+    query.workspace &&
+    query.project &&
+    resourceId.safeParse(query.project).success
+      ? agentSettings(query.workspace, query.project)
+      : undefined,
   ]);
   if (!user) redirect("/");
   const workspace =
@@ -139,7 +153,7 @@ export async function WorkspacePage({
       !resourceId.safeParse(query.context).success)
   )
     notFound();
-  const accessible = await read(api + "/projects", projects);
+  const accessible = projectList ?? (await read(api + "/projects", projects));
   if (!workspacePage && query.project === undefined) {
     if (!accessible[0]) redirect(websiteList(workspace.id));
     const destination = article ? "/articles/" + article : route;
@@ -256,6 +270,11 @@ export async function WorkspacePage({
           key={selected.id}
           workspaceId={workspace.id}
           project={selected}
+          response={
+            connections === undefined
+              ? await agentSettings(workspace.id, selected.id)
+              : connections
+          }
         />
       );
     } else if (view === "content") {

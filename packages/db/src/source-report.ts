@@ -54,6 +54,7 @@ export async function sourceData(
   tx: Tx,
   scope: ProviderScope,
   snapshotId: string,
+  selection: "all" | "owned-citations",
 ): Promise<SourceReport> {
   const [snapshot] = await tx
     .select({ company: siteProfiles.company })
@@ -80,6 +81,7 @@ export async function sourceData(
     ) v on true
     where snap.workspace_id=${scope.workspaceId} and snap.project_id=${scope.projectId}
       and snap.id=${snapshotId} and r->>'answered'='true'
+      ${selection === "owned-citations" ? sql`and r->>'owned' is distinct from 'false'` : sql.empty()}
     order by r->>'createdAt' desc,v.answer_id
   `);
   const report: SourceReport = {

@@ -169,7 +169,7 @@ export function siteService(
   }
 
   function access<T>(
-    mode: "read" | "write",
+    mode: "read only" | "write",
     action: (tx: Tx, manage: boolean) => Promise<T>,
   ) {
     return scoped(workspaceId, projectId, mode, async (tx, role) => {
@@ -337,5 +337,5 @@ export function siteService(
       return required(await state(tx, true));
     });
   }
-  return { add, save, issue, request, get: () => access("read", state) };
+  return { add, save, issue, request, get: () => access("read only", state) };
 }

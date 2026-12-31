@@ -22,6 +22,7 @@ export const keywordMarket = z.strictObject(market);
 export const keywordRequest = z.strictObject({
   ...market,
   operation: keywordOperation,
+  requireDifficulty: z.optional(z.literal(true)),
   keywords: terms,
   limit: z.int().check(z.minimum(1), z.maximum(1000)),
   depth: z.union([z.literal(10), z.literal(20), z.literal(30), z.literal(100)]),

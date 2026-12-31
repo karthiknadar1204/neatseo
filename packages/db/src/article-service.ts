@@ -271,7 +271,7 @@ export function articleService(
         when ${runs.status}='completed' and ${projection.review}='ready' and ${runs.draft}->>'markdown' is not null and ${latestManuscript}
         then jsonb_build_object(
           'markdown', ${runs.draft}->>'markdown',
-          'language', ${runs.input}#>>'{market,language}',
+          'language', coalesce(${runs.input}->>'writingLanguage',${runs.input}#>>'{template,language}',${runs.input}#>>'{market,language}'),
           'readyAt', coalesce(${runs.editorial}#>>'{revisions,-1,report,at}', ${runs.editorial}#>>'{revisions,-1,at}'),
           'svg', case when octet_length(${runs.draft}#>>'{cover,svg}') <= ${64 * 1024}
             then ${runs.draft}#>>'{cover,svg}' end
@@ -438,7 +438,7 @@ export function articleService(
           focus: sql<NonNullable<ArticleDetail["focus"]>>`jsonb_build_object(
             'intent',${runs.input}->>'intent','topic',${runs.input}#>>'{selection,suggestedTitle}',
             'rationale',${runs.input}#>>'{selection,rationale}', 'country',${runs.input}#>>'{market,country}',
-            'language',coalesce(${runs.input}->>'writingLanguage',${runs.input}#>>'{market,language}')) || jsonb_strip_nulls(jsonb_build_object('visibility',${runs.input}->'visibility'))`,
+            'language',coalesce(${runs.input}->>'writingLanguage',${runs.input}#>>'{template,language}',${runs.input}#>>'{market,language}')) || jsonb_strip_nulls(jsonb_build_object('visibility',${runs.input}->'visibility'))`,
           improvement: sql<
             ArticleDetail["improvement"]
           >`${runs.input}->'improvement'`,

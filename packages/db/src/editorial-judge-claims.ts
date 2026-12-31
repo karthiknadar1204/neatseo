@@ -25,6 +25,8 @@ import {
   editorialUnits,
   numberSupported,
   sourceMarker,
+  sourceLabel,
+  proseLabel,
   type ComparisonCell,
 } from "./editorial-check-numbers";
 import { belongsTo } from "./article-evidence-sources";
@@ -89,7 +91,7 @@ function citedExamples(unit: Claim, facts: Passage[]): Passage[] {
 
 const cleaned = (text: string) =>
   text
-    .replace(link, "$1")
+    .replace(link, proseLabel)
     .replace(/^\s*(?:[-*+>]|\d+[.)])\s+/u, "")
     .replace(/\*\*/g, "")
     .trim();
@@ -647,8 +649,7 @@ export function citationEdit(
   if (!unit.links.length) return unit.raw;
   const visible = unit.raw.replace(inlineCode, (m) => " ".repeat(m.length));
   const markers = [...visible.matchAll(link)];
-  const hosted = (m: RegExpMatchArray) =>
-    m[1] === URL.parse(m[2]!)?.hostname.replace(/^www\./, "");
+  const hosted = (m: RegExpMatchArray) => sourceLabel(m[1]!, m[2]!);
   const attributed = (m: RegExpMatchArray) => hosted(m) || sources?.has(m[2]!);
   const citation = markers.find(attributed);
   if (!citation) return unit.raw;

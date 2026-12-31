@@ -93,6 +93,12 @@ export function keywordPlan(input: KeywordInput): KeywordPlan {
           [volume, ">", 0],
           "and",
           [prefix + "keyword_properties.is_another_language", "=", false],
+          ...(input.requireDifficulty
+            ? [
+                "and",
+                [prefix + "keyword_properties.keyword_difficulty", ">=", 0],
+              ]
+            : []),
         ],
         order_by: [volume + ",desc"],
       },

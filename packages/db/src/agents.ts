@@ -26,7 +26,7 @@ export function agentStore(database: Database) {
   async function owned<T>(
     actor: CurrentUser,
     { workspaceId, projectId }: Project,
-    mode: "read" | "write",
+    mode: "read" | "read only" | "write",
     fn: (tx: Tx) => Promise<T>,
   ) {
     return tenant(database, actor).scoped(
@@ -270,10 +270,12 @@ export function agentStore(database: Database) {
     };
   }
   function history(actor: CurrentUser, scope: Project, query: HistoryQuery) {
-    return owned(actor, scope, "read", (tx) => eventsPage(tx, scope, query));
+    return owned(actor, scope, "read only", (tx) =>
+      eventsPage(tx, scope, query),
+    );
   }
   async function settings(actor: CurrentUser, scope: Project) {
-    return owned(actor, scope, "read", async (tx) => {
+    return owned(actor, scope, "read only", async (tx) => {
       const entries = await tx
         .select({
           id: grants.id,

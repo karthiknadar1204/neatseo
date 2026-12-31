@@ -1019,7 +1019,8 @@ async function readyActivation(repositoryId: number) {
 }
 
 async function unifiedActivation(repositoryId: number) {
-  const { scope, service, vault, live, account } = await readyActivation(repositoryId);
+  const { scope, service, vault, live, account } =
+    await readyActivation(repositoryId);
   const { workspaceId, projectId } = scope;
   const { revision } = await service.state(live);
   const library = libraryService(api, owner, workspaceId, projectId);
@@ -1511,7 +1512,35 @@ for (const publishing of [undefined, "request", "merge", "manual"] as const)
         status: "complete",
         article: { id: article, url: published },
       });
+      await admin`update research_runs set status='failed',result=null,reason='INCOMPLETE_CHECKPOINT' where id=${current}`;
+      const recovered = (await service.state(live)).launch;
+      expect(recovered).toMatchObject({
+        id: current,
+        stage: "live",
+        status: "complete",
+        error: null,
+        article: { id: article, url: published },
+      });
+      expect(recovered?.research?.reason).toBeFalsy();
       await admin`delete from content_ideas where id in (${idea},${skipped})`;
+      expect((await service.state(live)).launch).toMatchObject({
+        status: "failed",
+        research: { reason: "INCOMPLETE_CHECKPOINT" },
+      });
+      const followUp = randomUUID();
+      await admin`insert into research_runs(id, workspace_id, project_id, requester_id, request, input, status, result, finished_at)
+        select ${followUp},workspace_id,project_id,requester_id,request||'{"shadow":true}',input,'completed','{"passed":2,"measured":9}',now()
+        from research_runs where id=${current}`;
+      expect((await service.state(live)).launch?.status).toBe("failed");
+      await admin`update research_runs set request=request||'{"shadow":false}' where id=${followUp}`;
+      expect((await service.state(live)).launch).toMatchObject({
+        id: current,
+        stage: "writing",
+        status: "waiting",
+        research: { status: "completed", passed: 2, measured: 9 },
+      });
+      await admin`delete from research_runs where id=${followUp}`;
+      await admin`update research_runs set status='completed',reason=null,result='{"passed":4,"measured":8}'::jsonb where id=${current}`;
     }
     expect(
       await service.activate(

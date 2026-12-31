@@ -4,6 +4,7 @@ import { user } from "./auth-schema";
 import { isDeepStrictEqual } from "node:util";
 import { createHash, randomUUID } from "node:crypto";
 import { and, desc, eq, or, sql } from "drizzle-orm";
+import { alias } from "drizzle-orm/pg-core";
 import {
   setupProperty,
   scheduleInput,
@@ -279,6 +280,7 @@ async function launchProgress(
   if (!launch) return null;
   const { id, status, stage, error } = launch;
   if (launch.researchAuthorization && stage === "research") {
+    const initial = alias(researchRuns, "initial_research");
     const [research] = await tx
       .select({
         status: researchRuns.status,
@@ -288,15 +290,42 @@ async function launchProgress(
         passed: sql<number>`coalesce((${researchRuns.result}->>'passed')::int,0)`,
       })
       .from(researchRuns)
-      .where(and(matches(scope, researchRuns), eq(researchRuns.id, id)));
+      .innerJoin(initial, and(eq(initial.id, id), matches(scope, initial)))
+      .where(
+        and(
+          matches(scope, researchRuns),
+          or(
+            eq(researchRuns.id, id),
+            launch.automation
+              ? and(
+                  eq(initial.status, "failed"),
+                  sql`${researchRuns.createdAt} > ${initial.createdAt}`,
+                  sql`${researchRuns.request}->>'shadow' = 'false'`,
+                  sql`${researchRuns.input}#>>'{profile,url}' = ${initial.input}#>>'{profile,url}'`,
+                  sql`${researchRuns.input}->'market' = ${initial.input}->'market'`,
+                )
+              : undefined,
+          ),
+        ),
+      )
+      .orderBy(desc(researchRuns.createdAt), desc(researchRuns.id))
+      .limit(1);
+    if (research && launch.automation) {
+      const progress = await firstArticle(tx, scope, id);
+      if (progress)
+        return {
+          ...progress,
+          id,
+          error: null,
+          recurring: true,
+          ...(research.status === "completed" && { research }),
+        };
+    }
     if (
       research &&
       launch.automation &&
       ["completed", "skipped"].includes(research.status)
     ) {
-      const progress = await firstArticle(tx, scope, id);
-      if (progress)
-        return { ...progress, id, error, recurring: true, research };
       return {
         id,
         error,

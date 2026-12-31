@@ -1,5 +1,5 @@
 import { evidencePassages, proseLines } from "@repo/contracts";
-import { belongsTo } from "./article-evidence-sources";
+import { belongsTo, words } from "./article-evidence-sources";
 import type { EditorialIssue } from "@repo/contracts";
 import type { EditorialContext } from "./editorial-context";
 
@@ -7,6 +7,55 @@ export const inlineLink = /\[([^[\]\n]*)\]\(([^()\n]*)\)/gu;
 export const inlineCode = /`+[^`\n]*`+/g;
 
 export { proseLines };
+
+export function sourceLabel(label: string, url: string) {
+  const text = label.trim();
+  const to = URL.parse(url);
+  if (!to?.hostname) return false;
+  if (text === url) return true;
+  const host = to.hostname.replace(/^www\./, "");
+  if (text.toLowerCase().replace(/^www\./, "") === host) return true;
+  const raw = URL.parse(text);
+  return (
+    !!raw &&
+    raw.origin === to.origin &&
+    !raw.username &&
+    !raw.password &&
+    raw.pathname.replace(/\/$/, "") === to.pathname.replace(/\/$/, "") &&
+    raw.search === to.search &&
+    raw.hash === to.hash
+  );
+}
+
+export function proseLabel(_link: string, label: string, url: string) {
+  return sourceLabel(label, url) ? "" : label;
+}
+
+export function proseWords(text: string, language: string) {
+  return words(
+    text
+      .replace(inlineCode, " ")
+      .replace(inlineLink, proseLabel)
+      .replace(/https?:\/\/\S+/giu, " "),
+    language,
+  );
+}
+
+function sentenceMask(line: string) {
+  let mask = "";
+  for (const match of line.matchAll(inlineLink)) {
+    const before = line.slice(mask.length, match.index);
+    const suffix = sourceLabel(match[1]!, match[2]!)
+      ? before.trimEnd()
+      : before;
+    mask += suffix;
+    const attached = mask.length > 0 && /\S/.test(mask.at(-1)!);
+    mask += (attached ? "]" : "X").repeat(
+      match.index + match[0].length - mask.length,
+    );
+  }
+  return mask + line.slice(mask.length);
+}
 
 function cells(line: string) {
   const visible = line
@@ -90,9 +139,7 @@ export function editorialUnits(markdown: string, language: string) {
     if (/^##\s/.test(text)) section = text.slice(3).trim();
     const parts = /^(?:\||#{2,6}\s|[-+*>]\s|\d+[.)]\s)/.test(text)
       ? [{ segment: line, index: 0 }]
-      : splitter.segment(
-          line.replace(inlineLink, (match) => "x".repeat(match.length)),
-        );
+      : splitter.segment(sentenceMask(line));
     for (const { segment, index } of parts) {
       const raw = line.slice(index, index + segment.length).trim();
       if (raw)
@@ -220,7 +267,7 @@ export function sourceMarker(
   const marker = "[" + host + "](" + url + ")";
   const at = match.index!;
   if (
-    match[1] === URL.parse(match[2]!)?.hostname.replace(/^www\./, "") ||
+    sourceLabel(match[1]!, match[2]!) ||
     (raw[at - 1] === "(" && raw[at + match[0].length] === ")")
   )
     return marker;

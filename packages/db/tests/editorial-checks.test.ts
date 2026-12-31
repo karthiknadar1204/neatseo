@@ -20,6 +20,8 @@ import {
   type EvidenceSheet,
 } from "@repo/contracts";
 import { pageSource, siteContext } from "../src/article-evidence-sources";
+import { articleWordCount } from "../src/article-preview";
+import { minimumArticleWords } from "../src/article-guidelines";
 import { articleRequest, formatArticle } from "../src/article-writer-text";
 import {
   editorialChecks,
@@ -31,6 +33,7 @@ import {
 import {
   editorialNumbers,
   editorialUnits,
+  proseLines,
   verifyNumbers,
   numberSupported,
 } from "../src/editorial-check-numbers";
@@ -47,6 +50,7 @@ import {
   removeInterruptedClaim,
   removeUnresolved,
   repairTargets,
+  patchTargets,
   rewriteTask,
 } from "../src/editorial-judge-repair";
 import { inventory, url } from "./inventory-fixture";
@@ -253,6 +257,87 @@ test("the actual writer's submission passes structure, numeric and link prefligh
   );
   expect(codes(ctx)).toContain("keyword_stuffing");
 });
+test("preview, review and expansion share the same count of readable words", () => {
+  const ctx = context();
+  const page = ctx.evidence.facts[0]!.url;
+  const examples = [
+    "# " + title,
+    introduction,
+    "## Class length",
+    "Read [your schedule](" + page + "). [school.edu](" + page + ")",
+    "## Lesson schedule",
+    "Compare both options. [" + page + "](" + page + ")",
+    "`skip these words` " + page,
+    "~~~\ncode sample\n~~~",
+  ];
+  ctx.draft.markdown = examples.join("\n\n");
+  const result = editorialChecks(ctx);
+  const count = articleWordCount(proseLines(result.draft.markdown).lines, "en");
+  expect(count).toBe(
+    [
+      title,
+      introduction,
+      "Class length",
+      "Read your schedule",
+      "Lesson schedule",
+      "Compare both options",
+    ]
+      .join(" ")
+      .split(" ").length,
+  );
+  const short = result.issues.find((i) => i.code === "word_count")!;
+  expect(short.message).toContain(count + " words");
+  const targets = patchTargets(ctx, [short]);
+  expect(targets.map((t) => t.id)).toEqual(["section_1", "section_2"]);
+  expect(targets.map((t) => t.appendWords)).toEqual(
+    Array(2).fill(Math.ceil((minimumArticleWords - count) / 2)),
+  );
+});
+
+test("repairing an introduction and expanding the body preserves prior citations and rejects unrelated links", () => {
+  const ctx = context();
+  const original = "Check the prerequisites.";
+  const claim = "Review the [schedule](https://school.edu/costs).";
+  ctx.draft.markdown = [
+    "# " + title,
+    original,
+    "## Class length",
+    claim,
+    "## Study practice",
+    "1. Ask for feedback.\n2. Try again.",
+  ].join("\n\n");
+  const issues = editorialChecks(ctx).issues.filter((i) =>
+    ["word_count", "keyword_intro"].includes(i.code),
+  );
+  const targets = patchTargets(ctx, issues);
+  expect(targets.map((t) => t.id)).toEqual(["section_0", "section_1"]);
+  expect(targets[0]?.appendWords).toBeUndefined();
+  const extra =
+    "Imagine you arrive after a long shift. Consider how much attention you can give to the first exercise.";
+  const repaired = applyRepair(
+    ctx,
+    targets,
+    "@@section_0\n" + introduction + "\n@@section_1\n" + extra,
+  );
+  expect(repaired.draft.markdown).toEqual(
+    ctx.draft.markdown
+      .replace(original, introduction)
+      .replace(claim, claim + "\n\n" + extra),
+  );
+  expect(codes({ ...ctx, draft: repaired.draft })).not.toContain(
+    "keyword_intro",
+  );
+  expect(codes({ ...ctx, draft: repaired.draft })).toContain("word_count");
+  for (const bad of [
+    claim + "\n\n" + extra,
+    "See [here](https://example.net/)",
+    "### Extra heading\n" + extra,
+  ])
+    expect(
+      applyRepair(ctx, targets, "@@section_1\n" + bad).draft.markdown,
+    ).toBe(ctx.draft.markdown);
+});
+
 test("repair citations replace evidence identifiers with the corresponding host", () => {
   const ctx = context();
   const fact = ctx.evidence.facts[0]!;
@@ -305,6 +390,60 @@ test("repaired URL labels use the verified citation host before repeat, figure a
       ),
     ),
   ).toEqual([]);
+});
+
+test("adjacent equivalent source markers collapse without changing destinations or authored anchors", () => {
+  const ctx = context();
+  const source = ctx.evidence.sources[0]!.url;
+  const link = (label: string) => "[" + label + "](" + source + ")";
+  const marker = link("school.edu");
+  const raw = link(source);
+  const descriptive = link("Compare tuition");
+  const other = "https://school.edu/schedule";
+  ctx.evidence.sources[1]!.url = other;
+  const second = "[school.edu](" + other + ")";
+  const first = marker + " " + raw + "\t" + link("WWW.SCHOOL.edu") + link("f1");
+  const retained = [
+    descriptive + " " + descriptive,
+    marker + " " + second,
+    marker + ". Another claim. " + marker,
+    marker + " `" + first + "` " + marker,
+    "\\" + raw + " !" + raw,
+    "## " + first,
+    "~~~\n" + first + "\n~~~",
+  ].join("\n\n");
+  ctx.draft.markdown = "First claim. " + first + ".\n\n" + retained;
+  const result = synchronizeArticle(ctx);
+  expect(result.markdown).toEqual(
+    "First claim. " + marker + ".\n\n" + retained,
+  );
+  expect(synchronizeArticle({ ...ctx, draft: result })).toEqual(result);
+});
+
+test("internal raw URL labels are compacted only for known sites and preserve the full destination", () => {
+  const ctx = context();
+  const page = url + "guides/terms";
+  ctx.evidence.site.pages.push({
+    n: 10,
+    url: page,
+    title: "Terms",
+    snippet: "Notes",
+    why: "Terms",
+    says: [],
+  });
+  const raw = "[" + page + "](" + page + ")";
+  const descriptive = "[terms](" + page + ")";
+  const compact =
+    "[" + new URL(page).hostname.replace(/^www\./, "") + "](" + page + ")";
+  const external = "[https://unverified.edu](https://unverified.edu)";
+  ctx.draft.markdown = [raw, compact, descriptive, external, external].join(
+    " ",
+  );
+  const result = synchronizeArticle(ctx);
+  expect(result.markdown).toBe(
+    [compact, descriptive, external, external].join(" "),
+  );
+  expect(synchronizeArticle({ ...ctx, draft: result })).toEqual(result);
 });
 
 test("literal citation cleanup leaves prose labels, headings, examples and unverified links alone", () => {
@@ -399,6 +538,24 @@ test("claim checks preserve complete cited links and subsequent sentence offsets
   expect(units.map((u) => u.raw)).toEqual([claim, next]);
   for (const { raw, start } of units)
     expect(input.slice(start, start + raw.length)).toBe(raw);
+});
+
+test("citations attached to punctuation stay with the preceding claim", () => {
+  const site = "[site](https://example.com/a?query=1)";
+  const study = "[study](https://example.org/b?key=2#results)";
+  const claims = [
+    "One fact." + site,
+    "Another fact.",
+    "New findings!" + site + study,
+    "Read " + study + " for details.",
+    "[The study](https://example.org/b?key=2) gives an estimate.",
+  ];
+  const input = "\n  " + claims.join(" ");
+  const units = editorialUnits(input, "en");
+  expect(units.map((u) => u.raw)).toEqual(claims);
+  expect(units.map((u) => u.start)).toEqual(
+    claims.map((s) => input.indexOf(s)),
+  );
 });
 
 test("table numbers are verified against their own cell and a wrong marker is fixed in place", () => {

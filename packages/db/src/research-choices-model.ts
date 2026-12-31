@@ -21,6 +21,7 @@ import {
   rejectionReason,
   seedKey,
   visibilityContext,
+  youngSiteTopicLimit,
   type Candidate,
   type JudgedCandidate,
 } from "./research-choices-math";
@@ -250,7 +251,10 @@ export function keywordProposalTask(
       buyerGuidance,
       ...visibilityGuidance(source),
       difficultyGuidance,
-      "Organize queries under at most six topic labels of one to three words. Prioritize the site's main business. When activeTopics is populated, most queries should explore new questions within those subjects. Reuse the exact active label for every matching query. A topic label groups related questions and is distinct from the search phrase.",
+      "Organize queries under at most six topic labels of one to three words. Prioritize the site's main business. A topic label groups related questions and is distinct from the search phrase.",
+      active.size >= youngSiteTopicLimit
+        ? "All topic slots are occupied. Explore new buyer questions only within activeTopics, reusing an exact active label for each. Skip unrelated ideas instead of assigning them to an active label."
+        : "When activeTopics is populated, most queries should explore new questions within those subjects. Reuse the exact active label for every matching query.",
       `Return a JSON object with a keywords array containing up to ${limit} objects. Each has two strings, keyword and topic. Omit metrics and commentary.`,
     ].join("\n"),
     state: {

@@ -118,6 +118,7 @@ export function researchMeasurements(purchase: ResearchPurchase) {
     sources.set(seed, [...(prior ?? []), ...rows]);
     for (const row of rows) {
       const key = normalizeKeyword(row.keyword);
+      if (row.kd !== null) known.set(key, row.kd);
       if (!clusters.has(key)) clusters.set(key, seed);
       measurements.push({ ...row, seed, phase, recovered: false });
     }
@@ -193,9 +194,11 @@ export function researchMeasurements(purchase: ResearchPurchase) {
     ctx: FilterContext,
     bucket: Bucket,
   ) {
-    const keys = kdRecoveryKeys(rows, ctx, 200).filter(
-      (key) => !known.has(key) && !unresolved.has(key),
-    );
+    const missing = rows.filter(({ keyword }) => {
+      const key = normalizeKeyword(keyword);
+      return !known.has(key) && !unresolved.has(key);
+    });
+    const keys = kdRecoveryKeys(missing, ctx, 200);
     if (!keys.length) return fill(rows);
     if (barren()) {
       kdRecovery.barren = true;
@@ -247,12 +250,7 @@ export function researchMeasurements(purchase: ResearchPurchase) {
     const deadSeeds: { seed: string; rows: number }[] = [];
     for (const [seed, rows] of sources) {
       const pool = fill(rows);
-      if (
-        kdRecoveryKeys(pool, ctx, Number.MAX_SAFE_INTEGER).some(
-          (key) => !known.has(key),
-        )
-      )
-        continue;
+      if (kdRecoveryKeys(pool, ctx, 1).length) continue;
       if (!filterCandidates(pool, ctx).kept.length)
         deadSeeds.push({ seed, rows: pool.length });
     }

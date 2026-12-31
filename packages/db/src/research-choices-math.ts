@@ -404,6 +404,7 @@ export function kdRecoveryKeys(
 ) {
   const eligible = new Map<string, number>();
   const known = new Set<string>();
+  const history = ctx.existingTexts.map(topicTerms);
   for (const row of raw) {
     const keyword = normalizeKeyword(row.keyword);
     if (row.kd !== null) known.add(keyword);
@@ -411,7 +412,7 @@ export function kdRecoveryKeys(
       !keyword ||
       row.volume === null ||
       known.has(keyword) ||
-      exclusion({ ...row, keyword }, ctx, [], true)
+      exclusion({ ...row, keyword }, ctx, history, true)
     )
       continue;
     eligible.set(keyword, Math.max(row.volume, eligible.get(keyword) ?? 0));
@@ -449,6 +450,8 @@ export function rejectionReason({
 export function passesJudge(verdict: JudgedCandidate) {
   return !rejectionReason(verdict);
 }
+
+export const youngSiteTopicLimit = 2;
 
 export function selectRanked<
   T extends {
@@ -504,7 +507,7 @@ export function selectRanked<
     if (excluded)
       return { ...row, status: "deferred" as const, reason: excluded.reason };
     if (limits.young && row.cluster && !topics.has(row.cluster)) {
-      if (topics.size >= 2)
+      if (topics.size >= youngSiteTopicLimit)
         return {
           ...row,
           status: "deferred" as const,

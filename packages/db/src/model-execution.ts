@@ -12,7 +12,7 @@ import {
   claimConcurrency,
 } from "./article-runtime";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, not, sql } from "drizzle-orm";
 import {
   candidateTask,
   judgmentHistory,
@@ -368,7 +368,12 @@ export function modelExecution(
           .select({ key: runs.requestKey })
           .from(runs)
           .where(
-            and(inProject, eq(runs.role, role), eq(runs.status, "running")),
+            and(
+              inProject,
+              eq(runs.role, role),
+              eq(runs.status, "running"),
+              not(expired),
+            ),
           )
           .limit(limit);
         if (active.length >= limit) {
