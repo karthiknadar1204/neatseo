@@ -15,6 +15,7 @@ import {
 } from "../src";
 import { setScope, tenant, WorkspaceError } from "../src/tenant";
 import { projectAccess, projects } from "../src/workspace-schema";
+import { siteService } from "../src/sites";
 
 function fixture(name: string) {
   const id = crypto.randomUUID();
@@ -26,6 +27,78 @@ function fixture(name: string) {
     createdAt: new Date(),
   };
 }
+
+test("a dropped read restores its tenant on a fresh connection without replaying mutations", async () => {
+  const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "1" });
+  const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
+  for (const url of [config.DATABASE_URL, DATABASE_URL_UNPOOLED]) {
+    if (!["localhost", "127.0.0.1"].includes(new URL(url).hostname))
+      throw new Error("Connection interruption requires local PostgreSQL");
+  }
+  const db = openDatabase(config);
+  const owner = connect(DATABASE_URL_UNPOOLED, 1);
+  const actor = fixture("Site manager");
+  const service = workspaceService(db, actor);
+  const { scoped } = tenant(db, actor);
+  try {
+    await db.db.insert(authSchema.user).values(actor);
+    const { id: workspace } = await service.createWorkspace("Site recovery");
+    const { id: project } = await service.createProject(workspace, "Store");
+    const site = siteService(db, actor, workspace, project);
+    const hostname = crypto.randomUUID() + ".example.org";
+    await site.add({ url: "https://" + hostname });
+    const { rows } = await db.db.execute<{ pid: number }>(
+      "select pg_backend_pid() as pid",
+    );
+    const pid = rows[0]!.pid;
+    let pending: ReturnType<typeof site.get> | undefined;
+    await owner.begin(async (tx) => {
+      await tx`lock table site_profiles in access exclusive mode`;
+      pending = site.get();
+      const deadline = Date.now() + 1000;
+      while (true) {
+        const [lock] =
+          await tx`select 1 from pg_locks where pid = ${pid} and not granted and relation='site_profiles'::regclass`;
+        if (lock) break;
+        if (Date.now() > deadline)
+          throw new Error("The site read did not reach site_profiles");
+        await Bun.sleep(10);
+      }
+      await tx`select pg_terminate_backend(${pid})`;
+    });
+    expect((await pending)?.hostname).toBe(hostname);
+
+    for (const mode of ["read only", "read", "write"] as const) {
+      const attempts: unknown[] = [];
+      await expect(
+        scoped(workspace, project, mode, async (tx) => {
+          const { rows } = await tx.execute("show transaction_read_only");
+          attempts.push(rows[0]!.transaction_read_only);
+          await tx.execute("select pg_terminate_backend(pg_backend_pid())");
+        }),
+      ).rejects.toThrow();
+      expect(attempts).toEqual(mode === "read only" ? ["on", "on"] : ["off"]);
+    }
+    let timeouts = 0;
+    await expect(
+      scoped(workspace, project, "read only", async (tx) => {
+        timeouts++;
+        await tx.execute("set local statement_timeout='10ms'");
+        return tx.execute("select pg_sleep(1)");
+      }),
+    ).rejects.toThrow();
+    expect(timeouts).toBe(1);
+    expect(await service.getProject(workspace, project)).toMatchObject({
+      name: "Store",
+    });
+  } finally {
+    await db.db
+      .delete(authSchema.user)
+      .where(inArray(authSchema.user.id, [actor.id]));
+    await db.close();
+    await owner.close();
+  }
+}, 15_000);
 
 test("a single pooled connection isolates projects, invitations and scheduled grants", async () => {
   const config = readDatabaseConfig({ ...process.env, DATABASE_POOL_MAX: "1" });

@@ -134,7 +134,7 @@ export function workspaceService(database: Database, actor: CurrentUser) {
   }
 
   function listProjects(w: string) {
-    return scoped(w, null, "read", async (tx, role) => {
+    return scoped(w, null, "read only", async (tx, role) => {
       authorize(role, "reports.read");
       return visibleProjects(tx, w, null);
     });
@@ -154,7 +154,7 @@ export function workspaceService(database: Database, actor: CurrentUser) {
   }
 
   function getProject(w: string, p: string) {
-    return scoped(w, p, "read", async (tx, role) => {
+    return scoped(w, p, "read only", async (tx, role) => {
       authorize(role, "reports.read");
       return required((await visibleProjects(tx, w, p))[0]);
     });
@@ -272,7 +272,7 @@ export function workspaceService(database: Database, actor: CurrentUser) {
   }
 
   function activity(w: string) {
-    return scoped(w, null, "read", async (tx, role) => {
+    return scoped(w, null, "read only", async (tx, role) => {
       authorize(role, "activity.read");
       const { id, action, actorName, subject, projectId, createdAt } =
         auditEvents;
@@ -300,7 +300,7 @@ export function workspaceService(database: Database, actor: CurrentUser) {
     updateProject,
     activity,
     searchActivity(w: string, filters: ActivitySearch) {
-      return scoped(w, null, "read", async (tx, role) => {
+      return scoped(w, null, "read only", async (tx, role) => {
         authorize(role, "activity.read");
         return searchActivity(tx, w, filters);
       });

@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { requestId } from "hono/request-id";
+import { routePath } from "hono/route";
 import { temporaryDatabaseError, type Database } from "@repo/db";
 import type { dispatchMonitor } from "./dispatch";
 import {
@@ -15,11 +16,17 @@ export function createLiveApp(revision: string) {
   app.use(requestId());
   app.notFound((c) => c.json({ code: "NOT_FOUND" }, 404));
   app.onError((error, c) => {
+    const status = temporaryDatabaseError(error) ? 503 : 500;
     console.error(
-      JSON.stringify({ requestId: c.get("requestId"), error: error.name }),
+      JSON.stringify({
+        requestId: c.get("requestId"),
+        method: c.req.method,
+        route: routePath(c, -1),
+        status,
+        error: error.name,
+      }),
     );
-    if (temporaryDatabaseError(error))
-      return c.json({ code: "DATABASE_UNAVAILABLE" }, 503);
+    if (status === 503) return c.json({ code: "DATABASE_UNAVAILABLE" }, 503);
     return c.json({ code: "INTERNAL_ERROR" }, 500);
   });
   return app.get(healthPath, (c) => {
