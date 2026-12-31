@@ -12,7 +12,7 @@ import {
   claimConcurrency,
 } from "./article-runtime";
 import { createHash, randomUUID } from "node:crypto";
-import { and, desc, eq, isNull, sql } from "drizzle-orm";
+import { and, desc, eq, isNull, not, sql } from "drizzle-orm";
 import {
   candidateTask,
   judgmentHistory,
@@ -44,6 +44,12 @@ import { inventories } from "./inventory-schema";
 import { preferences } from "./setup-rules";
 import { products } from "./site-schema";
 import { propertyLinks, searchDaily } from "./google-schema";
+
+export class ModelBusy extends WorkspaceError {
+  constructor() {
+    super(409, "REQUEST_CONFLICT");
+  }
+}
 
 type Run = typeof runs.$inferSelect;
 type Request = { task: ModelTask; plan: ModelPlan };
@@ -359,7 +365,12 @@ export function modelExecution(
           .select({ key: runs.requestKey })
           .from(runs)
           .where(
-            and(inProject, eq(runs.role, role), eq(runs.status, "running")),
+            and(
+              inProject,
+              eq(runs.role, role),
+              eq(runs.status, "running"),
+              not(expired),
+            ),
           )
           .limit(limit);
         if (active.length >= limit) {
@@ -368,7 +379,7 @@ export function modelExecution(
               "Waiting for an active provider request",
               new Date(Date.now() + 10000),
             );
-          throw new WorkspaceError(409, "REQUEST_CONFLICT");
+          throw new ModelBusy();
         }
       }
       const input = await build(tx);

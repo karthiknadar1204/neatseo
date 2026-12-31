@@ -23,7 +23,7 @@ import {
   ResearchInterrupted,
   ResearchWaiting,
 } from "./research-pause";
-import { modelExecution } from "./model-execution";
+import { ModelBusy, modelExecution } from "./model-execution";
 import { keywordService } from "./keyword-service";
 import { keywordTasks as tasks, type KeywordTask } from "./keyword-schema";
 import { runKeywordJobs } from "./keyword-jobs";
@@ -60,6 +60,14 @@ const steps: Record<string, string> = {
 function stage(key: string) {
   return steps[key] ?? steps[key.split("-")[0]!] ?? key;
 }
+
+function checkpointFailure(key: string, code: string) {
+  return (
+    "Research stopped while saving progress for " + stage(key) + ". " + code
+  );
+}
+
+export const judgmentConflict = checkpointFailure("judge", "REQUEST_CONFLICT");
 
 type ReceiptTask = Pick<KeywordTask, "id" | "status"> & {
   costMicros: number | null;
@@ -180,6 +188,7 @@ export function researchProvider(
       return await perform();
     } catch (error) {
       if (error instanceof ResearchInterrupted) throw error;
+      if (error instanceof ModelBusy) throw ResearchWaiting.forModel();
       const databaseError = databaseFailure(error);
       if (databaseError) {
         console.warn(
@@ -209,7 +218,7 @@ export function researchProvider(
             reason: error instanceof Error ? error.name : "unknown",
           }),
         );
-        throw new ResearchWaiting(new Date(Date.now() + 15000));
+        throw ResearchWaiting.forReceipt(new Date(Date.now() + 15000));
       }
       const code =
         error instanceof WorkspaceError ? error.code : incompleteCheckpoint;
@@ -222,12 +231,7 @@ export function researchProvider(
           reason: error instanceof Error ? error.name : "unknown",
         }),
       );
-      throw new ResearchInterrupted(
-        "Research stopped while saving progress for " +
-          stage(key) +
-          ". " +
-          code,
-      );
+      throw new ResearchInterrupted(checkpointFailure(key, code));
     }
   }
   const model: ResearchModel = async (role, task, key) => {
@@ -236,7 +240,7 @@ export function researchProvider(
       await before(tx);
       await checkpoint(tx, key, { ids: [id], reused: [], receipts: [] });
     });
-    if (row.status === "running") throw new ResearchPaused();
+    if (row.status === "running") throw ResearchWaiting.forModel();
     if (!checkpoints[key]?.receipts.length)
       await access("spend.write", (tx) =>
         checkpoint(tx, key, {
@@ -373,7 +377,7 @@ export function researchProvider(
     if (rows.length !== saved.ids.length)
       throw new ResearchInterrupted("Recorded keyword receipt unavailable");
     const waiting = rows.find((row) => row.nextAt)?.nextAt;
-    if (waiting) throw new ResearchWaiting(waiting);
+    if (waiting) throw ResearchWaiting.forReceipt(waiting);
     const settled = ordered(rows, saved.ids);
     const index = settled.findIndex((r) => r.id === paid);
     if (

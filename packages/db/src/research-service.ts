@@ -1,10 +1,12 @@
 import { tracePreviews, type TracePreview } from "./trace-previews";
 import {
   incompleteCheckpoint,
+  judgmentConflict,
   requestId,
   reconcileResearchReceipts,
 } from "./research-provider";
 import { researchTrace } from "./provider-trace";
+import { modelExecutions } from "./model-schema";
 import { contentState } from "./content-view";
 import { contentIdeas, type Idea } from "./content-schema";
 import { inventoryFor } from "./content-store";
@@ -20,7 +22,18 @@ import type {
   ResearchSchedule,
   TraceQuery,
 } from "@repo/contracts";
-import { and, eq, ne, or, gte, isNotNull, desc, sql, lte } from "drizzle-orm";
+import {
+  and,
+  eq,
+  ne,
+  or,
+  gte,
+  isNotNull,
+  desc,
+  sql,
+  lte,
+  notInArray,
+} from "drizzle-orm";
 import type { Database } from "./index";
 import { keywordMarkets as markets } from "./keyword-schema";
 import { matches, type ProviderScope } from "./provider-targets";
@@ -262,7 +275,10 @@ export function researchService(
       );
     if (
       !row?.finishedAt ||
-      !row.reason?.endsWith(incompleteCheckpoint) ||
+      !(
+        row.reason?.endsWith(incompleteCheckpoint) ||
+        row.reason === judgmentConflict
+      ) ||
       row.result ||
       row.request.id !== id ||
       researchSettingsChanged(row, current, actor.id)
@@ -291,7 +307,24 @@ export function researchService(
     )
       return;
     const checkpoints = Object.values(row.checkpoints);
-    if (!checkpoints.some((item) => !item.receipts.length)) return;
+    if (row.reason === judgmentConflict) {
+      const recorded = checkpoints.flatMap((item) => item.ids);
+      if (!recorded.length) return;
+      const [busy] = await tx
+        .select({ id: modelExecutions.requestKey })
+        .from(modelExecutions)
+        .where(
+          and(
+            matches(scope, modelExecutions),
+            eq(modelExecutions.role, "judge"),
+            notInArray(modelExecutions.requestKey, recorded),
+            lte(modelExecutions.createdAt, row.finishedAt),
+            gte(modelExecutions.updatedAt, row.finishedAt),
+          ),
+        )
+        .limit(1);
+      if (!busy) return;
+    } else if (!checkpoints.some((item) => !item.receipts.length)) return;
     await reconcileResearchReceipts(tx, scope, [row]);
     if (
       checkpoints.some(
@@ -342,7 +375,8 @@ export function researchService(
       if (
         canManage &&
         latest?.status === "failed" &&
-        latest.reason?.endsWith(incompleteCheckpoint) &&
+        (latest.reason?.endsWith(incompleteCheckpoint) ||
+          latest.reason === judgmentConflict) &&
         (await recoverable(tx, current, latest.id))
       )
         latest.canResume = true;

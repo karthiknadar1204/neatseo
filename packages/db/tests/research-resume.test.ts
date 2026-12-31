@@ -2,7 +2,12 @@ import { randomBytes, randomUUID } from "node:crypto";
 import { test, expect } from "bun:test";
 import { eq, inArray } from "drizzle-orm";
 import { readDatabaseConfig, readMigrationConfig } from "@repo/config";
-import { researchResume } from "@repo/contracts";
+import { candidateTask, jevModel, researchResume } from "@repo/contracts";
+import * as provider from "../../../apps/worker/src/keyword-provider";
+import { researchProvider, requestId } from "../src/research-provider";
+import { ResearchWaiting } from "../src/research-pause";
+import { modelExecutions } from "../src/model-schema";
+import { readModelAttempt } from "../src/model-provider";
 import { authSchema, openDatabase, workspaceService } from "../src";
 import { initialContent } from "../src/content-view";
 import {
@@ -17,7 +22,7 @@ import { required } from "../src/tenant";
 import { url } from "./inventory-fixture";
 import { prepareResearchResume } from "./research-resume-fixture";
 
-test("Only the current owner can resume the most recent safe paid checkpoint once", async () => {
+async function setup() {
   const config = readDatabaseConfig(process.env);
   const { DATABASE_URL_UNPOOLED } = readMigrationConfig(process.env);
   for (const value of [config.DATABASE_URL, DATABASE_URL_UNPOOLED])
@@ -41,6 +46,12 @@ test("Only the current owner can resume the most recent safe paid checkpoint onc
     email: randomUUID() + "@example.org",
   };
   const vault = randomBytes(32).toString("base64");
+  async function close() {
+    await admin.db
+      .delete(authSchema.user)
+      .where(inArray(authSchema.user.id, [owner.id, adminUser.id]));
+    await Promise.all([api.close(), admin.close()]);
+  }
   try {
     await api.db.insert(authSchema.user).values([owner, adminUser]);
     const workspace = workspaceService(api, owner);
@@ -55,6 +66,43 @@ test("Only the current owner can resume the most recent safe paid checkpoint onc
       vault,
     );
     const service = researchService(api, owner, scope, vault);
+    return {
+      api,
+      admin,
+      owner,
+      adminUser,
+      workspace,
+      scope,
+      vault,
+      service,
+      id,
+      finishedAt,
+      taskId,
+      close,
+    };
+  } catch (error) {
+    await close();
+    throw error;
+  }
+}
+
+test("Only the current owner can resume the most recent safe paid checkpoint once", async () => {
+  const {
+    api,
+    admin,
+    owner,
+    adminUser,
+    workspace,
+    scope,
+    vault,
+    service,
+    id,
+    finishedAt,
+    taskId,
+    close,
+  } = await setup();
+  const { workspaceId, projectId } = scope;
+  try {
     expect(researchResume.safeParse({ finishedAt }).success).toBe(false);
     expect(
       researchResume.safeParse({ finishedAt, confirmed: true }).success,
@@ -154,9 +202,114 @@ test("Only the current owner can resume the most recent safe paid checkpoint onc
     expect(await canResume()).toBeUndefined();
     await expect(resume()).rejects.toMatchObject(blocked);
   } finally {
+    await close();
+  }
+});
+
+test("A competing judge delays research, preserves the paid checkpoint and keeps mismatched model requests blocked", async () => {
+  const {
+    api,
+    admin,
+    owner,
+    scope,
+    vault,
+    service,
+    id,
+    finishedAt,
+    taskId,
+    close,
+  } = await setup();
+  try {
+    const cause =
+      "Research stopped while saving progress for Qualifying opportunities. REQUEST_CONFLICT";
+    const [failed] = await admin.db
+      .update(researchRuns)
+      .set({ reason: cause })
+      .where(eq(researchRuns.id, id))
+      .returning();
+    const canResume = async () =>
+      (await service.dashboard(id)).runs[0]?.canResume;
+    expect(await canResume()).toBeUndefined();
+    const task = candidateTask(required(failed).input.profile, [
+      { keyword: "language classes", volume: 20, kd: 0 },
+    ]);
+    const route = { ...jevModel, connectionId: randomUUID(), version: 1 };
+    const competing = randomUUID();
+    const pending = {
+      ...scope,
+      role: "judge" as const,
+      requesterId: owner.id,
+      plan: { primary: route, fallback: null, effort: "low" as const },
+      task,
+      attempts: [],
+      status: "running" as const,
+    };
+    await admin.db.insert(modelExecutions).values({
+      ...pending,
+      requestKey: competing,
+      createdAt: new Date(+new Date(finishedAt) - 1000),
+    });
+    expect(await canResume()).toBe(true);
+    await service.resume(id, finishedAt);
+    const [claimed] = await admin.db
+      .update(researchRuns)
+      .set({ status: "running", nextAt: new Date(Date.now() + 60000) })
+      .where(eq(researchRuns.id, id))
+      .returning();
+    const run = required(claimed);
+    const io = researchProvider(api, owner, scope, vault, provider, run);
+    const qualify = () => io.model("judge", task, "judge-1");
+    const before = Date.now();
+    const waiting = await qualify().catch((error: unknown) => error);
+    if (!(waiting instanceof ResearchWaiting))
+      throw Error("Expected a scheduled retry");
+    expect(+waiting.nextAt).toBeGreaterThan(before);
+    expect(run.checkpoints["suggestions-1"]?.receipts).toMatchObject([
+      { id: taskId, costMicros: 1400 },
+    ]);
+    expect(run.checkpoints["judge-1"]).toBeUndefined();
     await admin.db
-      .delete(authSchema.user)
-      .where(inArray(authSchema.user.id, [owner.id, adminUser.id]));
-    await Promise.all([api.close(), admin.close()]);
+      .update(modelExecutions)
+      .set({ status: "completed" })
+      .where(eq(modelExecutions.requestKey, competing));
+    const key = requestId(id, "judge-1");
+    await admin.db
+      .insert(modelExecutions)
+      .values({ ...pending, requestKey: key });
+    await expect(qualify()).rejects.toBeInstanceOf(ResearchWaiting);
+    const attempt = readModelAttempt(
+      route,
+      task,
+      200,
+      {
+        model: route.model,
+        usage: { input_tokens: 55, output_tokens: 0 },
+        answers: {
+          fit_0: { noul: 0.92 },
+          intent_0: { choice: "commercial" },
+          format_0: { choice: "guide" },
+          evergreen_0: { noul: 0.9 },
+          pitch_0: { noul: 0 },
+        },
+      },
+      200,
+    );
+    await admin.db
+      .update(modelExecutions)
+      .set({ status: "completed", attempts: [attempt] })
+      .where(eq(modelExecutions.requestKey, key));
+    expect((await qualify()).answers).toEqual(attempt.answers);
+    expect((await qualify()).answers).toEqual(attempt.answers);
+    expect(run.checkpoints["judge-1"]?.receipts).toMatchObject([
+      { id: key, status: "complete" },
+    ]);
+    const different = candidateTask(run.input.profile, [
+      { keyword: "full immersion", volume: 40, kd: 2 },
+    ]);
+    await expect(io.model("judge", different, "judge-1")).rejects.toThrow(
+      "REQUEST_CONFLICT",
+    );
+  } finally {
+    await close();
   }
 });
