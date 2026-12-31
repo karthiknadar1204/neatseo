@@ -378,6 +378,27 @@ function ProofNotice({
   );
 }
 
+async function readProfile(path: string, signal: AbortSignal) {
+  const request = () =>
+    fetch(path + "/site-profile", {
+      cache: "no-store",
+      redirect: "error",
+      signal: AbortSignal.any([signal, AbortSignal.timeout(15000)]),
+    });
+  try {
+    const response = await request();
+    if (response.status !== 503) return response;
+  } catch (error) {
+    if (
+      !(error instanceof TypeError) &&
+      !(error instanceof DOMException && error.name === "TimeoutError")
+    )
+      throw error;
+  }
+  signal.throwIfAborted();
+  return request();
+}
+
 export function Website({
   path,
   workspace,
@@ -417,14 +438,7 @@ export function Website({
     const timer = setTimeout(
       async () => {
         try {
-          const response = await fetch(path + "/site-profile", {
-            cache: "no-store",
-            redirect: "error",
-            signal: AbortSignal.any([
-              controller.signal,
-              AbortSignal.timeout(15000),
-            ]),
-          });
+          const response = await readProfile(path, controller.signal);
           if (controller.signal.aborted) return;
           if ([401, 403, 404].includes(response.status)) return setDenied(true);
           if (!response.ok) throw new Error();
