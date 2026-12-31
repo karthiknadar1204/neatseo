@@ -267,7 +267,12 @@ test("A competing judge delays research, preserves the paid checkpoint and keeps
     expect(run.checkpoints["suggestions-1"]?.receipts).toMatchObject([
       { id: taskId, costMicros: 1400 },
     ]);
-    expect(run.checkpoints["judge-1"]).toBeUndefined();
+    expect(run.checkpoints["judge-1"]).toEqual({
+      ids: [],
+      reused: [],
+      receipts: [],
+      retries: 1,
+    });
     await admin.db
       .update(modelExecutions)
       .set({ status: "completed" })

@@ -184,7 +184,8 @@ export function researchProvider(
       throw new ResearchPaused("Configuration changed");
   }
   async function recorded<T>(key: string, perform: () => Promise<T>) {
-    const attempts = checkpoints[key]?.retries ?? 0;
+    const prior = checkpoints[key];
+    const attempts = prior?.retries ?? 0;
     try {
       return await perform();
     } catch (error) {
@@ -197,9 +198,7 @@ export function researchProvider(
           );
         await access("spend.write", (tx) =>
           checkpoint(tx, key, {
-            ids: [],
-            reused: [],
-            receipts: [],
+            ...(prior ?? { ids: [], reused: [], receipts: [] }),
             retries: attempts + 1,
           }),
         );
