@@ -55,6 +55,23 @@ export type ResearchCandidate = {
     outdated: number;
   } | null;
 };
+export function difficultyCoverage(
+  candidates: Pick<
+    ResearchCandidate,
+    "keyword" | "source" | "volume" | "difficulty"
+  >[],
+) {
+  const measured = new Set<string>();
+  const scored = new Set<string>();
+  for (const row of candidates) {
+    if (row.source !== "discovery" || row.volume === null) continue;
+    const keyword = row.keyword.trim().toLowerCase().replace(/\s+/gu, " ");
+    measured.add(keyword);
+    if (row.difficulty !== null) scored.add(keyword);
+  }
+  return { measured: measured.size, scored: scored.size };
+}
+
 export type ResearchReceipt = {
   preview?: string;
   startedAt?: string;

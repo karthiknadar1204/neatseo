@@ -80,11 +80,13 @@ export function canonical(request: KeywordRequest): KeywordRequest {
           : 1;
   if (operation !== "domain" && (!terms.length || terms.length > max))
     invalid();
+  if (request.requireDifficulty && operation !== "suggestions") invalid();
   if (depth === 20 && operation !== "snapshot") invalid();
   if (operation === "rank" && depth === 10) invalid();
   return {
     ...validateMarket(request),
     operation,
+    ...(request.requireDifficulty && { requireDifficulty: true }),
     keywords: operation === "domain" ? [] : terms,
     limit: operation === "suggestions" || operation === "related" ? limit : 100,
     depth:
@@ -103,6 +105,7 @@ export function fingerprint(input: KeywordInput) {
           country,
           language,
           [...keywords].sort(),
+          ...(input.requireDifficulty ? ["requireDifficulty"] : []),
           ...(input.depth === 20 ? [20] : []),
         ];
   return createHash("sha256").update(JSON.stringify(group)).digest("hex");

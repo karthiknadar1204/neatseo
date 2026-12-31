@@ -230,10 +230,14 @@ export function RunDetails({
                 ["Initial searches", amount(run.discovery.seeds)],
                 ["Wider searches", amount(run.discovery.wider)],
                 [
-                  "Difficulty recovered",
+                  "Extra scores from follow-up checks",
                   amount(run.discovery.difficultyRecovered) +
                     " / " +
                     amount(run.discovery.difficultyAsked),
+                ],
+                [
+                  "Keyword measurements, including repeats",
+                  amount(run.measured),
                 ],
                 ["AI reviews", amount(run.discovery.judged)],
               ]}

@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import type { OrganicResult } from "@repo/contracts";
+import { difficultyCoverage, type OrganicResult } from "@repo/contracts";
 import {
   filterCandidates,
   kdRecoveryKeys,
@@ -34,6 +34,24 @@ function candidate(keyword: string, volume: number, kd: number | null): Judged {
     pitch: 0,
   };
 }
+
+test("coverage counts unique discovery terms with volume, including zero scores, separately from follow-ups", () => {
+  const term = {
+    source: "discovery" as const,
+    keyword: "a term",
+    volume: 20,
+    difficulty: null,
+  };
+  expect(
+    difficultyCoverage([
+      term,
+      { ...term, keyword: " A  TERM ", difficulty: 0 },
+      { ...term, keyword: "different phrase" },
+      { ...term, keyword: "unmeasured", volume: null },
+      { ...term, keyword: "reported", source: "search", difficulty: 5 },
+    ]),
+  ).toEqual({ measured: 2, scored: 1 });
+});
 
 test("seed expansion prioritizes the active cluster before applying inventory limits", () => {
   const seeds = [

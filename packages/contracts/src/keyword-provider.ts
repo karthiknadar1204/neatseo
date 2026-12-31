@@ -138,6 +138,7 @@ export type KeywordInput = {
   language: string;
   depth: RankDepth;
   limit: number;
+  requireDifficulty?: true;
   scheduled?: boolean;
   maxCostMicros?: number;
   sweep: boolean;

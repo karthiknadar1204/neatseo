@@ -301,6 +301,7 @@ export function researchProvider(
     const quote = await keywords.quote({
       ...input.market,
       ...request,
+      ...(request.operation === "suggestions" && { requireDifficulty: true }),
       depth: 10,
       fresh: false,
     });

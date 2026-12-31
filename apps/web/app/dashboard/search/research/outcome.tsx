@@ -1,4 +1,8 @@
-import type { ResearchDashboard, ResearchReport } from "@repo/contracts";
+import {
+  difficultyCoverage,
+  type ResearchDashboard,
+  type ResearchReport,
+} from "@repo/contracts";
 import { Info } from "lucide-react";
 import Link from "next/link";
 import { Card } from "@/components/ui/card";
@@ -23,9 +27,10 @@ function limits(run: ResearchReport) {
   if (discovery && reason) gaps.push(reason);
   if (discovery?.stopped && !reason?.includes(discovery.stopped))
     gaps.push(discovery.stopped);
-  if (discovery && discovery.difficultyAsked > discovery.difficultyRecovered)
+  const { measured, scored } = difficultyCoverage(candidates);
+  if (scored < measured)
     gaps.push(
-      `Difficulty was available for ${amount(discovery.difficultyRecovered)} of ${amount(discovery.difficultyAsked)} follow-up checks.`,
+      `DataForSEO had no difficulty score for ${amount(measured - scored)} of ${amount(measured)} distinct keywords with search volume. These need more data before automatic selection.`,
     );
   const unresolved = candidates.filter((c) => c.status === "unresolved").length;
   if (unresolved)
@@ -60,11 +65,26 @@ export function Outcome({
   const gaps = limits(run);
   const approved = run.candidates.filter((c) => c.status === "approved").length;
   const pending = run.candidates.filter((c) => c.status === "pending").length;
+  const { measured, scored } = difficultyCoverage(run.candidates);
+  const deferred = run.candidates.filter(
+    (c) => c.source === "discovery" && c.status === "deferred",
+  );
   const recorded =
     run.status === "completed" ||
     (run.status === "failed" && run.candidates.length > 0);
   const notes =
     run.reason && !gaps.includes(run.reason) ? [run.reason, ...gaps] : gaps;
+
+  if (deferred.length) {
+    const reasons = new Set(deferred.map((c) => c.reason));
+    const detail =
+      reasons.size === 1
+        ? deferred[0]!.reason
+        : "See the deferred decisions for details";
+    notes.push(
+      `${amount(deferred.length)} qualified ${deferred.length === 1 ? "idea was" : "ideas were"} deferred. ${detail}.`,
+    );
+  }
 
   return (
     <>
@@ -87,10 +107,11 @@ export function Outcome({
       )}
       {recorded && (
         <Card className="grid min-w-0 grid-cols-1 gap-4 px-4 tabular-nums xl:grid-cols-[3fr_2fr] xl:gap-6 xl:px-6">
-          <dl className="grid grid-cols-3 content-center gap-2.5 border-b pb-4 xl:border-r xl:border-b-0 xl:pr-6 xl:pb-0">
+          <dl className="grid grid-cols-2 content-center gap-3 border-b pb-4 xl:border-r xl:border-b-0 xl:pr-6 xl:pb-0">
             {(
               [
-                ["Keyword measurements", run.measured],
+                ["Keywords with volume", measured],
+                ["With difficulty scores", scored],
                 ["Passed scoring", run.passed],
                 ["Ranking shortlist", run.shortlist.length],
               ] as const

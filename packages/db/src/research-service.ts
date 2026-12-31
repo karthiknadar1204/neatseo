@@ -96,6 +96,11 @@ function researchReport(
         signals?: unknown;
         priority?: unknown;
       }) => {
+        if (candidate.status === "skipped" && candidate.reason === "kd")
+          candidate.reason =
+            candidate.difficulty === null
+              ? "No difficulty score was available in this market."
+              : "Difficulty exceeded the limit for this site.";
         const focus = businessPriority.safeParse(_priority);
         return focus.success
           ? { ...candidate, priority: focus.data }

@@ -221,6 +221,7 @@ test("Research pauses on workspace lock timeouts and replays the same seed witho
       domain: input.profile.domain,
       tag: randomUUID(),
       operation: "suggestions",
+      requireDifficulty: true,
       keywords,
       depth: 10,
       limit: 100,
@@ -245,6 +246,9 @@ test("Research pauses on workspace lock timeouts and replays the same seed witho
         metrics: [],
       },
     });
+    expect(fingerprint(request)).not.toBe(
+      fingerprint({ ...request, requireDifficulty: undefined }),
+    );
     const io = researchProvider(worker, owner, scope, vault, provider, run);
     const expand = () =>
       researchMeasurements(io.purchase).expand(keywords, "seeds");

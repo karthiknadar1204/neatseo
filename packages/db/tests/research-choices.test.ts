@@ -176,6 +176,16 @@ test("model inputs preserve the site's audience, active topics, exclusions and e
     strength: proposalStrength(14, null, 6),
   };
   const proposal = modelTask.parse(keywordProposalTask(inputs, 150));
+  const full = keywordProposalTask(
+    { ...inputs, open: ["Trail access", "Family trips"] },
+    30,
+  );
+  expect(full).toMatchObject({
+    instructions: expect.stringContaining("only within activeTopics"),
+  });
+  expect(proposal).toMatchObject({
+    instructions: expect.stringContaining("When activeTopics is populated"),
+  });
   const overlap = keywordProposalTask(
     { ...inputs, dead: new Set([...dead, "trail access"]) },
     150,
@@ -525,6 +535,8 @@ test("difficulty recovery picks the highest measured volume for terms with no av
     candidate("Ski Boots", 80, 20),
     candidate("top 3 skis", 100, null),
     candidate("boot size chart", 200, null),
+    candidate("boot measurement advice", 250, null),
+    candidate("ski boot size chart", 300, null),
     candidate("rental car", 55, null),
     candidate("what is frost", 10, null),
   ];

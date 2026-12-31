@@ -187,6 +187,21 @@ test("bulk difficulty and overview enforce independent transport limits and pres
   expect(result.metrics?.map((m) => m.difficulty)).toEqual([0, null, null]);
 });
 
+test("research requests scored suggestions before the provider applies its result limit", () => {
+  const request = { ...input, operation: "suggestions" as const };
+  const measured = { ...request, requireDifficulty: true as const };
+  const plan = keywordPlan(measured);
+  expect(plan.task?.filters).toEqual([
+    ["keyword_info.search_volume", ">", 0],
+    "and",
+    ["keyword_properties.is_another_language", "=", false],
+    "and",
+    ["keyword_properties.keyword_difficulty", ">=", 0],
+  ]);
+  expect(plan.task?.limit).toBe(request.limit);
+  expect(keywordQuoteMicros(measured)).toBe(keywordQuoteMicros(request));
+});
+
 test("suggestions and related-keyword requests use distinct filters and preserve raw returned count", () => {
   for (const operation of ["suggestions", "related"] as const) {
     const req = { ...input, operation };
@@ -212,7 +227,7 @@ test("suggestions and related-keyword requests use distinct filters and preserve
       const data = {
         keyword,
         keyword_info: { search_volume: volume, cpc: 1.25 },
-        keyword_properties: { keyword_difficulty: 22 },
+        keyword_properties: { keyword_difficulty: volume === 10 ? 22 : null },
         search_intent_info: { main_intent: "commercial" },
       };
       return nested ? { keyword_data: data } : data;
