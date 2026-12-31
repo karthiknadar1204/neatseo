@@ -19,18 +19,23 @@ type Connection = {
   revokedAt: string | null;
 };
 
+export function agentSettings(workspaceId: string, projectId: string) {
+  return request(
+    "/api/v1/agents?" + new URLSearchParams({ workspaceId, projectId }),
+  );
+}
+
 export async function Agents({
   project,
   workspaceId,
+  response,
 }: {
   project: Project;
   workspaceId: string;
+  response: Response | null;
 }) {
   const scope = { workspaceId, projectId: project.id };
   const name = project.company || project.name;
-  const response = await request(
-    "/api/v1/agents?" + new URLSearchParams(scope),
-  );
   if (!response) redirect("/");
   if (!response.ok)
     return (

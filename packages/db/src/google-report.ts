@@ -120,11 +120,14 @@ export function googleReport(
   return tenant(database, actor).scoped(
     workspaceId,
     projectId,
-    "read",
+    "read only",
     async (tx, role) => {
       authorize(role, "reports.read");
       const [row] = await tx
-        .select({ report: reportSnapshots.report })
+        .select({
+          from: sql<string>`${reportSnapshots.report}#>>'{filters,from}'`,
+          to: sql<string>`${reportSnapshots.report}#>>'{filters,to}'`,
+        })
         .from(reportSnapshots)
         .where(
           and(
@@ -132,7 +135,7 @@ export function googleReport(
             eq(reportSnapshots.id, period.snapshotId),
           ),
         );
-      const { from, to } = required(row).report.filters;
+      const { from, to } = required(row);
       if (period.from !== from || period.to !== to)
         throw new WorkspaceError(400, "INVALID_INPUT");
       const links = await readGoogleLinks(tx, workspaceId, projectId);
@@ -167,7 +170,12 @@ export function googleReport(
         pages.set(page, entry);
         return entry;
       }
-      const evidence = await sourceData(tx, scope, period.snapshotId);
+      const evidence = await sourceData(
+        tx,
+        scope,
+        period.snapshotId,
+        "owned-citations",
+      );
       const seen = new Set<string>();
       for (const citation of evidence.citations) {
         if (!citation.owned) continue;
