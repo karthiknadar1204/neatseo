@@ -140,6 +140,10 @@ test("45B · reports open on SEO, archived checks retain print and CSV, preferen
         page.getByLabel("Minimum visibility decline in percentage points"),
       ).toHaveCount(0);
       await checkbox("Send SEO alerts").check();
+      const threshold = page.getByRole("spinbutton", {
+        name: "Search Console impression drop (%)",
+      });
+      await threshold.fill("37");
       await button("Save preferences").click();
       await expect(page.getByText("Workspace defaults saved.")).toBeVisible();
       await link("This project").click();
@@ -150,6 +154,18 @@ test("45B · reports open on SEO, archived checks retain print and CSV, preferen
       await expect(checkbox("Email")).toBeChecked();
       await expect(page.getByLabel("Starts at")).toHaveValue("21:30");
       await expect(checkbox("Send SEO alerts")).toBeChecked();
+      await expect(threshold).toHaveValue("37");
+      await threshold.fill("71");
+      await button("Save preferences").click();
+      await expect(page.getByText("Project preferences saved.")).toBeVisible();
+      await page.reload();
+      await expect(threshold).toHaveValue("71");
+      await expect(page.getByLabel("Starts at")).toHaveValue("21:30");
+      await threshold.fill("");
+      await button("Save preferences").click();
+      await expect(page.getByText("Project preferences saved.")).toBeVisible();
+      await page.reload();
+      await expect(threshold).toHaveValue("");
       await button("Turn off notifications").click();
       await expect(page.getByText("Notifications turned off.")).toBeVisible();
       await page.reload();
@@ -166,6 +182,7 @@ test("45B · reports open on SEO, archived checks retain print and CSV, preferen
       await page.goto("/reports?" + scope + "&tab=preferences");
       await button("Use workspace defaults").click();
       await expect(page.getByText("Using workspace defaults.")).toBeVisible();
+      await expect(threshold).toHaveValue("37");
       await expect(checkbox("Email")).toBeChecked();
       await navigation
         .getByRole("link", { name: "Content", exact: true })
