@@ -22,7 +22,13 @@ export const slackStart = z.strictObject({
 const clock = z.nullable(
   z.string().check(z.regex(/^([01]\d|2[0-3]):[0-5]\d$/)),
 );
+export const notificationThresholdMin = 15;
+export const notificationThresholdMax = 100;
+export const notificationThreshold = z
+  .int()
+  .check(z.gte(notificationThresholdMin), z.lte(notificationThresholdMax));
 const deliveryFields = {
+  threshold: z.optional(notificationThreshold),
   email: z.boolean(),
   slack: z.boolean(),
   alerts: z.boolean(),
@@ -39,15 +45,10 @@ function validQuietHours(s: {
     ? s.quietEnd === null
     : s.quietEnd !== null && s.quietStart !== s.quietEnd;
 }
-export const notificationPreferences = z
+export const notificationSettings = z
   .strictObject(deliveryFields)
   .check(z.refine(validQuietHours));
-export const notificationSettings = z
-  .strictObject({
-    ...deliveryFields,
-    threshold: z.optional(z.int().check(z.gte(15), z.lte(100))),
-  })
-  .check(z.refine(validQuietHours));
+export const notificationPreferences = notificationSettings;
 export type NotificationSettings = z.infer<typeof notificationSettings>;
 export const subscriptionInput = z.strictObject({
   scope: z.enum(["workspace", "project"]),

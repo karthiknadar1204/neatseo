@@ -54,7 +54,7 @@ export function settledThrough(now: Date) {
   return earlier(now.toISOString().slice(0, 10), 3);
 }
 
-export function searchDecline(history: ContentDay[], now: Date) {
+export function searchComparisons(history: ContentDay[], now: Date) {
   const settled = settledThrough(now);
   const daily = new Map(
     history
@@ -62,7 +62,7 @@ export function searchDecline(history: ContentDay[], now: Date) {
       .map((d) => [d.date, d.impressions]),
   );
   const latest = [...daily.keys()].sort().at(-1);
-  if (!latest || +now - Date.parse(latest) > 10 * day) return null;
+  if (!latest || +now - Date.parse(latest) > 10 * day) return [];
   const samples = Array.from({ length: 35 }, (_, i) =>
     daily.get(earlier(latest, i)),
   );
@@ -72,21 +72,29 @@ export function searchDecline(history: ContentDay[], now: Date) {
       .filter((x) => x !== undefined);
     return { count: values.length, total: values.reduce((t, x) => t + x, 0) };
   };
+  const windows: { days: number; actual: number; expected: number }[] = [];
   const week = summary(0, 7);
   const prior = summary(7, 28);
   if (week.count === 7 && prior.count >= 14) {
     const monthly = (prior.total / prior.count) * 28;
     const expected = (monthly / 28) * 7;
-    if (monthly >= 500 && week.total < 0.4 * expected)
-      return { days: 7, actual: week.total, expected };
+    if (monthly >= 500) windows.push({ days: 7, actual: week.total, expected });
   }
   const fortnight = summary(0, 14);
   const previous = summary(14, 14);
-  if (fortnight.count < 13 || previous.count < 10) return null;
+  if (fortnight.count < 13 || previous.count < 10) return windows;
   const expected = (previous.total / previous.count) * 14;
-  if (expected >= 50 && fortnight.total <= 0.4 * expected)
-    return { days: 14, actual: fortnight.total, expected };
-  return null;
+  if (expected >= 50)
+    windows.push({ days: 14, actual: fortnight.total, expected });
+  return windows;
+}
+
+export function searchDecline(history: ContentDay[], now: Date) {
+  return (
+    searchComparisons(history, now).find(({ days, actual, expected }) =>
+      days === 7 ? actual < 0.4 * expected : actual <= 0.4 * expected,
+    ) ?? null
+  );
 }
 
 export function contentHealth(

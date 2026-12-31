@@ -4,7 +4,11 @@ import type { ContentObservations } from "./content-observations";
 import { readGoogleLinks } from "./google-service";
 import { alertEvents, deliveries } from "./notification-schema";
 import { searchDaily } from "./google-schema";
-import { searchDecline, settledThrough } from "./content-health";
+import {
+  searchComparisons,
+  searchDecline,
+  settledThrough,
+} from "./content-health";
 import { connections } from "./provider-schema";
 import { matches, type ProviderScope } from "./provider-targets";
 import { day, pageKey } from "./search-history";
@@ -107,6 +111,49 @@ const searchMilestones = {
   impressions: [1000000, 100000, 10000, 1000],
 };
 
+const watchPrefix = "content:search:watch:";
+
+export function matchesThreshold(
+  event: Pick<typeof alertEvents.$inferSelect, "key" | "kind" | "drop">,
+  threshold: number | undefined,
+) {
+  if (event.kind !== "content-search") return true;
+  if (threshold === undefined) return !event.key.startsWith(watchPrefix);
+  return (
+    event.key.startsWith(watchPrefix) &&
+    event.drop !== null &&
+    event.drop >= threshold
+  );
+}
+
+function declineAlert(
+  key: string,
+  decline: { days: number; actual: number; expected: number },
+) {
+  const drop = Math.floor(100 - (100 * decline.actual) / decline.expected);
+  return {
+    kind: "content-search",
+    key,
+    drop,
+    title: "Search impressions down " + drop + "%",
+    detail: `Search Console recorded ${decline.actual} impressions in the last ${decline.days} settled days, against ${Math.round(decline.expected)} expected. Review the affected queries and pages in Analytics.`,
+  };
+}
+
+export function thresholdAlerts(
+  { link, history }: ContentObservations,
+  now: Date,
+  thresholds: number[],
+) {
+  if (!link || link.limited || link.error || !thresholds.length) return [];
+  const [largest] = searchComparisons(history, now)
+    .map((window) => declineAlert(watchPrefix + link.id, window))
+    .sort((a, b) => b.drop - a.drop);
+  return largest && thresholds.some((value) => largest.drop >= value)
+    ? [largest]
+    : [];
+}
+
 export async function searchAlerts(
   tx: Tx,
   scope: ProviderScope,
@@ -123,17 +170,8 @@ export async function searchAlerts(
   const { link, history } = observations;
   if (!link || link.limited || link.error) return [];
   const decline = searchDecline(history, now);
-  if (decline) {
-    const delta = Math.round((1 - decline.actual / decline.expected) * 100);
-    return [
-      {
-        kind: "content-search",
-        key: "content:search:decline:" + link.id,
-        title: "Search impressions down " + delta + "%",
-        detail: `Search Console recorded ${decline.actual} impressions in the last ${decline.days} settled days, against ${Math.round(decline.expected)} expected. Review the affected queries and pages in Analytics.`,
-      },
-    ];
-  }
+  if (decline)
+    return [declineAlert("content:search:decline:" + link.id, decline)];
 
   const prefix = "content:search:milestone:";
   const recent = previous.filter((e) => e.key.startsWith(prefix));

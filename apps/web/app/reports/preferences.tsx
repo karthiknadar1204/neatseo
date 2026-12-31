@@ -3,6 +3,8 @@
 import {
   can,
   notificationSettings,
+  notificationThresholdMax,
+  notificationThresholdMin,
   type NotificationDashboard,
   type NotificationSettings,
   type Project,
@@ -273,6 +275,39 @@ export function Preferences({
               automation, disconnected providers, Google sync problems and
               significant search changes.
             </p>
+            <div className="grid gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <Label htmlFor="notify-threshold">
+                  Search Console impression drop (%)
+                </Label>
+                <Input
+                  id="notify-threshold"
+                  aria-describedby="notify-threshold-help"
+                  className="w-28"
+                  type="number"
+                  min={notificationThresholdMin}
+                  max={notificationThresholdMax}
+                  step={1}
+                  placeholder="Standard"
+                  value={settings.threshold ?? ""}
+                  onChange={(e) =>
+                    change({
+                      threshold: e.target.value
+                        ? e.target.valueAsNumber
+                        : undefined,
+                    })
+                  }
+                />
+              </div>
+              <p
+                id="notify-threshold-help"
+                className="text-xs leading-relaxed text-muted-foreground"
+              >
+                Set the minimum drop for alerts ({notificationThresholdMin}–
+                {notificationThresholdMax}%). Clear for the standard setting.
+                This only changes your notifications.
+              </p>
+            </div>
           </CardContent>
         </Card>
         <Card>

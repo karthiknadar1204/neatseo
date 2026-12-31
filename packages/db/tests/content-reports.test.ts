@@ -9,6 +9,7 @@ import {
   dispatchNotifications,
   notificationService,
   openDatabase,
+  workspaceService,
 } from "../src";
 import { connect } from "../src/connection";
 import { articleTraffic } from "./article-performance-data";
@@ -36,6 +37,7 @@ test("43 · reports use settled project data and respond to article, research an
   const api = openDatabase(config);
   const db = connect(DATABASE_URL_UNPOOLED, 1);
   const id = randomUUID();
+  const readerId = randomUUID();
   const owner = {
     name: "Publisher",
     id,
@@ -344,10 +346,87 @@ test("43 · reports use settled project data and respond to article, research an
     expect(goodNews[0]?.text).toContain(
       "/analytics?workspace=" + w + "&project=" + p,
     );
-    await db`update search_daily set impressions=5 where link_id=${search} and report='totals' and date>=current_date-9`;
+    const reader = { ...owner, id: readerId, email: readerId + "@example.org" };
+    await api.db.insert(authSchema.user).values(reader);
+    const team = workspaceService(api, owner);
+    const { token } = await team.invite(w, {
+      email: reader.email,
+      projectIds: [p],
+      role: "viewer",
+    });
+    await workspaceService(api, reader).accept(token);
+    const member = notificationService(api, reader, w, p, channels);
+    await member.save({
+      scope: "workspace",
+      settings: {
+        ...defaultNotifications,
+        email: true,
+        alerts: true,
+        threshold: 42,
+      },
+    });
+    const setWeek = (impressions: number) =>
+      db`update search_daily set impressions=${impressions} where link_id=${search} and report='totals' and date>=current_date-9`;
+    const setThreshold = (threshold: number) =>
+      report.save({
+        scope: "project",
+        settings: {
+          ...defaultNotifications,
+          email: true,
+          alerts: true,
+          threshold,
+        },
+      });
+    const declines = async () =>
+      (await report.refresh()).alerts.filter(
+        (a) => a.kind === "content-search" && !a.resolvedAt,
+      );
+    const emails = () =>
+      received.filter((r) => r.subject.includes("Search impressions down"));
+    await setWeek(630);
+    expect(await declines()).toHaveLength(0);
+    await setWeek(631);
+    await setThreshold(37);
+    expect(await declines()).toHaveLength(0);
+    await dispatch();
+    expect(emails()).toHaveLength(0);
+    await setWeek(630);
+    const drops = await declines();
+    expect(drops).toMatchObject([{ drop: 37 }]);
+    expect(await declines()).toEqual(drops);
+    await dispatch();
+    await dispatch();
+    expect(emails()).toHaveLength(1);
+    expect(emails()[0]?.subject).toContain("37%");
+    expect(emails()[0]?.text).toContain(
+      "/analytics?workspace=" + w + "&project=" + p,
+    );
     expect(
-      (await report.refresh()).alerts.some((a) => a.kind === "content-search"),
+      (await member.get()).alerts.some((a) => a.kind === "content-search"),
     ).toBe(false);
+    await setWeek(580);
+    expect(await declines()).toMatchObject([{ id: drops[0]?.id, drop: 42 }]);
+    await dispatch();
+    expect(emails()).toHaveLength(2);
+    expect((await member.get()).deliveries.map((d) => d.subject)).toEqual([
+      "Search impressions down 42%",
+    ]);
+    await team.removeMember(w, reader.id);
+    await setWeek(1000);
+    expect(await declines()).toHaveLength(0);
+    await db`update alert_events set created_at=now()-interval '8 days',resolved_at=now()-interval '7 days'
+      where project_id=${p} and kind='content-search' and resolved_at is not null`;
+    await setWeek(600);
+    expect((await declines())[0]).toMatchObject({ drop: 40 });
+    await setThreshold(41);
+    await dispatch();
+    expect(emails()).toHaveLength(2);
+    expect(
+      (await report.get()).deliveries.find((d) => d.subject.includes("40%"))
+        ?.status,
+    ).toBe("suppressed");
+    await setWeek(5);
+    expect(await declines()).toHaveLength(0);
     expect(
       (await report.refresh()).alerts.some(
         (a) => a.kind === "content-health" && !a.resolvedAt,
@@ -444,7 +523,7 @@ test("43 · reports use settled project data and respond to article, research an
     );
   } finally {
     inbox.stop(true);
-    await db`delete from "user" where id=${id}`;
+    await db`delete from "user" where id in (${id}, ${readerId})`;
     await Promise.all([api.close(), db.close()]);
   }
 }, 20000);

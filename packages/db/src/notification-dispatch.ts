@@ -5,7 +5,12 @@ import { user } from "./auth-schema";
 import { saveReceipt } from "./checkpoint";
 import type { Database } from "./index";
 import { verifiedSite } from "./inventory";
-import { providerAlerts, seoAlert, seoDelivery } from "./alert-analysis";
+import {
+  matchesThreshold,
+  providerAlerts,
+  seoAlert,
+  seoDelivery,
+} from "./alert-analysis";
 import {
   planNotifications,
   preferences,
@@ -95,6 +100,7 @@ async function eligible(tx: Tx, scope: ProviderScope, row: Notice) {
   const preference = (await preferences(tx, scope, row.userId)).at(-1);
   if (!preference?.settings[row.channel]) return;
   const { settings } = preference;
+  let { subject, body } = row;
   let article = reportArticle(row.key);
   if (
     row.key === "first-publication" ||
@@ -146,7 +152,13 @@ async function eligible(tx: Tx, scope: ProviderScope, row: Notice) {
   } else if (row.alertIds.length) {
     if (!settings.alerts) return;
     const active = await tx
-      .select({ id: alertEvents.id })
+      .select({
+        key: alertEvents.key,
+        kind: alertEvents.kind,
+        drop: alertEvents.drop,
+        title: alertEvents.title,
+        detail: alertEvents.detail,
+      })
       .from(alertEvents)
       .where(
         and(
@@ -162,8 +174,15 @@ async function eligible(tx: Tx, scope: ProviderScope, row: Notice) {
         ),
       );
     if (active.length !== row.alertIds.length) return;
+    if (!active.every((event) => matchesThreshold(event, settings.threshold)))
+      return;
+    const [search] = active;
+    if (search?.kind === "content-search") {
+      subject = search.title;
+      body = search.detail.slice(0, 800);
+    }
   } else if (!row.key.startsWith(settings.frequency + ":content:")) return;
-  return { ...current, settings, article, role };
+  return { ...current, settings, article, role, subject, body };
 }
 
 async function claim(tx: Tx, scope: ProviderScope, id: string, config: Config) {
@@ -264,8 +283,8 @@ async function claim(tx: Tx, scope: ProviderScope, id: string, config: Config) {
     channel: row.channel,
     userId: row.userId,
     email: current.email,
-    subject: project + " · " + row.subject,
-    text: row.body,
+    subject: project + " · " + current.subject,
+    text: current.body,
     url: link.href,
     review: null,
   };

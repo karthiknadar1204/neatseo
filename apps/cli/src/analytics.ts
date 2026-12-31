@@ -1,4 +1,9 @@
-import { notificationPreferences } from "@repo/contracts";
+import {
+  notificationSettings,
+  notificationThreshold,
+  notificationThresholdMin,
+  notificationThresholdMax,
+} from "@repo/contracts";
 import {
   client,
   fields,
@@ -65,13 +70,12 @@ async function notice(api: Client, v: Fields) {
   const { settings, inherit, confirm: _, dryRun: __, ...options } = v;
   const updates = settings == null ? {} : jsonObject(settings);
   if (
-    Object.hasOwn(options, "threshold") ||
+    Object.hasOwn(options, "threshold") &&
     Object.hasOwn(updates, "threshold")
   )
-    throw new CliError(
-      "Custom alert thresholds are unsupported. Use --alerts, --frequency or quiet hours.",
-    );
+    throw new CliError("Provide the alert threshold only once.");
   select(options, [
+    "threshold",
     "frequency",
     "email",
     "slack",
@@ -95,14 +99,21 @@ async function notice(api: Client, v: Fields) {
     throw new CliError("Choose --inherit or specific notification settings.");
   for (const key of ["quietStart", "quietEnd"])
     if (options[key] === "off") options[key] = null;
+  const next = { ...state.settings, ...updates, ...options };
+  if (next.threshold === "off") delete next.threshold;
+  if (next.threshold !== undefined) {
+    const value = next.threshold;
+    const threshold = notificationThreshold.safeParse(
+      typeof value === "string" && /^\d+$/.test(value) ? Number(value) : value,
+    );
+    if (!threshold.success)
+      throw new CliError(
+        `Use --threshold with a whole percentage from ${notificationThresholdMin} to ${notificationThresholdMax} or off.`,
+      );
+    next.threshold = threshold.data;
+  }
   const changes =
-    inherit || settings === null
-      ? null
-      : notificationPreferences.safeParse({
-          ...state.settings,
-          ...updates,
-          ...options,
-        });
+    inherit || settings === null ? null : notificationSettings.safeParse(next);
   if (changes && !changes.success)
     throw new CliError(
       "Check frequency, time zone, channels and quiet hours. Set both quiet hours to off to remove them.",
@@ -249,7 +260,9 @@ export async function analytics(
     case "notifications": {
       if (verb === "settings") {
         if (id)
-          throw new CliError("Use --frequency, --email, --slack or --inherit.");
+          throw new CliError(
+            "Use --frequency, --threshold, --email, --slack or --inherit.",
+          );
         return notice(api, v);
       }
       if (verb === "refresh") {

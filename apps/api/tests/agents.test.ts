@@ -3915,6 +3915,123 @@ test("60E · CLI checks missing installations, Google access and duplicate repor
   }
 }, 60000);
 
+test("60U · threshold changes round-trip across CLI, REST and MCP without losing delivery preferences", async () => {
+  const workspace = workspaceService(database, owner);
+  const { id: workspaceId } = await workspace.createWorkspace("Alert settings");
+  const { id: projectId } = await workspace.createProject(
+    workspaceId,
+    "Website",
+  );
+  const session = await agentSession(app, workspaceId, projectId);
+  try {
+    const { connect, run, post, tools } = session;
+    const grant = await connect(rest, "notifications");
+    const { call } = await tools("notifications");
+    const settings = (...args: string[]) =>
+      run(grant, "notifications", ["settings", ...args]);
+    const original = await settings();
+    const disabled = [
+      "--threshold",
+      "37",
+      "--frequency",
+      "off",
+      "--email",
+      "false",
+      "--slack",
+      "false",
+      "--alerts",
+      "false",
+    ];
+    const preview = await settings(...disabled);
+    expect(preview).toMatchObject({
+      dryRun: true,
+      input: { settings: { threshold: 37 }, expected: { inherited: true } },
+    });
+    expect(await settings()).toEqual(original);
+    await settings(...disabled, "--confirm");
+    const expected = { ...defaultNotifications, threshold: 37 };
+    expect((await settings()).settings).toEqual(expected);
+    expect(
+      (await call("get_notification_settings", {}, 200)).result.settings,
+    ).toEqual(expected);
+    await settings("--inherit", "--confirm");
+    const quiet = { ...expected, quietStart: "21:15", quietEnd: "06:45" };
+    expect(
+      await settings(
+        "--threshold",
+        "37",
+        "--quiet-start",
+        quiet.quietStart,
+        "--quiet-end",
+        quiet.quietEnd,
+        "--confirm",
+      ),
+    ).toMatchObject({ inherited: false, settings: quiet });
+    expect((await settings()).settings).toEqual(quiet);
+    expect(
+      (await post(grant, "get_notification_settings", {}, 200)).settings,
+    ).toEqual(quiet);
+    for (const threshold of [14, 101, 30.5]) {
+      await run(
+        grant,
+        "notifications",
+        ["settings", "--threshold", String(threshold), "--confirm"],
+        "--threshold",
+      );
+      await post(
+        grant,
+        "set_notification_settings",
+        { settings: { ...quiet, threshold }, confirm: true },
+        400,
+      );
+    }
+    expect((await settings()).settings).toEqual(quiet);
+    const changed = await settings(
+      "--json",
+      JSON.stringify({ settings: { threshold: 15 } }),
+      "--confirm",
+    );
+    expect(changed.settings).toEqual({ ...quiet, threshold: 15 });
+    await post(
+      grant,
+      "set_notification_settings",
+      {
+        settings: null,
+        expected: { inherited: false, settings: quiet },
+        confirm: true,
+      },
+      409,
+    );
+    await call(
+      "set_notification_settings",
+      {
+        settings: { ...quiet, threshold: 100 },
+        expected: { inherited: false, settings: changed.settings },
+        confirm: true,
+      },
+      200,
+    );
+    await settings("--frequency", "weekly", "--confirm");
+    expect((await settings()).settings).toEqual({
+      ...quiet,
+      threshold: 100,
+      frequency: "weekly",
+    });
+    await settings("--threshold", "off", "--confirm");
+    const cleared = (await settings()).settings;
+    expect(cleared).not.toHaveProperty("threshold");
+    expect(cleared).toMatchObject({
+      frequency: "weekly",
+      quietStart: quiet.quietStart,
+      quietEnd: quiet.quietEnd,
+    });
+    await settings("--inherit", "--confirm");
+    expect(await settings()).toEqual(original);
+  } finally {
+    await session.close();
+  }
+}, 30_000);
+
 test("60 setup CLI verifies scopes, versioned preferences and provider secrecy", async () => {
   const service = workspaceService(database, owner);
   const { id: workspaceId } =
@@ -4101,17 +4218,6 @@ test("60 setup CLI verifies scopes, versioned preferences and provider secrecy",
     const notify = await connect(rest, "notifications");
     await run(read, ["notifications", "settings"], "INSUFFICIENT_SCOPE");
     const original = await run(notify, ["notifications", "settings"]);
-    for (const input of [
-      ["--threshold", "37"],
-      ["--json", JSON.stringify({ settings: { threshold: 37 } })],
-    ]) {
-      await run(
-        notify,
-        ["notifications", "settings", ...input, "--confirm"],
-        "Custom alert thresholds",
-      );
-    }
-    expect(await run(notify, ["notifications", "settings"])).toEqual(original);
     expect(original).toMatchObject({
       inherited: true,
       recipients: { email: owner.email },

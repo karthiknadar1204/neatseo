@@ -7,7 +7,7 @@ import {
   type WorkspaceRole,
 } from "@repo/contracts";
 import { and, desc, eq, isNull, sql } from "drizzle-orm";
-import { seoAlert, seoDelivery } from "./alert-analysis";
+import { matchesThreshold, seoAlert, seoDelivery } from "./alert-analysis";
 import { articleRuns } from "./article-schema";
 import type { Database } from "./index";
 import { matches } from "./provider-targets";
@@ -151,21 +151,25 @@ export function notificationService(
       slackAvailable: available.slack,
       slackTeam: await slackStatus(tx, scope),
       reports: reports.map(snapshot),
-      alerts: alerts.map(
-        ({ id, key, title, kind, detail, drop, createdAt, resolvedAt }) => ({
-          id,
-          title,
-          kind,
-          articleId:
-            key === "first-publication"
-              ? (first?.id ?? null)
-              : reportArticle(key),
-          detail,
-          drop,
-          createdAt: createdAt.toISOString(),
-          resolvedAt: resolvedAt?.toISOString() ?? null,
-        }),
-      ),
+      alerts: alerts
+        .filter((event) =>
+          matchesThreshold(event, settings.at(-1)?.settings.threshold),
+        )
+        .map(
+          ({ id, key, title, kind, detail, drop, createdAt, resolvedAt }) => ({
+            id,
+            title,
+            kind,
+            articleId:
+              key === "first-publication"
+                ? (first?.id ?? null)
+                : reportArticle(key),
+            detail,
+            drop,
+            createdAt: createdAt.toISOString(),
+            resolvedAt: resolvedAt?.toISOString() ?? null,
+          }),
+        ),
       deliveries: history.map(
         ({
           id,

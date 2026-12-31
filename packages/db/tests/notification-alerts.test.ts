@@ -68,7 +68,7 @@ test("45B · Google alerts group once, resolve and respect cooldown while old ch
       threshold: 19,
     },
   });
-  expect((await service.get()).project).not.toHaveProperty("threshold");
+  expect((await service.get()).project?.threshold).toBe(19);
   const legacyId = randomUUID();
   await db`insert into alert_events(workspace_id,project_id,id,key,kind,title,detail,drop)
       values(${workspaceId},${projectId},${legacyId},'visibility:assistant','visibility','Visibility drop','Assistant mentions',20)`;

@@ -1,7 +1,8 @@
 import {
   dashboardPeriod,
-  notificationPreferences,
   notificationSettings,
+  notificationThresholdMin,
+  notificationThresholdMax,
   rankMovement,
   reportQuery,
   searchFilters,
@@ -406,9 +407,9 @@ export const reportOperations = [
   ),
   mutation(
     "set_notification_settings",
-    "Configure project notifications for this account. Pass null to inherit workspace defaults. Confirm the exact schedule and channels before enabling delivery.",
+    `Configure project notifications for this account. Set threshold to the minimum decline in Google Search Console impressions (%) from ${notificationThresholdMin} to ${notificationThresholdMax}, in whole numbers. Omit it for the default. Pass null for settings to inherit workspace defaults. Confirm the exact schedule and channels before enabling delivery.`,
     z.strictObject({
-      settings: z.nullable(notificationPreferences),
+      settings: z.nullable(notificationSettings),
       expected: z
         .strictObject({
           inherited: z.boolean(),

@@ -2,10 +2,12 @@ import { resourceId, type NotificationSettings } from "@repo/contracts";
 import { and, desc, eq, gte, inArray, isNull, or, sql } from "drizzle-orm";
 import {
   googleAlerts,
+  matchesThreshold,
   providerAlerts,
   searchAlerts,
   seoAlert,
   seoDelivery,
+  thresholdAlerts,
 } from "./alert-analysis";
 import {
   alertEvents,
@@ -54,7 +56,7 @@ export async function preferences(
   scope: ProviderScope,
   userId: string | undefined,
 ) {
-  const rows = await tx
+  return tx
     .select()
     .from(subscriptions)
     .where(
@@ -68,10 +70,6 @@ export async function preferences(
       ),
     )
     .orderBy(desc(subscriptions.projectId));
-  return rows.map(({ settings: { threshold, ...settings }, ...row }) => ({
-    ...row,
-    settings,
-  }));
 }
 
 export async function subscribers(tx: Tx, scope: ProviderScope) {
@@ -100,6 +98,7 @@ async function scanAlerts(
   scope: ProviderScope,
   now: Date,
   content: Pipeline,
+  recipients: Subscriber[],
 ) {
   const open = await tx
     .select()
@@ -115,9 +114,15 @@ async function scanAlerts(
         ),
       ),
     );
-  const search = content.issues.some(
+  const collapse = content.issues.some(
     (issue) => issue.key === "content:health:collapse",
-  )
+  );
+  const thresholds = recipients.flatMap(({ settings }) =>
+    settings.alerts && settings.threshold !== undefined
+      ? [settings.threshold]
+      : [],
+  );
+  const search = collapse
     ? []
     : await searchAlerts(
         tx,
@@ -132,26 +137,38 @@ async function scanAlerts(
     content.site?.content ||
     content.activity.length ||
     content.runs.length;
-  const current = [
+  const current: (Pick<Event, "key" | "kind" | "title" | "detail"> & {
+    drop?: number;
+  })[] = [
     ...content.issues,
     ...(await googleAlerts(tx, scope)),
     ...(publishing ? await providerAlerts(tx, scope) : []),
     ...search,
+    ...(collapse ? [] : thresholdAlerts(content.observations, now, thresholds)),
   ];
+  const ongoing: Event[] = [];
   for (const event of open) {
     if (event.resolvedAt) continue;
     const live = current.find((a) => a.key === event.key);
-    if (!live)
+    if (!live) {
       await tx
         .update(alertEvents)
         .set({ resolvedAt: now })
         .where(eq(alertEvents.id, event.id));
-    else if (live.detail !== event.detail || live.title !== event.title) {
+      continue;
+    }
+    const drop = live.drop ?? null;
+    if (
+      live.detail !== event.detail ||
+      live.title !== event.title ||
+      event.drop !== drop
+    ) {
       await tx
         .update(alertEvents)
-        .set({ title: live.title, detail: live.detail })
+        .set({ title: live.title, detail: live.detail, drop })
         .where(eq(alertEvents.id, event.id));
     }
+    if (drop !== null) ongoing.push({ ...event, ...live, drop });
   }
   const fresh = current.filter(
     (a) =>
@@ -163,8 +180,8 @@ async function scanAlerts(
             (a.kind === "content-search" && +now - +e.createdAt < week)),
       ),
   );
-  if (!fresh.length) return [];
-  return tx
+  if (!fresh.length) return ongoing;
+  const inserted = await tx
     .insert(alertEvents)
     .values(
       fresh.map((a) => ({
@@ -172,12 +189,14 @@ async function scanAlerts(
         key: a.key,
         title: a.title,
         detail: a.detail,
+        drop: a.drop ?? null,
         kind: a.kind,
         resolvedAt: a.kind === "content-milestone" ? now : null,
         createdAt: now,
       })),
     )
     .returning();
+  return [...ongoing, ...inserted];
 }
 
 async function queueAlerts(
@@ -203,7 +222,8 @@ async function queueAlerts(
   for (const event of events) {
     if (
       !event.kind.startsWith("content-") ||
-      event.createdAt < subscriber.createdAt ||
+      !matchesThreshold(event, subscriber.settings.threshold) ||
+      (event.drop === null && event.createdAt < subscriber.createdAt) ||
       sent.has(event.id)
     )
       continue;
@@ -395,9 +415,9 @@ export async function planNotifications(
   if (trigger === "timer" && (!pending || pending.dueAt > now)) return;
   await tx.execute(sql`set local statement_timeout = '15s'`);
   const content = await reportPipeline(tx, scope, now);
-  const alerts = await scanAlerts(tx, scope, now, content);
-  await tx.execute(sql`set local statement_timeout = default`);
   const recipients = await subscribers(tx, scope);
+  const alerts = await scanAlerts(tx, scope, now, content, recipients);
+  await tx.execute(sql`set local statement_timeout = default`);
   for (const recipient of recipients) {
     await queueAlerts(tx, scope, recipient, alerts);
     await queueContent(tx, scope, recipient, content, now);

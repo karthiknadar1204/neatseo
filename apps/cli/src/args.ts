@@ -1,4 +1,8 @@
 import { parseArgs } from "node:util";
+import {
+  notificationThresholdMin,
+  notificationThresholdMax,
+} from "@repo/contracts";
 import { CliError } from "./session";
 
 const scopes = {
@@ -108,6 +112,11 @@ Inspect your website and SEO workflow
   neatseo get_rankings
   neatseo get_search_performance
   neatseo get_content_report --out report.json
+  neatseo notifications settings
+  neatseo notifications settings --threshold <${notificationThresholdMin}-${notificationThresholdMax}|off>
+  Set the minimum decline in Google Search Console impressions (%).
+  neatseo notifications settings --inherit
+  Preview changes first. Add --confirm to save. Use off to clear the custom threshold.
   neatseo get_notifications
 
 Inspect business context
