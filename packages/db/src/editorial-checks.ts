@@ -20,6 +20,7 @@ import {
   inlineCode,
   inlineLink,
   proseLines,
+  proseWords,
   verifyNumbers,
 } from "./editorial-check-numbers";
 import { misplacedSections } from "./editorial-sections";
@@ -235,7 +236,7 @@ function proseChecks(ctx: EditorialContext, visible: string, report: Report) {
 
 function structuralChecks(ctx: EditorialContext, report: Report) {
   const { input, draft, plan } = ctx;
-  const { language } = input.market;
+  const language = writingLanguage(input);
   const { lines, unclosed } = proseLines(draft.markdown);
   const visible = lines.join("\n").replace(inlineCode, " ");
   const markup = [plan.title, plan.description, visible].join("\n");
@@ -253,8 +254,7 @@ function structuralChecks(ctx: EditorialContext, report: Report) {
       "unsafe_markup",
       "Use balanced Markdown. Remove HTML, embedded media, executable markup and incomplete formatting.",
     );
-  const tokenize = (s: string) =>
-    words(s.replace(inlineLink, "$1").replace(inlineCode, " "), language);
+  const tokenize = (s: string) => proseWords(s, language);
   const tokens = tokenize(visible);
   const upper = Math.max(2200, Math.round(plan.targetWords * 1.4));
   if (tokens.length < minimumArticleWords || tokens.length > upper)

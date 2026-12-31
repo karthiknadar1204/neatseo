@@ -20,6 +20,8 @@ import {
   type EvidenceSheet,
 } from "@repo/contracts";
 import { pageSource, siteContext } from "../src/article-evidence-sources";
+import { articleWordCount } from "../src/article-preview";
+import { minimumArticleWords } from "../src/article-guidelines";
 import { articleRequest, formatArticle } from "../src/article-writer-text";
 import {
   editorialChecks,
@@ -31,6 +33,7 @@ import {
 import {
   editorialNumbers,
   editorialUnits,
+  proseLines,
   verifyNumbers,
   numberSupported,
 } from "../src/editorial-check-numbers";
@@ -47,6 +50,7 @@ import {
   removeInterruptedClaim,
   removeUnresolved,
   repairTargets,
+  patchTargets,
   rewriteTask,
 } from "../src/editorial-judge-repair";
 import { inventory, url } from "./inventory-fixture";
@@ -253,6 +257,87 @@ test("the actual writer's submission passes structure, numeric and link prefligh
   );
   expect(codes(ctx)).toContain("keyword_stuffing");
 });
+test("preview, review and expansion share the same count of readable words", () => {
+  const ctx = context();
+  const page = ctx.evidence.facts[0]!.url;
+  const examples = [
+    "# " + title,
+    introduction,
+    "## Class length",
+    "Read [your schedule](" + page + "). [school.edu](" + page + ")",
+    "## Lesson schedule",
+    "Compare both options. [" + page + "](" + page + ")",
+    "`skip these words` " + page,
+    "~~~\ncode sample\n~~~",
+  ];
+  ctx.draft.markdown = examples.join("\n\n");
+  const result = editorialChecks(ctx);
+  const count = articleWordCount(proseLines(result.draft.markdown).lines, "en");
+  expect(count).toBe(
+    [
+      title,
+      introduction,
+      "Class length",
+      "Read your schedule",
+      "Lesson schedule",
+      "Compare both options",
+    ]
+      .join(" ")
+      .split(" ").length,
+  );
+  const short = result.issues.find((i) => i.code === "word_count")!;
+  expect(short.message).toContain(count + " words");
+  const targets = patchTargets(ctx, [short]);
+  expect(targets.map((t) => t.id)).toEqual(["section_1", "section_2"]);
+  expect(targets.map((t) => t.appendWords)).toEqual(
+    Array(2).fill(Math.ceil((minimumArticleWords - count) / 2)),
+  );
+});
+
+test("repairing an introduction and expanding the body preserves prior citations and rejects unrelated links", () => {
+  const ctx = context();
+  const original = "Check the prerequisites.";
+  const claim = "Review the [schedule](https://school.edu/costs).";
+  ctx.draft.markdown = [
+    "# " + title,
+    original,
+    "## Class length",
+    claim,
+    "## Study practice",
+    "1. Ask for feedback.\n2. Try again.",
+  ].join("\n\n");
+  const issues = editorialChecks(ctx).issues.filter((i) =>
+    ["word_count", "keyword_intro"].includes(i.code),
+  );
+  const targets = patchTargets(ctx, issues);
+  expect(targets.map((t) => t.id)).toEqual(["section_0", "section_1"]);
+  expect(targets[0]?.appendWords).toBeUndefined();
+  const extra =
+    "Imagine you arrive after a long shift. Consider how much attention you can give to the first exercise.";
+  const repaired = applyRepair(
+    ctx,
+    targets,
+    "@@section_0\n" + introduction + "\n@@section_1\n" + extra,
+  );
+  expect(repaired.draft.markdown).toEqual(
+    ctx.draft.markdown
+      .replace(original, introduction)
+      .replace(claim, claim + "\n\n" + extra),
+  );
+  expect(codes({ ...ctx, draft: repaired.draft })).not.toContain(
+    "keyword_intro",
+  );
+  expect(codes({ ...ctx, draft: repaired.draft })).toContain("word_count");
+  for (const bad of [
+    claim + "\n\n" + extra,
+    "See [here](https://example.net/)",
+    "### Extra heading\n" + extra,
+  ])
+    expect(
+      applyRepair(ctx, targets, "@@section_1\n" + bad).draft.markdown,
+    ).toBe(ctx.draft.markdown);
+});
+
 test("repair citations replace evidence identifiers with the corresponding host", () => {
   const ctx = context();
   const fact = ctx.evidence.facts[0]!;

@@ -289,6 +289,13 @@ test("the brief is judged independently of general style and late repairs stay b
   const short = [{ ...blockers[0]!, code: "word_count" }];
   expect(repairMode(3, false, short)).toBe("patch");
   expect(repairMode(4, false, short)).toBe("fallback");
+  const mixed = [
+    ...short,
+    { ...blockers[0]!, code: "keyword_intro" },
+    { ...blockers[0]!, code: "contradiction" },
+  ];
+  expect(repairMode(2, false, mixed)).toBe("patch");
+  expect(repairMode(4, false, mixed)).toBe("fallback");
 });
 const issue: EditorialIssue = {
   code: "unsupported_number",
@@ -352,6 +359,31 @@ test("selects potential prose claims in any language after cited and numeric cla
   ] as const) {
     expect(reviewableClaims(sentence, language).units[0]?.text).toBe(sentence);
   }
+});
+
+test("spaced source labels stay with the claim they support without becoming part of the claim", () => {
+  const a = "https://www.example.org/pricing";
+  const b = "https://college.edu/teams";
+  const markdown =
+    "  Use the group plan. [" +
+    a +
+    "](" +
+    a +
+    ")   Check team access. [college.edu](" +
+    b +
+    ")";
+  const { units } = reviewableClaims(markdown, "en");
+  expect(units.map((u) => [u.text, u.links])).toEqual([
+    ["Use the group plan.", [a]],
+    ["Check team access.", [b]],
+  ]);
+  for (const unit of units)
+    expect(markdown.slice(unit.start, unit.start + unit.raw.length)).toBe(
+      unit.raw,
+    );
+  expect(citationEdit(units[0]!, "reasoning", undefined, true, null)).toBe(
+    "Use the group plan.",
+  );
 });
 
 test("retains header, list context and precise offsets for evidence selection", () => {

@@ -50,8 +50,7 @@ export function repairMode(
   if (patches < patchLimit) return "patch";
   if (
     patches <= patchLimit + 1 &&
-    blocking.length &&
-    blocking.every((i) => i.code === "word_count")
+    blocking.some((i) => i.code === "word_count" || i.code === "keyword_intro")
   )
     return "patch";
   const needsRewrite = blocking.some((issue) =>

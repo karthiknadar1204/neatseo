@@ -1,6 +1,5 @@
 import type { ArticleDetail, SetupPreferences } from "@repo/contracts";
-import { words } from "./article-evidence-sources";
-import { inlineCode, inlineLink, proseLines } from "./editorial-check-numbers";
+import { inlineLink, proseLines, proseWords } from "./editorial-check-numbers";
 
 function plain(text: string) {
   return text
@@ -39,14 +38,7 @@ function excerpt(lines: string[], description: string, language: string) {
 }
 
 export function articleWordCount(lines: string[], language: string) {
-  return words(
-    lines
-      .join("\n")
-      .replace(inlineCode, " ")
-      .replace(inlineLink, "$1")
-      .replace(/https?:\/\/\S+/gu, " "),
-    language,
-  ).length;
+  return proseWords(lines.join("\n"), language).length;
 }
 
 export function articlePreview(
