@@ -12,7 +12,12 @@ import {
   specificSource,
   unavailableLinks,
 } from "./article-evidence-sources";
-import { inlineCode, inlineLink, proseLines } from "./editorial-check-numbers";
+import {
+  inlineCode,
+  inlineLink,
+  proseLines,
+  sourceLabel,
+} from "./editorial-check-numbers";
 import type { EditorialContext } from "./editorial-context";
 import { verifiedFigures } from "./article-writer-art";
 import { syncFaq } from "./editorial-judge-sections";
@@ -128,39 +133,51 @@ export function canonicalLinks(
     .split("\n")
     .map((line, i) => {
       if (!lines[i]) return line;
-      return line.replace(
+      let result = "";
+      let cursor = 0;
+      let previous: string | undefined;
+      for (const match of line.matchAll(
         /`+[^`\n]*`+|\[([^[\]\n]*)\]\(([^()\n]*)\)/gu,
-        (
-          full,
-          label: string | undefined,
-          url: string | undefined,
-          offset: number,
-        ) => {
-          if (!url || (!safe(url) && !/^\/(?![\\/])[^\s\\<>]*$/.test(url)))
-            return full;
-          const to = URL.parse(url, ctx.evidence.site.url);
-          const verified = redirects?.get(url);
-          if (verified && sources.has(verified) && map.has(verified))
-            return "[" + label + "](" + verified + ")";
-          const destination = map.get(url);
-          if (
-            to &&
-            destination?.internal === false &&
-            (label?.trim() === url ||
-              destination.factIds.includes(label?.trim() ?? "")) &&
-            sources.has(url) &&
-            !unavailable(url) &&
-            !/^\s*#{1,6}\s/.test(line) &&
-            !/[!\\]/.test(line[offset - 1] ?? "") &&
-            !original.some(
-              (link) => encode(link.url) === url && link.text === label,
-            )
-          )
-            return "[" + to.hostname.replace(/^www\./, "") + "](" + url + ")";
-          const target = to && !to.port && home.get(key(to.href));
-          return target ? "[" + label + "](" + target + ")" : full;
-        },
-      );
+      )) {
+        const [full, label, url] = match;
+        if (
+          !url ||
+          label === undefined ||
+          (!safe(url) && !/^\/(?![\\/])[^\s\\<>]*$/.test(url))
+        )
+          continue;
+        const to = URL.parse(url, ctx.evidence.site.url);
+        if (!to) continue;
+        const verified = redirects?.get(url);
+        const target =
+          verified && sources.has(verified) && map.has(verified)
+            ? verified
+            : (!to.port && home.get(key(to.href))) || url;
+        const destination = map.get(target);
+        const marker =
+          destination &&
+          (destination.internal || sources.has(target)) &&
+          (sourceLabel(label, target) ||
+            (target !== url && sourceLabel(label, url)) ||
+            (!destination.internal &&
+              destination.factIds.includes(label.trim()))) &&
+          !unavailable(target) &&
+          !/^\s*#{1,6}\s/.test(line) &&
+          !/[!\\]/.test(line[match.index - 1] ?? "") &&
+          !original.some(
+            (link) => encode(link.url) === target && link.text === label,
+          );
+        const gap = line.slice(cursor, match.index);
+        if (!marker || previous !== target || gap.trim()) {
+          const text = marker
+            ? new URL(target).hostname.replace(/^www\./, "")
+            : label;
+          result += gap + "[" + text + "](" + target + ")";
+        }
+        previous = marker ? target : undefined;
+        cursor = match.index + full.length;
+      }
+      return result + line.slice(cursor);
     })
     .join("\n");
 }

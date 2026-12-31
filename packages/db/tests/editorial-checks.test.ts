@@ -392,6 +392,60 @@ test("repaired URL labels use the verified citation host before repeat, figure a
   ).toEqual([]);
 });
 
+test("adjacent equivalent source markers collapse without changing destinations or authored anchors", () => {
+  const ctx = context();
+  const source = ctx.evidence.sources[0]!.url;
+  const link = (label: string) => "[" + label + "](" + source + ")";
+  const marker = link("school.edu");
+  const raw = link(source);
+  const descriptive = link("Compare tuition");
+  const other = "https://school.edu/schedule";
+  ctx.evidence.sources[1]!.url = other;
+  const second = "[school.edu](" + other + ")";
+  const first = marker + " " + raw + "\t" + link("WWW.SCHOOL.edu") + link("f1");
+  const retained = [
+    descriptive + " " + descriptive,
+    marker + " " + second,
+    marker + ". Another claim. " + marker,
+    marker + " `" + first + "` " + marker,
+    "\\" + raw + " !" + raw,
+    "## " + first,
+    "~~~\n" + first + "\n~~~",
+  ].join("\n\n");
+  ctx.draft.markdown = "First claim. " + first + ".\n\n" + retained;
+  const result = synchronizeArticle(ctx);
+  expect(result.markdown).toEqual(
+    "First claim. " + marker + ".\n\n" + retained,
+  );
+  expect(synchronizeArticle({ ...ctx, draft: result })).toEqual(result);
+});
+
+test("internal raw URL labels are compacted only for known sites and preserve the full destination", () => {
+  const ctx = context();
+  const page = url + "guides/terms";
+  ctx.evidence.site.pages.push({
+    n: 10,
+    url: page,
+    title: "Terms",
+    snippet: "Notes",
+    why: "Terms",
+    says: [],
+  });
+  const raw = "[" + page + "](" + page + ")";
+  const descriptive = "[terms](" + page + ")";
+  const compact =
+    "[" + new URL(page).hostname.replace(/^www\./, "") + "](" + page + ")";
+  const external = "[https://unverified.edu](https://unverified.edu)";
+  ctx.draft.markdown = [raw, compact, descriptive, external, external].join(
+    " ",
+  );
+  const result = synchronizeArticle(ctx);
+  expect(result.markdown).toBe(
+    [compact, descriptive, external, external].join(" "),
+  );
+  expect(synchronizeArticle({ ...ctx, draft: result })).toEqual(result);
+});
+
 test("literal citation cleanup leaves prose labels, headings, examples and unverified links alone", () => {
   const ctx = context();
   const source = ctx.evidence.sources[0]!.url;

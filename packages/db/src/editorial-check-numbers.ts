@@ -9,10 +9,21 @@ export const inlineCode = /`+[^`\n]*`+/g;
 export { proseLines };
 
 export function sourceLabel(label: string, url: string) {
-  const host = URL.parse(url)?.hostname;
+  const text = label.trim();
+  const to = URL.parse(url);
+  if (!to?.hostname) return false;
+  if (text === url) return true;
+  const host = to.hostname.replace(/^www\./, "");
+  if (text.toLowerCase().replace(/^www\./, "") === host) return true;
+  const raw = URL.parse(text);
   return (
-    label === url ||
-    (!!host && (label === host || label === host.replace(/^www\./, "")))
+    !!raw &&
+    raw.origin === to.origin &&
+    !raw.username &&
+    !raw.password &&
+    raw.pathname.replace(/\/$/, "") === to.pathname.replace(/\/$/, "") &&
+    raw.search === to.search &&
+    raw.hash === to.hash
   );
 }
 
